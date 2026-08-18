@@ -1685,9 +1685,9 @@ func TestGetRemoteAddressPeerService(t *testing.T) {
 			want:  "cassandra",
 		},
 		{
-			name:  "PeerServiceAndServicePeerName_PeerServiceWins",
+			name:  "PeerServiceAndServicePeerName_ServicePeerNameWins",
 			attrs: map[string]any{"peer.service": "postgres", "service.peer.name": "mysql"},
-			want:  "postgres",
+			want:  "mysql",
 		},
 	}
 	for _, testCase := range testCases {
