@@ -82,5 +82,15 @@ func (cfg *Config) Validate() error {
 	if err := cfg.TimeBucketedSet.WithDefaults().Validate(timeSeriesBucket); err != nil {
 		return err
 	}
+
+	if cfg.Rules != nil {
+		if cfg.Reduction.BufferSamplesTable == "" {
+			return errors.New("reduction.buffer_samples_table must be specified")
+		}
+		if cfg.Reduction.BufferTimeSeriesTable == "" {
+			return errors.New("reduction.buffer_time_series_table must be specified")
+		}
+	}
+
 	return nil
 }
