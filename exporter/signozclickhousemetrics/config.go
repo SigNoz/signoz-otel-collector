@@ -3,6 +3,7 @@ package signozclickhousemetrics
 import (
 	"errors"
 
+	"github.com/SigNoz/signoz-otel-collector/pkg/metricreductionrule"
 	"go.opentelemetry.io/collector/component"
 	"go.opentelemetry.io/collector/config/configoptional"
 	"go.opentelemetry.io/collector/config/configretry"
@@ -29,9 +30,9 @@ type Config struct {
 	MetadataTable string `mapstructure:"metadata_table"`
 
 	Reduction ReductionConfig `mapstructure:"reduction"`
-	// Extension is the signozmetricreductionrules extension to read reduction rules from.
+	// Rules names the signozmetricreductionrules extension to read reduction rules from.
 	// Reduction is on when it is set and the extension is enabled.
-	Extension *component.ID `mapstructure:"extension"`
+	Rules *metricreductionrule.Config `mapstructure:"rules"`
 
 	// TimeBucketedSet sizes the set that keeps time series rows to one per series
 	// per hour, pre-written for the next hour over pre_write_window.
