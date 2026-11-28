@@ -96,6 +96,7 @@ type Config struct {
 
 func DefaultConfig() Config {
 	return Config{
+		Enabled: true,
 		Limits: LimitsConfig{
 			MaxRecordFieldValues:       5000,
 			MaxResourceFieldValues:     100000,

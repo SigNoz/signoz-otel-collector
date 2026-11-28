@@ -145,10 +145,11 @@ func TestFieldValuesBodyWalkMatchesTheJSONWriter(t *testing.T) {
 	}
 }
 
-func TestFieldValuesWriterIsOffByDefault(t *testing.T) {
+func TestFieldValuesWriterIsOffWhenDisabled(t *testing.T) {
 	set := exportertest.NewNopSettings(metadata.Type)
 	cfg := createDefaultConfig().(*Config)
 	cfg.Enabled = true
+	cfg.FieldValues.Enabled = false
 	for _, signal := range []pipeline.Signal{pipeline.SignalLogs, pipeline.SignalTraces, pipeline.SignalMetrics} {
 		e, err := newMetadataExporter(context.Background(), *cfg, set, signal)
 		require.NoError(t, err)

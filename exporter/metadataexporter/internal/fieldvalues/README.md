@@ -30,7 +30,7 @@ Migration 1003 of the schema migrator creates the tables.
 
 ## Configuration
 
-The writer is off by default. With `field_values.enabled: false`, the metadata
+The writer is on by default. With `field_values.enabled: false`, the metadata
 exporter does exactly what it did before. The writer runs only when the
 exporter itself is enabled.
 
