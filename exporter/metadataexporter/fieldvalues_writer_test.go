@@ -150,6 +150,7 @@ func TestFieldValuesWriterIsOffWhenDisabled(t *testing.T) {
 	cfg := createDefaultConfig().(*Config)
 	cfg.Enabled = true
 	cfg.FieldValues.Enabled = false
+	cfg.JSON.Enabled = false
 	for _, signal := range []pipeline.Signal{pipeline.SignalLogs, pipeline.SignalTraces, pipeline.SignalMetrics} {
 		e, err := newMetadataExporter(context.Background(), *cfg, set, signal)
 		require.NoError(t, err)
@@ -165,6 +166,7 @@ func TestFieldValuesWriterIsAddedWhenEnabled(t *testing.T) {
 	cfg.Enabled = true
 	cfg.FieldValues.Enabled = true
 	cfg.FieldValues.Cache.MaxBytes = 1 << 20
+	cfg.JSON.Enabled = false
 
 	logs, err := newMetadataExporter(context.Background(), *cfg, set, pipeline.SignalLogs)
 	require.NoError(t, err)

@@ -226,8 +226,9 @@ func newMetadataExporter(ctx context.Context, cfg Config, set exporter.Settings,
 		newAttributeMetadataWriter(e),
 	}
 	if cfg.JSON.Enabled {
+		// This context ends at Shutdown, which stops the ticker of the writer.
 		jsonProc, err := newJSONMetadataWriter(
-			ctx,
+			e.logTagValueCountCtx,
 			cfg.JSON,
 			set.Logger,
 			e,

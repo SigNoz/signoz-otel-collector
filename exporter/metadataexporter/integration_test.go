@@ -86,6 +86,8 @@ func TestIntegrationExporterWritesBothStores(t *testing.T) {
 	cfg.Enabled = true
 	cfg.FieldValues.Enabled = true
 	cfg.FieldValues.Cache.MaxBytes = 1 << 20
+	// The schema of this test has no tables of the JSON writer.
+	cfg.JSON.Enabled = false
 	set := exportertest.NewNopSettings(metadata.Type)
 	set.TelemetrySettings = componenttest.NewNopTelemetrySettings()
 	ctx := context.Background()
