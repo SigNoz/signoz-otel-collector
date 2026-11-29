@@ -1253,28 +1253,29 @@ func Test_writeBatchPreWritesNextHour(t *testing.T) {
 	pointAttrs.PutStr("host", "a")
 	point := pkgfingerprint.NewFingerprint(pkgfingerprint.PointFingerprintType, 0, pointAttrs, map[string]string{"__temporality__": "Unspecified"})
 
-	conn := &appendRecorder{}
-	exp := newTimeBucketedSetExporter(t, WithConn(conn))
-
-	// the cases are consecutive batches of one series against one set
 	testCases := []struct {
-		name          string
-		at            time.Duration
+		name string
+		// one batch of one series at each time; wantUnixMilli is what the last batch appends
+		batches       []time.Duration
 		wantUnixMilli []int64
 	}{
-		{name: "FirstSeenInPreWriteWindow_CurrentHour", at: 50 * time.Minute, wantUnixMilli: []int64{bucketStart}},
-		{name: "SeenInPreWriteWindow_NextHour", at: time.Hour - time.Millisecond, wantUnixMilli: []int64{nextBucketStart}},
-		{name: "PreWritten_NoRow", at: time.Hour - time.Millisecond},
-		{name: "NextHour_NoRow", at: time.Hour + time.Minute},
+		{name: "FirstSeenInPreWriteWindow_CurrentHour", batches: []time.Duration{50 * time.Minute}, wantUnixMilli: []int64{bucketStart}},
+		{name: "SeenInPreWriteWindow_NextHour", batches: []time.Duration{50 * time.Minute, time.Hour - time.Millisecond}, wantUnixMilli: []int64{nextBucketStart}},
+		{name: "PreWritten_InPreWriteWindow_NoRow", batches: []time.Duration{50 * time.Minute, time.Hour - time.Millisecond, time.Hour - time.Millisecond}},
+		{name: "PreWritten_NextHour_NoRow", batches: []time.Duration{50 * time.Minute, time.Hour - time.Millisecond, time.Hour + time.Minute}},
 	}
 	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {
-			b := newBatch(zap.NewNop(), exp.timeSeriesTimeBucketedSet, 0, 0, 0)
-			b.nowMilli = bucketStart + testCase.at.Milliseconds()
-			b.planTimeSeries(ts{metricName: "http.requests", fingerprint: 42, unixMilli: b.nowMilli}, point, map[string]string{"__scope.name__": "test"}, map[string]string{"service.name": "svc"}, nil)
+			conn := &appendRecorder{}
+			exp := newTimeBucketedSetExporter(t, WithConn(conn))
+			for _, at := range testCase.batches {
+				b := newBatch(zap.NewNop(), exp.timeSeriesTimeBucketedSet, 0, 0, 0)
+				b.nowMilli = bucketStart + at.Milliseconds()
+				b.planTimeSeries(ts{metricName: "http.requests", fingerprint: 42, unixMilli: b.nowMilli}, point, map[string]string{"__scope.name__": "test"}, map[string]string{"service.name": "svc"}, nil)
 
-			conn.rows = nil
-			require.NoError(t, exp.writeBatch(context.Background(), b))
+				conn.rows = nil
+				require.NoError(t, exp.writeBatch(context.Background(), b))
+			}
 
 			var gotUnixMilli []int64
 			for _, row := range conn.rows {
