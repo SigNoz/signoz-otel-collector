@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/collector/confmap"
 
@@ -82,5 +83,5 @@ func TestConfig_Unmarshal_TimeBucketedSet(t *testing.T) {
 	})
 	require.NoError(t, conf.Unmarshal(cfg))
 	require.NoError(t, cfg.(*Config).Validate())
-	require.Equal(t, timebucketedset.Config{MaxBuckets: 4, MaxBucketSize: 64 << 20, PreWriteWindow: 10 * time.Minute}, cfg.(*Config).TimeBucketedSet)
+	assert.Equal(t, timebucketedset.Config{MaxBuckets: 4, MaxBucketSize: 64 << 20, PreWriteWindow: 10 * time.Minute}, cfg.(*Config).TimeBucketedSet)
 }

@@ -129,10 +129,10 @@ type ts struct {
 
 // timeSeriesID packs a fingerprint and its reduced flag into key. A series whose
 // rule drops nothing is its own reduction, so raw and reduced rows need
-// distinct ids. A raw row under a rule also carries its reduced fingerprint:
+// distinct ids. The id is 9 bytes for a series with no rule and for a reduced
+// row. A raw row under a rule gets its reduced fingerprint appended, 17 bytes:
 // the buffer views and the sharding key route on it, so a rule change must
-// give the row a new id. A reduced row's reduced fingerprint is its
-// fingerprint.
+// give the row a new id.
 func timeSeriesID(key *[17]byte, fingerprint, reducedFingerprint uint64, reduced bool) []byte {
 	binary.LittleEndian.PutUint64(key[:8], fingerprint)
 	if reduced {
@@ -253,17 +253,6 @@ func NewClickHouseExporter(opts ...ExporterOption) (*clickhouseMetricsExporter, 
 		chExporter.logger.Warn("enable_exp_hist no longer writes DD sketches: exponential histogram percentiles are unavailable; only .count, .sum, .min and .max samples are written")
 	}
 
-	set, err := timebucketedset.New(
-		timeSeriesBucket,
-		chExporter.cfg.TimeBucketedSet,
-		chExporter.settings.TelemetrySettings,
-		attribute.String("exporter", chExporter.settings.ID.String()),
-	)
-	if err != nil {
-		return nil, err
-	}
-	chExporter.timeSeriesTimeBucketedSet = set
-
 	if chExporter.cfg.Reduction.Enabled {
 		chExporter.samplesSQL = fmt.Sprintf(bufferSamplesSQLTmpl, chExporter.cfg.Database, chExporter.cfg.Reduction.BufferSamplesTable)
 		chExporter.timeSeriesSQL = fmt.Sprintf(bufferTimeSeriesSQLTmpl, chExporter.cfg.Database, chExporter.cfg.Reduction.BufferTimeSeriesTable)
@@ -273,6 +262,7 @@ func NewClickHouseExporter(opts ...ExporterOption) (*clickhouseMetricsExporter, 
 	}
 	chExporter.metadataSQL = fmt.Sprintf(metadataSQLTmpl, chExporter.cfg.Database, chExporter.cfg.MetadataTable)
 
+	var err error
 	if chExporter.cfg.Reduction.Enabled {
 		chExporter.reductionActiveRules, err = chExporter.meter.Int64Gauge(
 			"exporter_reduction_active_rules",
@@ -307,12 +297,24 @@ func NewClickHouseExporter(opts ...ExporterOption) (*clickhouseMetricsExporter, 
 		return nil, err
 	}
 
+	chExporter.timeSeriesTimeBucketedSet, err = timebucketedset.New(
+		timeSeriesBucket,
+		chExporter.cfg.TimeBucketedSet,
+		chExporter.settings.TelemetrySettings,
+		attribute.String("exporter", chExporter.settings.ID.String()),
+	)
+	if err != nil {
+		return nil, err
+	}
+
 	if chExporter.usageCollector != nil {
 		err = chExporter.usageCollector.Start()
 		if err != nil {
+			chExporter.timeSeriesTimeBucketedSet.Shutdown()
 			return nil, err
 		}
 		if err := view.Register(MetricPointsCountView, MetricPointsBytesView); err != nil {
+			chExporter.timeSeriesTimeBucketedSet.Shutdown()
 			return nil, err
 		}
 	}

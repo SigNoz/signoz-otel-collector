@@ -12,6 +12,7 @@ import (
 	"github.com/SigNoz/signoz-otel-collector/pkg/timebucketedset"
 )
 
+// Config defines configuration for ClickHouse Metrics exporter.
 type Config struct {
 	exporterhelper.TimeoutConfig `mapstructure:",squash"`                                 // squash ensures fields are correctly decoded in embedded struct.
 	BackOffConfig                configretry.BackOffConfig                                `mapstructure:"retry_on_failure"`

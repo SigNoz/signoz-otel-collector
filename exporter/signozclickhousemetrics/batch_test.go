@@ -577,6 +577,18 @@ func Test_planTimeSeriesRuleChange(t *testing.T) {
 				{reducedFingerprint: 47, isReduced: true, writeCurrent: true},
 			},
 		},
+		{
+			name:        "RuleCreated_InsideOneBatch_SeriesIsItsOwnReduction_RawAndReducedRows",
+			fingerprint: 48,
+			batches: [][]datapoint{
+				{{at: 19 * time.Minute}, {at: 21 * time.Minute, reducedFingerprint: 48}},
+			},
+			want: []wantRow{
+				{writeCurrent: true},
+				{reducedFingerprint: 48, writeCurrent: true},
+				{reducedFingerprint: 48, isReduced: true, writeCurrent: true},
+			},
+		},
 	}
 	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {

@@ -38,7 +38,11 @@ Optional:
   spread out. The set reports `otelcol.timebucketedset.*` internal metrics
   with an `exporter` attribute.
   - `max_buckets` (default `3`, min `2`): live hour buckets; a newer hour
-    evicts the oldest when full.
+    evicts the oldest when full. A datapoint whose hour is older than the
+    live hours, or 2 or more hours after the hour of the clock, has no bucket:
+    its series row is written in each batch that carries it. Span metrics from
+    late spans are a known source. `otelcol.timebucketedset.plan.ids` with
+    `result="no_bucket"` counts these rows.
   - `max_bucket_size` (default `268435456`, min `33554432`): bytes per bucket,
     about 19M series per 256 MiB. A series under a reduction rule takes 8
     more bytes, for its reduced fingerprint. Allocated as mmap chunks, outside

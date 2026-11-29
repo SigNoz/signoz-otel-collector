@@ -24,7 +24,6 @@ type batch struct {
 	logger                    *zap.Logger
 }
 
-// tsKey identifies a time series row within one batch.
 type tsKey struct {
 	fingerprint        uint64
 	reducedFingerprint uint64
@@ -45,13 +44,12 @@ func newBatch(logger *zap.Logger, timeSeriesTimeBucketedSet *timebucketedset.Set
 	}
 }
 
-// seenTs records key and reports whether it was already recorded.
-func (b *batch) seenTs(key tsKey) bool {
+func (b *batch) firstSeen(key tsKey) bool {
 	if _, ok := b.tsSeen[key]; ok {
-		return true
+		return false
 	}
 	b.tsSeen[key] = struct{}{}
-	return false
+	return true
 }
 
 func (b *batch) addMetadata(name, desc, unit string, typ pmetric.MetricType, temporality pmetric.AggregationTemporality, isMonotonic bool, fingerprint *pkgfingerprint.Fingerprint, firstSeenUnixMilli, lastSeenUnixMilli int64) {
@@ -127,11 +125,11 @@ func (b *batch) planTimeSeries(row ts, fingerprint *pkgfingerprint.Fingerprint, 
 	row.bucketStart = row.unixMilli / timeSeriesBucket.Milliseconds() * timeSeriesBucket.Milliseconds()
 
 	var key [17]byte
-	if !b.seenTs(tsKey{fingerprint: row.fingerprint, reducedFingerprint: row.reducedFingerprint, bucketStart: row.bucketStart}) {
+	if b.firstSeen(tsKey{fingerprint: row.fingerprint, reducedFingerprint: row.reducedFingerprint, bucketStart: row.bucketStart}) {
 		row.writeCurrent, row.writeNext = b.timeSeriesTimeBucketedSet.Plan(timeSeriesID(&key, row.fingerprint, row.reducedFingerprint, false), row.bucketStart, b.nowMilli)
 	}
 	var reducedCurrent, reducedNext bool
-	if reduced != nil && !b.seenTs(tsKey{fingerprint: reduced.fingerprint, reduced: true, bucketStart: row.bucketStart}) {
+	if reduced != nil && b.firstSeen(tsKey{fingerprint: reduced.fingerprint, reduced: true, bucketStart: row.bucketStart}) {
 		reducedCurrent, reducedNext = b.timeSeriesTimeBucketedSet.Plan(timeSeriesID(&key, reduced.fingerprint, reduced.fingerprint, true), row.bucketStart, b.nowMilli)
 	}
 
