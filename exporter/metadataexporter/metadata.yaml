@@ -3,3 +3,68 @@ status:
   class: exporter
   stability:
     stable: [traces, logs, metrics]
+
+attributes:
+  field_key_state:
+    name_override: state
+    description: "State of a field key in memory. written: it has a row of today. waiting: no insert of it has passed yet."
+    type: string
+    enum: [written, waiting]
+  signal:
+    description: Signal of the exporter.
+    type: string
+    enum: [logs, traces]
+  source:
+    description: Space inside the signal, from field_values.source. Empty for the default space.
+    type: string
+
+telemetry:
+  metrics:
+    metadataexporter.field_key.count:
+      enabled: true
+      stability:
+        level: alpha
+      prefix: otelcol.
+      description: Field keys in memory.
+      unit: "{key}"
+      sum:
+        value_type: int
+        monotonic: false
+        async: true
+      attributes: [field_key_state, signal, source]
+
+    metadataexporter.field_key.insert.errors:
+      enabled: true
+      stability:
+        level: alpha
+      prefix: otelcol.
+      description: Failed inserts of field keys. The keys wait and are inserted again.
+      unit: "{insert}"
+      sum:
+        value_type: int
+        monotonic: true
+      attributes: [signal, source]
+
+    metadataexporter.field_key.not_queued:
+      enabled: true
+      stability:
+        level: alpha
+      prefix: otelcol.
+      description: Field keys seen while the list of waiting keys was full. Such a key has no row until its next record.
+      unit: "{key}"
+      sum:
+        value_type: int
+        monotonic: true
+      attributes: [signal, source]
+
+    metadataexporter.field_key.writes:
+      enabled: true
+      stability:
+        level: alpha
+      prefix: otelcol.
+      description: Rows written to field_keys_v2. Each key is written once a day.
+      unit: "{key}"
+      sum:
+        value_type: int
+        monotonic: true
+      attributes: [signal, source]
