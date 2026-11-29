@@ -132,13 +132,21 @@ type ts struct {
 
 // timeSeriesID packs a fingerprint and its reduced flag into key. A series whose
 // rule drops nothing is its own reduction, so raw and reduced rows need
-// distinct ids.
-func timeSeriesID(key *[9]byte, fingerprint uint64, reduced bool) []byte {
+// distinct ids. A raw row under a rule also carries its reduced fingerprint:
+// the buffer views and the sharding key route on it, so a rule change must
+// give the row a new id. A reduced row's reduced fingerprint is its
+// fingerprint.
+func timeSeriesID(key *[17]byte, fingerprint, reducedFingerprint uint64, reduced bool) []byte {
 	binary.LittleEndian.PutUint64(key[:8], fingerprint)
-	key[8] = 0
 	if reduced {
 		key[8] = 1
+		return key[:9]
 	}
+	key[8] = 0
+	if reducedFingerprint == 0 {
+		return key[:9]
+	}
+	binary.LittleEndian.PutUint64(key[9:], reducedFingerprint)
 	return key[:]
 }
 
@@ -1279,10 +1287,10 @@ func (c *clickhouseMetricsExporter) writeBatch(ctx context.Context, batch *batch
 // timeSeries, reusing one key buffer across yields.
 func writtenTimeSeriesIDs(timeSeries []ts) iter.Seq2[[]byte, int64] {
 	return func(yield func([]byte, int64) bool) {
-		var key [9]byte
+		var key [17]byte
 		for i := range timeSeries {
 			row := &timeSeries[i]
-			id := timeSeriesID(&key, row.fingerprint, row.isReduced)
+			id := timeSeriesID(&key, row.fingerprint, row.reducedFingerprint, row.isReduced)
 			if row.writeCurrent && !yield(id, row.bucketStart) {
 				return
 			}

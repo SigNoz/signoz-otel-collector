@@ -27,9 +27,10 @@ type batch struct {
 
 // tsKey identifies a time series row within one batch.
 type tsKey struct {
-	fingerprint uint64
-	reduced     bool
-	bucketStart int64
+	fingerprint        uint64
+	reducedFingerprint uint64
+	reduced            bool
+	bucketStart        int64
 }
 
 // newBatch pre-sizes each slice from a per-table hint (the previous batch's length).
@@ -137,13 +138,13 @@ func (b *batch) planTimeSeries(row ts, fingerprint *pkgfingerprint.Fingerprint, 
 		return
 	}
 
-	var key [9]byte
-	if !b.seenTs(tsKey{fingerprint: row.fingerprint, bucketStart: row.bucketStart}) {
-		row.writeCurrent, row.writeNext = b.timeSeriesTimeBucketedSet.Plan(timeSeriesID(&key, row.fingerprint, false), row.bucketStart, b.nowMilli)
+	var key [17]byte
+	if !b.seenTs(tsKey{fingerprint: row.fingerprint, reducedFingerprint: row.reducedFingerprint, bucketStart: row.bucketStart}) {
+		row.writeCurrent, row.writeNext = b.timeSeriesTimeBucketedSet.Plan(timeSeriesID(&key, row.fingerprint, row.reducedFingerprint, false), row.bucketStart, b.nowMilli)
 	}
 	var reducedCurrent, reducedNext bool
 	if reduced != nil && !b.seenTs(tsKey{fingerprint: reduced.fingerprint, reduced: true, bucketStart: row.bucketStart}) {
-		reducedCurrent, reducedNext = b.timeSeriesTimeBucketedSet.Plan(timeSeriesID(&key, reduced.fingerprint, true), row.bucketStart, b.nowMilli)
+		reducedCurrent, reducedNext = b.timeSeriesTimeBucketedSet.Plan(timeSeriesID(&key, reduced.fingerprint, reduced.fingerprint, true), row.bucketStart, b.nowMilli)
 	}
 
 	if row.writeCurrent || row.writeNext {

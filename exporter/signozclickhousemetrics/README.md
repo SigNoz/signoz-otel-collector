@@ -42,8 +42,9 @@ Optional:
   - `max_buckets` (default `3`, min `2`): live hour buckets; a newer hour
     evicts the oldest when full.
   - `max_bucket_size` (default `268435456`, min `33554432`): bytes per bucket,
-    about 19M series per 256 MiB. Allocated as mmap chunks, outside what
-    `memory_limiter` sees.
+    about 19M series per 256 MiB. A series under a reduction rule takes 8
+    more bytes, for its reduced fingerprint. Allocated as mmap chunks, outside
+    what `memory_limiter` sees.
   - `pre_write_window` (default `15m`, `0` disables): must be under `1h`.
 - `timeout`, `retry_on_failure`, `sending_queue`: standard
   [exporterhelper](https://github.com/open-telemetry/opentelemetry-collector/tree/main/exporter/exporterhelper)
