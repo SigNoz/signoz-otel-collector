@@ -46,13 +46,12 @@ func TestConfig_Validate_MetadataWriteSampleRatio(t *testing.T) {
 func TestConfig_Validate_TimeBucketedSet(t *testing.T) {
 	testCases := []struct {
 		name    string
-		set     TimeBucketedSetConfig
+		set     timebucketedset.Config
 		wantErr bool
 	}{
-		{name: "Disabled_InvalidValues_Ignored", set: TimeBucketedSetConfig{Config: timebucketedset.Config{MaxBuckets: 1, PreWriteWindow: 2 * time.Hour}}},
-		{name: "Enabled_ZeroValues_TakeDefaults", set: TimeBucketedSetConfig{Enabled: true}},
-		{name: "Enabled_PreWriteWindowNotUnderBucket_Rejected", set: TimeBucketedSetConfig{Enabled: true, Config: timebucketedset.Config{PreWriteWindow: time.Hour}}, wantErr: true},
-		{name: "Enabled_SingleBucket_Rejected", set: TimeBucketedSetConfig{Enabled: true, Config: timebucketedset.Config{MaxBuckets: 1}}, wantErr: true},
+		{name: "ZeroValues_TakeDefaults"},
+		{name: "PreWriteWindowNotUnderBucket_Rejected", set: timebucketedset.Config{PreWriteWindow: time.Hour}, wantErr: true},
+		{name: "SingleBucket_Rejected", set: timebucketedset.Config{MaxBuckets: 1}, wantErr: true},
 	}
 	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {
@@ -76,7 +75,6 @@ func TestConfig_Unmarshal_TimeBucketedSet(t *testing.T) {
 	conf := confmap.NewFromStringMap(map[string]any{
 		"dsn": "tcp://localhost:9000?database=default",
 		"time_bucketed_set": map[string]any{
-			"enabled":          true,
 			"max_buckets":      4,
 			"max_bucket_size":  64 << 20,
 			"pre_write_window": "10m",
@@ -84,8 +82,5 @@ func TestConfig_Unmarshal_TimeBucketedSet(t *testing.T) {
 	})
 	require.NoError(t, conf.Unmarshal(cfg))
 	require.NoError(t, cfg.(*Config).Validate())
-	require.Equal(t, TimeBucketedSetConfig{
-		Enabled: true,
-		Config:  timebucketedset.Config{MaxBuckets: 4, MaxBucketSize: 64 << 20, PreWriteWindow: 10 * time.Minute},
-	}, cfg.(*Config).TimeBucketedSet)
+	require.Equal(t, timebucketedset.Config{MaxBuckets: 4, MaxBucketSize: 64 << 20, PreWriteWindow: 10 * time.Minute}, cfg.(*Config).TimeBucketedSet)
 }

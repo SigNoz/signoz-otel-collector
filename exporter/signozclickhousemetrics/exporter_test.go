@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ClickHouse/clickhouse-go/v2"
+	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 	cmock "github.com/SigNoz/clickhouse-go-mock"
 	"github.com/SigNoz/signoz-otel-collector/usage"
 	"github.com/google/uuid"
@@ -20,11 +22,13 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/zeebo/assert"
 	"go.opentelemetry.io/collector/exporter/exportertest"
+	"go.opentelemetry.io/collector/pdata/pcommon"
 	"go.opentelemetry.io/collector/pdata/pmetric"
 	"go.opentelemetry.io/otel/metric/noop"
 	"go.uber.org/zap"
 
 	internalmetadata "github.com/SigNoz/signoz-otel-collector/exporter/signozclickhousemetrics/internal/metadata"
+	pkgfingerprint "github.com/SigNoz/signoz-otel-collector/internal/common/fingerprint"
 )
 
 func Test_prepareBatchGauge(t *testing.T) {
@@ -1159,10 +1163,9 @@ func Test_shutdown(t *testing.T) {
 	}
 }
 
-func newTimeBucketedSetExporter(t *testing.T, enabled bool, opts ...ExporterOption) *clickhouseMetricsExporter {
+func newTimeBucketedSetExporter(t *testing.T, opts ...ExporterOption) *clickhouseMetricsExporter {
 	t.Helper()
 	cfg := &Config{MetadataWriteSampleRatio: 1}
-	cfg.TimeBucketedSet.Enabled = enabled
 	cfg.TimeBucketedSet.MaxBucketSize = 32 << 20
 	cfg.TimeBucketedSet.PreWriteWindow = 15 * time.Minute
 	exp, err := NewClickHouseExporter(append([]ExporterOption{
@@ -1178,13 +1181,11 @@ func newTimeBucketedSetExporter(t *testing.T, enabled bool, opts ...ExporterOpti
 func Test_writeBatchMarksSeriesOnlyAfterSend(t *testing.T) {
 	testCases := []struct {
 		name                string
-		enabled             bool
 		sendErr             error
 		wantTsOnSecondBatch int
 	}{
-		{name: "Disabled_SecondBatchPlansEveryRow", wantTsOnSecondBatch: 1},
-		{name: "Enabled_SendSucceeds_SecondBatchSkipsAppliedSeries", enabled: true, wantTsOnSecondBatch: 0},
-		{name: "Enabled_SendFails_SecondBatchReplansSeries", enabled: true, sendErr: errors.New("send failed"), wantTsOnSecondBatch: 1},
+		{name: "SendSucceeds_SecondBatchSkipsAppliedSeries", wantTsOnSecondBatch: 0},
+		{name: "SendFails_SecondBatchReplansSeries", sendErr: errors.New("send failed"), wantTsOnSecondBatch: 1},
 	}
 	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {
@@ -1198,12 +1199,12 @@ func Test_writeBatchMarksSeriesOnlyAfterSend(t *testing.T) {
 			}
 			conn.ExpectPrepareBatch(fmt.Sprintf(metadataSQLTmpl, "", ""))
 
-			exp := newTimeBucketedSetExporter(t, testCase.enabled, WithConn(conn))
+			exp := newTimeBucketedSetExporter(t, WithConn(conn))
 
 			metrics := pmetricsgen.GenerateGaugeMetrics(1, 1, 1, 1, 1, 0, 0)
 			first := exp.prepareBatch(context.Background(), metrics)
 			require.Len(t, first.ts, 1)
-			assert.Equal(t, testCase.enabled, first.ts[0].writeCurrent)
+			assert.True(t, first.ts[0].writeCurrent)
 
 			err = exp.writeBatch(context.Background(), first)
 			if testCase.sendErr != nil {
@@ -1215,6 +1216,72 @@ func Test_writeBatchMarksSeriesOnlyAfterSend(t *testing.T) {
 			second := exp.prepareBatch(context.Background(), metrics)
 			assert.Equal(t, 1, len(second.samples))
 			assert.Equal(t, testCase.wantTsOnSecondBatch, len(second.ts))
+		})
+	}
+}
+
+// appendRecorder is a connection whose batches keep the rows appended to them;
+// cmock drops the arguments of Append.
+type appendRecorder struct {
+	clickhouse.Conn
+	rows [][]any
+}
+
+func (r *appendRecorder) PrepareBatch(context.Context, string, ...driver.PrepareBatchOption) (driver.Batch, error) {
+	return recordedBatch{recorder: r}, nil
+}
+
+type recordedBatch struct {
+	driver.Batch
+	recorder *appendRecorder
+}
+
+func (b recordedBatch) Append(row ...any) error {
+	b.recorder.rows = append(b.recorder.rows, row)
+	return nil
+}
+
+func (b recordedBatch) Send() error { return nil }
+
+func (b recordedBatch) Close() error { return nil }
+
+func Test_writeBatchPreWritesNextHour(t *testing.T) {
+	bucketStart := time.Date(2026, 9, 22, 10, 0, 0, 0, time.UTC).UnixMilli()
+	nextBucketStart := bucketStart + time.Hour.Milliseconds()
+
+	pointAttrs := pcommon.NewMap()
+	pointAttrs.PutStr("host", "a")
+	point := pkgfingerprint.NewFingerprint(pkgfingerprint.PointFingerprintType, 0, pointAttrs, map[string]string{"__temporality__": "Unspecified"})
+
+	conn := &appendRecorder{}
+	exp := newTimeBucketedSetExporter(t, WithConn(conn))
+
+	// the cases are consecutive batches of one series against one set
+	testCases := []struct {
+		name          string
+		at            time.Duration
+		wantUnixMilli []int64
+	}{
+		{name: "FirstSeenInPreWriteWindow_CurrentHour", at: 50 * time.Minute, wantUnixMilli: []int64{bucketStart}},
+		{name: "SeenInPreWriteWindow_NextHour", at: time.Hour - time.Millisecond, wantUnixMilli: []int64{nextBucketStart}},
+		{name: "PreWritten_NoRow", at: time.Hour - time.Millisecond},
+		{name: "NextHour_NoRow", at: time.Hour + time.Minute},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			b := newBatch(zap.NewNop(), exp.timeSeriesTimeBucketedSet, 0, 0, 0)
+			b.nowMilli = bucketStart + testCase.at.Milliseconds()
+			b.planTimeSeries(ts{metricName: "http.requests", fingerprint: 42, unixMilli: b.nowMilli}, point, map[string]string{"__scope.name__": "test"}, map[string]string{"service.name": "svc"}, nil)
+
+			conn.rows = nil
+			require.NoError(t, exp.writeBatch(context.Background(), b))
+
+			var gotUnixMilli []int64
+			for _, row := range conn.rows {
+				// unix_milli is the ninth column of timeSeriesSQLTmpl
+				gotUnixMilli = append(gotUnixMilli, row[8].(int64))
+			}
+			assert.Equal(t, testCase.wantUnixMilli, gotUnixMilli)
 		})
 	}
 }

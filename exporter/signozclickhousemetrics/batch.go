@@ -18,9 +18,8 @@ type batch struct {
 	metaIdx map[metaKey]int
 	// per-batch dedup of time series rows: the time bucketed set is only marked
 	// after a successful send, so repeats within one batch must be caught here
-	tsSeen   map[tsKey]struct{}
-	nowMilli int64
-	// nil when the exporter deduplicates through the TTL cache instead
+	tsSeen                    map[tsKey]struct{}
+	nowMilli                  int64
 	timeSeriesTimeBucketedSet *timebucketedset.Set
 	logger                    *zap.Logger
 }
@@ -122,21 +121,10 @@ func (row *ts) setLabels(fingerprint *pkgfingerprint.Fingerprint, scopeAttrs, re
 }
 
 // planTimeSeries adds the time series rows one datapoint needs. row carries
-// only scalar fields. Without the time bucketed set every row is built and the
-// TTL cache decides at write time; with it, labels are built solely for rows
-// that will be written, which in steady state is none.
-func (b *batch) planTimeSeries(row ts, fingerprint *pkgfingerprint.Fingerprint, scopeAttrs, resourceAttrs map[string]string, reducer *reducer, reduced *reducedSeries) {
+// only scalar fields: labels are built solely for rows that will be written,
+// which in steady state is none.
+func (b *batch) planTimeSeries(row ts, fingerprint *pkgfingerprint.Fingerprint, scopeAttrs, resourceAttrs map[string]string, reduced *reducedSeries) {
 	row.bucketStart = row.unixMilli / timeSeriesBucket.Milliseconds() * timeSeriesBucket.Milliseconds()
-
-	if b.timeSeriesTimeBucketedSet == nil {
-		row.setLabels(fingerprint, scopeAttrs, resourceAttrs)
-		b.addTs(&row)
-		if reduced != nil && reducer.firstSeen(reduced.fingerprint) {
-			reducedRow := reducedTsFrom(&row, reduced)
-			b.addTs(&reducedRow)
-		}
-		return
-	}
 
 	var key [17]byte
 	if !b.seenTs(tsKey{fingerprint: row.fingerprint, reducedFingerprint: row.reducedFingerprint, bucketStart: row.bucketStart}) {

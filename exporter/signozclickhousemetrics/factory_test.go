@@ -13,7 +13,6 @@ func TestCreateDefaultConfig(t *testing.T) {
 	cfg := factory.CreateDefaultConfig()
 	require.NotNil(t, cfg)
 	timeBucketedSet := cfg.(*Config).TimeBucketedSet
-	assert.False(t, timeBucketedSet.Enabled)
 	assert.Equal(t, 15*time.Minute, timeBucketedSet.PreWriteWindow)
 	assert.Equal(t, 3, timeBucketedSet.MaxBuckets)
 }

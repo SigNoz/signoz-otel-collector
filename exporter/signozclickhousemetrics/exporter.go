@@ -23,7 +23,6 @@ import (
 
 	"github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
-	"github.com/jellydator/ttlcache/v3"
 	"go.opentelemetry.io/collector/component"
 	"go.opentelemetry.io/collector/exporter"
 	"go.opentelemetry.io/collector/pdata/pcommon"
@@ -63,8 +62,6 @@ type clickhouseMetricsExporter struct {
 	cfg                       *Config
 	logger                    *zap.Logger
 	meter                     metricapi.Meter
-	cache                     *ttlcache.Cache[string, bool]
-	cacheRunning              bool
 	timeSeriesTimeBucketedSet *timebucketedset.Set
 	conn                      clickhouse.Conn
 	wg                        sync.WaitGroup
@@ -197,13 +194,6 @@ func WithEnableExpHist(enableExpHist bool) ExporterOption {
 	}
 }
 
-func WithCache(cache *ttlcache.Cache[string, bool]) ExporterOption {
-	return func(e *clickhouseMetricsExporter) error {
-		e.cache = cache
-		return nil
-	}
-}
-
 func WithConn(conn clickhouse.Conn) ExporterOption {
 	return func(e *clickhouseMetricsExporter) error {
 		e.conn = conn
@@ -244,6 +234,7 @@ func defaultOptions() []ExporterOption {
 		WithLogger(zap.NewNop()),
 		WithEnableExpHist(false),
 		WithMeter(noop.NewMeterProvider().Meter(internalmetadata.ScopeName)),
+		WithSettings(exporter.Settings{TelemetrySettings: component.TelemetrySettings{MeterProvider: noop.NewMeterProvider()}}),
 	}
 }
 
@@ -262,23 +253,16 @@ func NewClickHouseExporter(opts ...ExporterOption) (*clickhouseMetricsExporter, 
 		chExporter.logger.Warn("enable_exp_hist no longer writes DD sketches: exponential histogram percentiles are unavailable; only .count, .sum, .min and .max samples are written")
 	}
 
-	if chExporter.cfg.TimeBucketedSet.Enabled {
-		set, err := timebucketedset.New(
-			timeSeriesBucket,
-			chExporter.cfg.TimeBucketedSet.Config,
-			chExporter.settings.TelemetrySettings,
-			attribute.String("exporter", chExporter.settings.ID.String()),
-		)
-		if err != nil {
-			return nil, err
-		}
-		chExporter.timeSeriesTimeBucketedSet = set
-	} else if chExporter.cache == nil {
-		chExporter.cache = ttlcache.New(
-			ttlcache.WithTTL[string, bool](45*time.Minute),
-			ttlcache.WithDisableTouchOnHit[string, bool](),
-		)
+	set, err := timebucketedset.New(
+		timeSeriesBucket,
+		chExporter.cfg.TimeBucketedSet,
+		chExporter.settings.TelemetrySettings,
+		attribute.String("exporter", chExporter.settings.ID.String()),
+	)
+	if err != nil {
+		return nil, err
 	}
+	chExporter.timeSeriesTimeBucketedSet = set
 
 	if chExporter.cfg.Reduction.Enabled {
 		chExporter.samplesSQL = fmt.Sprintf(bufferSamplesSQLTmpl, chExporter.cfg.Database, chExporter.cfg.Reduction.BufferSamplesTable)
@@ -289,7 +273,6 @@ func NewClickHouseExporter(opts ...ExporterOption) (*clickhouseMetricsExporter, 
 	}
 	chExporter.metadataSQL = fmt.Sprintf(metadataSQLTmpl, chExporter.cfg.Database, chExporter.cfg.MetadataTable)
 
-	var err error
 	if chExporter.cfg.Reduction.Enabled {
 		chExporter.reductionActiveRules, err = chExporter.meter.Int64Gauge(
 			"exporter_reduction_active_rules",
@@ -339,10 +322,6 @@ func NewClickHouseExporter(opts ...ExporterOption) (*clickhouseMetricsExporter, 
 }
 
 func (c *clickhouseMetricsExporter) Start(ctx context.Context, host component.Host) error {
-	if c.timeSeriesTimeBucketedSet == nil {
-		go c.cache.Start()
-		c.cacheRunning = true
-	}
 	if c.cfg.Reduction.Enabled {
 		// fail open: with no rules loaded everything is written unreduced, which is always correct
 		pollCtx, cancel := context.WithTimeout(ctx, rulesPollTimeout)
@@ -354,12 +333,7 @@ func (c *clickhouseMetricsExporter) Start(ctx context.Context, host component.Ho
 }
 
 func (c *clickhouseMetricsExporter) Shutdown(ctx context.Context) error {
-	if c.cacheRunning {
-		c.cache.Stop()
-	}
-	if c.timeSeriesTimeBucketedSet != nil {
-		c.timeSeriesTimeBucketedSet.Shutdown()
-	}
+	c.timeSeriesTimeBucketedSet.Shutdown()
 	if c.usageCollector != nil {
 		err := c.usageCollector.Stop()
 		if err != nil {
@@ -436,7 +410,7 @@ func (c *clickhouseMetricsExporter) processGauge(batch *batch, metric pmetric.Me
 			fingerprint:        fingerprint.HashWithName(name),
 			reducedFingerprint: reduced.fingerprintOrZero(),
 			unixMilli:          unixMilli,
-		}, fingerprint, scopeFingerprintMap, resourceFingerprintMap, reducer, reduced)
+		}, fingerprint, scopeFingerprintMap, resourceFingerprintMap, reduced)
 	}
 
 	// Add resource/scope metadata AFTER loop with tracked timestamps
@@ -508,7 +482,7 @@ func (c *clickhouseMetricsExporter) processSum(batch *batch, metric pmetric.Metr
 			fingerprint:        fingerprint.HashWithName(name),
 			reducedFingerprint: reduced.fingerprintOrZero(),
 			unixMilli:          unixMilli,
-		}, fingerprint, scopeFingerprintMap, resourceFingerprintMap, reducer, reduced)
+		}, fingerprint, scopeFingerprintMap, resourceFingerprintMap, reduced)
 	}
 
 	// Add resource/scope metadata AFTER loop with tracked timestamps
@@ -590,7 +564,7 @@ func (c *clickhouseMetricsExporter) processHistogram(b *batch, metric pmetric.Me
 			fingerprint:        fingerprint.HashWithName(name + suffix),
 			reducedFingerprint: reduced.fingerprintOrZero(),
 			unixMilli:          unixMilli,
-		}, fingerprint, scopeFingerprintMap, resourceFingerprintMap, reducer, reduced)
+		}, fingerprint, scopeFingerprintMap, resourceFingerprintMap, reduced)
 	}
 
 	addBucketSample := func(batch *batch, dp pmetric.HistogramDataPoint, suffix string, reducer *reducer) {
@@ -633,7 +607,7 @@ func (c *clickhouseMetricsExporter) processHistogram(b *batch, metric pmetric.Me
 				fingerprint:        fingerprint.HashWithName(name + suffix),
 				reducedFingerprint: reduced.fingerprintOrZero(),
 				unixMilli:          unixMilli,
-			}, fingerprint, scopeFingerprintMap, resourceFingerprintMap, reducer, reduced)
+			}, fingerprint, scopeFingerprintMap, resourceFingerprintMap, reduced)
 		}
 
 		// add le=+Inf sample
@@ -665,7 +639,7 @@ func (c *clickhouseMetricsExporter) processHistogram(b *batch, metric pmetric.Me
 			fingerprint:        fingerprint.HashWithName(name + suffix),
 			reducedFingerprint: reduced.fingerprintOrZero(),
 			unixMilli:          unixMilli,
-		}, fingerprint, scopeFingerprintMap, resourceFingerprintMap, reducer, reduced)
+		}, fingerprint, scopeFingerprintMap, resourceFingerprintMap, reduced)
 	}
 
 	firstSeenUnixMilli := int64(math.MaxInt64)
@@ -779,7 +753,7 @@ func (c *clickhouseMetricsExporter) processSummary(b *batch, metric pmetric.Metr
 			fingerprint:        fingerprint.HashWithName(name + suffix),
 			reducedFingerprint: reduced.fingerprintOrZero(),
 			unixMilli:          unixMilli,
-		}, fingerprint, scopeFingerprintMap, resourceFingerprintMap, reducer, reduced)
+		}, fingerprint, scopeFingerprintMap, resourceFingerprintMap, reduced)
 	}
 
 	addQuantileSample := func(batch *batch, dp pmetric.SummaryDataPoint, suffix string, reducer *reducer) {
@@ -820,7 +794,7 @@ func (c *clickhouseMetricsExporter) processSummary(b *batch, metric pmetric.Metr
 				fingerprint:        fingerprint.HashWithName(name + suffix),
 				reducedFingerprint: reduced.fingerprintOrZero(),
 				unixMilli:          unixMilli,
-			}, fingerprint, scopeFingerprintMap, resourceFingerprintMap, reducer, reduced)
+			}, fingerprint, scopeFingerprintMap, resourceFingerprintMap, reduced)
 		}
 	}
 
@@ -947,7 +921,7 @@ func (c *clickhouseMetricsExporter) processExponentialHistogram(b *batch, metric
 			isMonotonic: sampleIsMonotonic,
 			fingerprint: fingerprint.HashWithName(name + suffix),
 			unixMilli:   unixMilli,
-		}, fingerprint, scopeFingerprintMap, resourceFingerprintMap, nil, nil)
+		}, fingerprint, scopeFingerprintMap, resourceFingerprintMap, nil)
 	}
 
 	firstSeenUnixMilli := int64(math.MaxInt64)
@@ -1090,27 +1064,6 @@ func (c *clickhouseMetricsExporter) writeBatch(ctx context.Context, batch *batch
 			return err
 		}
 		defer func() { _ = statement.Close() }()
-
-		if c.timeSeriesTimeBucketedSet == nil {
-			for i := range timeSeries {
-				ts := &timeSeries[i]
-				cacheKey := makeCacheKey(ts.fingerprint, uint64(ts.bucketStart))
-				if ts.isReduced {
-					// a series whose rule drops nothing is its own reduction: keep raw+reduced rows distinct
-					cacheKey += ":reduced"
-				}
-				if item := c.cache.Get(cacheKey); item != nil {
-					if value := item.Value(); value {
-						continue
-					}
-				}
-				if err := c.appendTimeSeriesRow(statement, ts, ts.bucketStart); err != nil {
-					return err
-				}
-				c.cache.Set(cacheKey, true, ttlcache.DefaultTTL)
-			}
-			return statement.Send()
-		}
 
 		for i := range timeSeries {
 			ts := &timeSeries[i]
@@ -1351,20 +1304,4 @@ func (c *clickhouseMetricsExporter) collectUsageForSample(s *sample) bool {
 		return false
 	}
 	return true
-}
-
-func makeCacheKey(a, b uint64) string {
-	var builder strings.Builder
-	builder.Grow(40) // Max length: 20 digits for each uint64 + 1 for the colon
-
-	// Convert and write the first uint64
-	builder.WriteString(strconv.FormatUint(a, 10))
-
-	// Write the separator
-	builder.WriteByte(':')
-
-	// Convert and write the second uint64
-	builder.WriteString(strconv.FormatUint(b, 10))
-
-	return builder.String()
 }

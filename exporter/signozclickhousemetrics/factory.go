@@ -117,6 +117,6 @@ func createDefaultConfig() component.Config {
 			BufferTimeSeriesTable: "distributed_time_series_v4_buffer",
 		},
 		MetadataWriteSampleRatio: 1.0,
-		TimeBucketedSet:          TimeBucketedSetConfig{Enabled: false, Config: timeBucketedSet},
+		TimeBucketedSet:          timeBucketedSet,
 	}
 }

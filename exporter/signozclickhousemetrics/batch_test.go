@@ -371,9 +371,9 @@ func Test_planTimeSeries(t *testing.T) {
 
 	row := ts{metricName: "http.requests", fingerprint: 42, unixMilli: bucketStart + 5*time.Minute.Milliseconds()}
 
-	plan := func(b *batch, nowMilli int64, reducer *reducer, reduced *reducedSeries) {
+	plan := func(b *batch, nowMilli int64, reduced *reducedSeries) {
 		b.nowMilli = nowMilli
-		b.planTimeSeries(row, point, scopeAttrs, resourceAttrs, reducer, reduced)
+		b.planTimeSeries(row, point, scopeAttrs, resourceAttrs, reduced)
 	}
 	newTestBatch := func(exp *clickhouseMetricsExporter) *batch {
 		return newBatch(zap.NewNop(), exp.timeSeriesTimeBucketedSet, 0, 0, 0)
@@ -386,99 +386,71 @@ func Test_planTimeSeries(t *testing.T) {
 	}
 
 	testCases := []struct {
-		name    string
-		enabled bool
-		run     func(exp *clickhouseMetricsExporter) *batch
-		want    []wantRow
+		name string
+		run  func(exp *clickhouseMetricsExporter) *batch
+		want []wantRow
 	}{
 		{
-			name: "Disabled_RepeatInBatch_EveryRowBuilt",
+			name: "FirstSeen_WritesCurrent",
 			run: func(exp *clickhouseMetricsExporter) *batch {
 				b := newTestBatch(exp)
-				plan(b, midBucket, nil, nil)
-				plan(b, midBucket, nil, nil)
-				return b
-			},
-			want: []wantRow{{}, {}},
-		},
-		{
-			name: "Disabled_Reduced_OneReducedRowPerReducer",
-			run: func(exp *clickhouseMetricsExporter) *batch {
-				b := newTestBatch(exp)
-				r := &reducer{}
-				plan(b, midBucket, r, reduced)
-				plan(b, midBucket, r, reduced)
-				return b
-			},
-			want: []wantRow{{}, {isReduced: true}, {}},
-		},
-		{
-			name:    "Enabled_FirstSeen_WritesCurrent",
-			enabled: true,
-			run: func(exp *clickhouseMetricsExporter) *batch {
-				b := newTestBatch(exp)
-				plan(b, midBucket, nil, nil)
+				plan(b, midBucket, nil)
 				return b
 			},
 			want: []wantRow{{writeCurrent: true}},
 		},
 		{
-			name:    "Enabled_RepeatInBatch_PlannedOnce",
-			enabled: true,
+			name: "RepeatInBatch_PlannedOnce",
 			run: func(exp *clickhouseMetricsExporter) *batch {
 				b := newTestBatch(exp)
-				plan(b, midBucket, nil, nil)
-				plan(b, midBucket, nil, nil)
+				plan(b, midBucket, nil)
+				plan(b, midBucket, nil)
 				return b
 			},
 			want: []wantRow{{writeCurrent: true}},
 		},
 		{
-			name:    "Enabled_Applied_NoRow",
-			enabled: true,
+			name: "Applied_NoRow",
 			run: func(exp *clickhouseMetricsExporter) *batch {
 				first := newTestBatch(exp)
-				plan(first, midBucket, nil, nil)
+				plan(first, midBucket, nil)
 				exp.timeSeriesTimeBucketedSet.Apply(writtenTimeSeriesIDs(first.ts))
 				second := newTestBatch(exp)
-				plan(second, midBucket, nil, nil)
+				plan(second, midBucket, nil)
 				return second
 			},
 			want: nil,
 		},
 		{
-			name:    "Enabled_Applied_InPreWriteWindow_WritesNext",
-			enabled: true,
+			name: "Applied_InPreWriteWindow_WritesNext",
 			run: func(exp *clickhouseMetricsExporter) *batch {
 				first := newTestBatch(exp)
-				plan(first, midBucket, nil, nil)
+				plan(first, midBucket, nil)
 				exp.timeSeriesTimeBucketedSet.Apply(writtenTimeSeriesIDs(first.ts))
 				second := newTestBatch(exp)
-				plan(second, lastMilliOfBucket, nil, nil)
+				plan(second, lastMilliOfBucket, nil)
 				return second
 			},
 			want: []wantRow{{writeNext: true}},
 		},
 		{
-			name:    "Enabled_Reduced_RawAndReducedRowsDistinct",
-			enabled: true,
+			name: "Reduced_RawAndReducedRowsDistinct",
 			run: func(exp *clickhouseMetricsExporter) *batch {
 				b := newTestBatch(exp)
-				plan(b, midBucket, &reducer{}, reduced)
-				plan(b, midBucket, &reducer{}, reduced)
+				plan(b, midBucket, reduced)
+				plan(b, midBucket, reduced)
 				return b
 			},
 			want: []wantRow{{writeCurrent: true}, {isReduced: true, writeCurrent: true}},
 		},
 		{
-			name:    "Enabled_Reduced_Applied_NoRow",
-			enabled: true,
+			name: "Reduced_Applied_NoRow",
 			run: func(exp *clickhouseMetricsExporter) *batch {
 				first := newTestBatch(exp)
-				plan(first, midBucket, &reducer{}, reduced)
+				plan(first, midBucket, reduced)
 				exp.timeSeriesTimeBucketedSet.Apply(writtenTimeSeriesIDs(first.ts))
 				second := newTestBatch(exp)
-				plan(second, midBucket, &reducer{}, reduced)
+				plan(second, midBucket, reduced)
 				return second
 			},
 			want: nil,
@@ -486,7 +458,7 @@ func Test_planTimeSeries(t *testing.T) {
 	}
 	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {
-			exp := newTimeBucketedSetExporter(t, testCase.enabled)
+			exp := newTimeBucketedSetExporter(t)
 			b := testCase.run(exp)
 			require.Len(t, b.ts, len(testCase.want))
 			for i, want := range testCase.want {
@@ -608,7 +580,7 @@ func Test_planTimeSeriesRuleChange(t *testing.T) {
 	}
 	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {
-			exp := newTimeBucketedSetExporter(t, true)
+			exp := newTimeBucketedSetExporter(t)
 			var b *batch
 			for i, datapoints := range testCase.batches {
 				if i > 0 {
@@ -622,7 +594,7 @@ func Test_planTimeSeriesRuleChange(t *testing.T) {
 						reduced = &reducedSeries{fingerprint: dp.reducedFingerprint, point: point, scope: point, resource: point}
 					}
 					b.nowMilli = row.unixMilli
-					b.planTimeSeries(row, point, map[string]string{"__scope.name__": "test"}, map[string]string{"service.name": "svc"}, &reducer{}, reduced)
+					b.planTimeSeries(row, point, map[string]string{"__scope.name__": "test"}, map[string]string{"service.name": "svc"}, reduced)
 				}
 			}
 
