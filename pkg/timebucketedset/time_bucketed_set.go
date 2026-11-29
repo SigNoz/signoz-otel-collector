@@ -22,6 +22,9 @@ type Set struct {
 	// Buckets which are unused are kept here to prevent re-allocating buckets.
 	spareBuckets []*fastcache.Cache
 
+	// Set by Shutdown. No bucket is created afterwards.
+	shutdown bool
+
 	// The duration in milliseconds of each bucket in the bucketset.
 	width int64
 
@@ -65,9 +68,21 @@ func New(width time.Duration, config Config, settings component.TelemetrySetting
 	return bs, nil
 }
 
-// Shutdown stops reporting metrics. The set stays usable.
+// Shutdown stops reporting metrics and resets every bucket, because fastcache
+// holds bucket memory outside the Go heap until Reset. Afterwards Plan answers
+// (true, false) for every id and Apply ignores every row.
 func (bs *Set) Shutdown() {
+	// Unregister before locking: a collection in progress holds the meter's lock while its callback waits for mtx.
 	bs.telemetry.builder.Shutdown()
+
+	bs.mtx.Lock()
+	defer bs.mtx.Unlock()
+
+	bs.shutdown = true
+	for _, bucket := range bs.buckets {
+		bucket.Reset()
+	}
+	clear(bs.buckets)
 }
 
 func (bs *Set) BucketStart(unixMilliseconds int64) int64 {
@@ -147,6 +162,11 @@ func (bs *Set) getOrCreateBucket(bucketStartUnixMilliseconds int64, unixMillisec
 }
 
 func (bs *Set) createBucket(bucketStartUnixMilliseconds int64) {
+	// Nothing resets a bucket created after Shutdown.
+	if bs.shutdown {
+		return
+	}
+
 	// If a bucket exists for this bucket start, do nothing.
 	if _, ok := bs.buckets[bucketStartUnixMilliseconds]; ok {
 		return
