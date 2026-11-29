@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/VictoriaMetrics/fastcache"
 	"github.com/cespare/xxhash/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -629,4 +630,89 @@ func TestShutdown_StopsObserving(t *testing.T) {
 	set.Shutdown()
 	_, err = telemetry.GetMetric("otelcol.timebucketedset.bucket.count")
 	assert.Error(t, err)
+}
+
+func TestShutdown_ReturnsBucketMemory(t *testing.T) {
+	base := time.Date(2026, 9, 22, 8, 0, 0, 0, time.UTC).UnixMilli()
+	set := newSet(t, time.Hour, 2, 0)
+	id := []byte{0x5a}
+
+	var buckets []*fastcache.Cache
+	for _, bucketStart := range []int64{base, base + time.Hour.Milliseconds()} {
+		require.NoError(t, RunSteps(set, []Step{
+			PlanStep(id, bucketStart, bucketStart+1, ExpectedBool(true), ExpectedBool(false)),
+			ApplyStep(id, bucketStart),
+		}))
+		require.NotNil(t, set.buckets[bucketStart])
+		buckets = append(buckets, set.buckets[bucketStart])
+	}
+	chunkBytes := func(bucket *fastcache.Cache) uint64 {
+		var stats fastcache.Stats
+		bucket.UpdateStats(&stats)
+		return stats.BytesSize
+	}
+	for _, bucket := range buckets {
+		require.NotZero(t, chunkBytes(bucket))
+	}
+
+	set.Shutdown()
+
+	for _, bucket := range buckets {
+		assert.Zero(t, chunkBytes(bucket))
+	}
+}
+
+func TestShutdown_PlanAnswersTrue_ApplyIgnored(t *testing.T) {
+	base := time.Date(2026, 9, 22, 9, 0, 0, 0, time.UTC).UnixMilli()
+	set := newSet(t, time.Hour, 2, 0)
+	id := []byte{0x6b}
+
+	require.NoError(t, RunSteps(set, []Step{
+		PlanStep(id, base, base+1, ExpectedBool(true), ExpectedBool(false)),
+		ApplyStep(id, base),
+		PlanStep(id, base, base+2, ExpectedBool(false), ExpectedBool(false)),
+	}))
+
+	set.Shutdown()
+
+	assert.NoError(t, RunSteps(set, []Step{
+		PlanStep(id, base, base+3, ExpectedBool(true), ExpectedBool(false)),
+		ApplyStep(id, base),
+		PlanStep(id, base, base+4, ExpectedBool(true), ExpectedBool(false)),
+	}))
+	assert.Empty(t, set.buckets)
+}
+
+func TestShutdown_ConcurrentPlanApply_NoBucketAfter(t *testing.T) {
+	base := time.Date(2026, 9, 22, 10, 0, 0, 0, time.UTC).UnixMilli()
+	hour := time.Hour.Milliseconds()
+	set := newSet(t, time.Hour, 2, 0)
+
+	planAndApply := func(id []byte, bucket int64) {
+		set.Plan(id, bucket, bucket+1)
+		set.Apply(func(yield func([]byte, int64) bool) {
+			yield(id, bucket)
+		})
+	}
+
+	const workers, rounds = 8, 400
+	shutdownDone := make(chan struct{})
+	var work sync.WaitGroup
+	for w := 0; w < workers; w++ {
+		work.Add(1)
+		go func(id []byte) {
+			defer work.Done()
+			for n := int64(0); n < rounds; n++ {
+				planAndApply(id, base+n*hour)
+			}
+			<-shutdownDone
+			planAndApply(id, base+rounds*hour)
+		}([]byte{byte(w), 0x02})
+	}
+
+	set.Shutdown()
+	close(shutdownDone)
+	work.Wait()
+
+	assert.Empty(t, set.buckets)
 }
