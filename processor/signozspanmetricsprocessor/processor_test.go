@@ -40,7 +40,7 @@ import (
 	"go.opentelemetry.io/collector/pdata/ptrace"
 	"go.opentelemetry.io/collector/pipeline"
 	"go.opentelemetry.io/collector/processor/processortest"
-	conventions "go.opentelemetry.io/collector/semconv/v1.6.1"
+	conventions "go.opentelemetry.io/otel/semconv/v1.6.1"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zaptest"
 	"go.uber.org/zap/zaptest/observer"
@@ -460,17 +460,17 @@ func newProcessorImp(mexp *mocks.MetricsExporter, tcon *mocks.TracesConsumer, de
 
 	defaultCallDimensions := append([]dimension{
 		{
-			name:  conventions.AttributeHTTPStatusCode,
+			name:  string(conventions.HTTPStatusCodeKey),
 			value: nil,
 		},
 	}, defaultDimensions...)
 	dbCallDimensions := append([]dimension{
 		{
-			name:  conventions.AttributeDBSystem,
+			name:  string(conventions.DBSystemKey),
 			value: nil,
 		},
 		{
-			name:  conventions.AttributeDBName,
+			name:  string(conventions.DBNameKey),
 			value: nil,
 		},
 	}, defaultDimensions...)
@@ -731,7 +731,7 @@ func buildSampleTrace() ptrace.Traces {
 
 func initServiceSpans(serviceSpans serviceSpans, spans ptrace.ResourceSpans) {
 	if serviceSpans.serviceName != "" {
-		spans.Resource().Attributes().PutStr(conventions.AttributeServiceName, serviceSpans.serviceName)
+		spans.Resource().Attributes().PutStr(string(conventions.ServiceNameKey), serviceSpans.serviceName)
 	}
 
 	spans.Resource().Attributes().PutStr(regionResourceAttrName, sampleRegion)
