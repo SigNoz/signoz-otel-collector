@@ -1669,35 +1669,35 @@ func TestSkipSpansOlderThan(t *testing.T) {
 }
 
 func TestGetRemoteAddressPeerService(t *testing.T) {
-	tests := []struct {
+	testCases := []struct {
 		name  string
 		attrs map[string]any
 		want  string
 	}{
 		{
-			name:  "peer.service",
+			name:  "PeerService",
 			attrs: map[string]any{"peer.service": "redis"},
 			want:  "redis",
 		},
 		{
-			name:  "service.peer.name",
-			attrs: map[string]any{"service.peer.name": "redis"},
-			want:  "redis",
+			name:  "ServicePeerName",
+			attrs: map[string]any{"service.peer.name": "cassandra"},
+			want:  "cassandra",
 		},
 		{
-			name:  "peer.service wins over service.peer.name",
-			attrs: map[string]any{"peer.service": "redis", "service.peer.name": "mysql"},
-			want:  "redis",
+			name:  "PeerServiceAndServicePeerName_PeerServiceWins",
+			attrs: map[string]any{"peer.service": "postgres", "service.peer.name": "mysql"},
+			want:  "postgres",
 		},
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
 			span := ptrace.NewSpan()
-			require.NoError(t, span.Attributes().FromRaw(tt.attrs))
+			require.NoError(t, span.Attributes().FromRaw(testCase.attrs))
 
 			got, ok := getRemoteAddress(span)
 			assert.True(t, ok)
-			assert.Equal(t, tt.want, got)
+			assert.Equal(t, testCase.want, got)
 		})
 	}
 }
