@@ -959,6 +959,10 @@ func getRemoteAddress(span ptrace.Span) (string, bool) {
 	}
 
 	peerService, ok := attrs.Get(conventions.AttributePeerService)
+	if !ok {
+		// peer.service is renamed to service.peer.name
+		peerService, ok = attrs.Get("service.peer.name")
+	}
 	if ok {
 		return peerService.Str(), true
 	}

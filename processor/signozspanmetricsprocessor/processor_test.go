@@ -1667,3 +1667,37 @@ func TestSkipSpansOlderThan(t *testing.T) {
 		require.NotEqual(t, 0, len(p.callHistograms))
 	})
 }
+
+func TestGetRemoteAddressPeerService(t *testing.T) {
+	tests := []struct {
+		name  string
+		attrs map[string]any
+		want  string
+	}{
+		{
+			name:  "peer.service",
+			attrs: map[string]any{"peer.service": "redis"},
+			want:  "redis",
+		},
+		{
+			name:  "service.peer.name",
+			attrs: map[string]any{"service.peer.name": "redis"},
+			want:  "redis",
+		},
+		{
+			name:  "peer.service wins over service.peer.name",
+			attrs: map[string]any{"peer.service": "redis", "service.peer.name": "mysql"},
+			want:  "redis",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			span := ptrace.NewSpan()
+			require.NoError(t, span.Attributes().FromRaw(tt.attrs))
+
+			got, ok := getRemoteAddress(span)
+			assert.True(t, ok)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
