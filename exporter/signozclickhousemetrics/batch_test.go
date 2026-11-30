@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/collector/pdata/pcommon"
 	"go.opentelemetry.io/collector/pdata/pmetric"
+	"go.uber.org/zap"
 	"go.uber.org/zap/zaptest"
 )
 
@@ -343,7 +344,7 @@ func TestBatch_addMetadata(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			b := newBatch(zaptest.NewLogger(t), 0, 0, 0)
+			b := newBatch(zaptest.NewLogger(t), nil, 0, 0, 0)
 			attrs := tt.setupAttrs()
 			fp := pkgfingerprint.NewFingerprint(tt.fingerprintType, 0, attrs, nil)
 
@@ -352,6 +353,272 @@ func TestBatch_addMetadata(t *testing.T) {
 				fp, tt.firstSeen, tt.lastSeen)
 
 			tt.validate(t, b)
+		})
+	}
+}
+
+func Test_planTimeSeries(t *testing.T) {
+	bucketStart := time.Date(2026, 9, 22, 10, 0, 0, 0, time.UTC).UnixMilli()
+	midBucket := bucketStart + 20*time.Minute.Milliseconds()
+	lastMilliOfBucket := bucketStart + time.Hour.Milliseconds() - 1
+
+	pointAttrs := pcommon.NewMap()
+	pointAttrs.PutStr("host", "a")
+	point := pkgfingerprint.NewFingerprint(pkgfingerprint.PointFingerprintType, 0, pointAttrs, map[string]string{"__temporality__": "Unspecified"})
+	scopeAttrs := map[string]string{"__scope.name__": "test"}
+	resourceAttrs := map[string]string{"service.name": "svc"}
+	reduced := &reducedSeries{fingerprint: 77, point: point, scope: point, resource: point}
+
+	row := ts{metricName: "http.requests", fingerprint: 42, unixMilli: bucketStart + 5*time.Minute.Milliseconds()}
+
+	plan := func(b *batch, nowMilli int64, reduced *reducedSeries) {
+		b.nowMilli = nowMilli
+		b.planTimeSeries(row, point, scopeAttrs, resourceAttrs, reduced)
+	}
+	newTestBatch := func(exp *clickhouseMetricsExporter) *batch {
+		return newBatch(zap.NewNop(), exp.timeSeriesTimeBucketedSet, 0, 0, 0)
+	}
+
+	type wantRow struct {
+		isReduced    bool
+		writeCurrent bool
+		writeNext    bool
+	}
+
+	testCases := []struct {
+		name string
+		run  func(exp *clickhouseMetricsExporter) *batch
+		want []wantRow
+	}{
+		{
+			name: "FirstSeen_WritesCurrent",
+			run: func(exp *clickhouseMetricsExporter) *batch {
+				b := newTestBatch(exp)
+				plan(b, midBucket, nil)
+				return b
+			},
+			want: []wantRow{{writeCurrent: true}},
+		},
+		{
+			name: "RepeatInBatch_PlannedOnce",
+			run: func(exp *clickhouseMetricsExporter) *batch {
+				b := newTestBatch(exp)
+				plan(b, midBucket, nil)
+				plan(b, midBucket, nil)
+				return b
+			},
+			want: []wantRow{{writeCurrent: true}},
+		},
+		{
+			name: "Applied_NoRow",
+			run: func(exp *clickhouseMetricsExporter) *batch {
+				first := newTestBatch(exp)
+				plan(first, midBucket, nil)
+				exp.timeSeriesTimeBucketedSet.Apply(writtenTimeSeriesIDs(first.ts))
+				second := newTestBatch(exp)
+				plan(second, midBucket, nil)
+				return second
+			},
+			want: nil,
+		},
+		{
+			name: "Applied_InPreWriteWindow_WritesNext",
+			run: func(exp *clickhouseMetricsExporter) *batch {
+				first := newTestBatch(exp)
+				plan(first, midBucket, nil)
+				exp.timeSeriesTimeBucketedSet.Apply(writtenTimeSeriesIDs(first.ts))
+				second := newTestBatch(exp)
+				plan(second, lastMilliOfBucket, nil)
+				return second
+			},
+			want: []wantRow{{writeNext: true}},
+		},
+		{
+			name: "Reduced_RawAndReducedRowsDistinct",
+			run: func(exp *clickhouseMetricsExporter) *batch {
+				b := newTestBatch(exp)
+				plan(b, midBucket, reduced)
+				plan(b, midBucket, reduced)
+				return b
+			},
+			want: []wantRow{{writeCurrent: true}, {isReduced: true, writeCurrent: true}},
+		},
+		{
+			name: "Reduced_Applied_NoRow",
+			run: func(exp *clickhouseMetricsExporter) *batch {
+				first := newTestBatch(exp)
+				plan(first, midBucket, reduced)
+				exp.timeSeriesTimeBucketedSet.Apply(writtenTimeSeriesIDs(first.ts))
+				second := newTestBatch(exp)
+				plan(second, midBucket, reduced)
+				return second
+			},
+			want: nil,
+		},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			exp := newTimeBucketedSetExporter(t)
+			b := testCase.run(exp)
+			require.Len(t, b.ts, len(testCase.want))
+			for i, want := range testCase.want {
+				got := b.ts[i]
+				assert.Equal(t, want.isReduced, got.isReduced, "row %d isReduced", i)
+				assert.Equal(t, want.writeCurrent, got.writeCurrent, "row %d writeCurrent", i)
+				assert.Equal(t, want.writeNext, got.writeNext, "row %d writeNext", i)
+				assert.Equal(t, bucketStart, got.bucketStart, "row %d bucketStart", i)
+				assert.NotEmpty(t, got.labels, "row %d labels", i)
+				assert.NotEmpty(t, got.attrs, "row %d attrs", i)
+			}
+		})
+	}
+}
+
+func Test_planTimeSeriesRuleChange(t *testing.T) {
+	bucketStart := time.Date(2026, 9, 22, 10, 0, 0, 0, time.UTC).UnixMilli()
+
+	pointAttrs := pcommon.NewMap()
+	pointAttrs.PutStr("host", "a")
+	point := pkgfingerprint.NewFingerprint(pkgfingerprint.PointFingerprintType, 0, pointAttrs, map[string]string{"__temporality__": "Unspecified"})
+
+	// reducedFingerprint is 0 when no rule applies to the datapoint
+	type datapoint struct {
+		at                 time.Duration
+		reducedFingerprint uint64
+	}
+	type wantRow struct {
+		reducedFingerprint uint64
+		isReduced          bool
+		writeCurrent       bool
+		writeNext          bool
+		bucket             time.Duration
+	}
+
+	testCases := []struct {
+		name        string
+		fingerprint uint64
+		// every batch but the last is sent; want is the rows of the last one
+		batches [][]datapoint
+		want    []wantRow
+	}{
+		{
+			name:        "RuleUnchanged_NoRow",
+			fingerprint: 41,
+			batches: [][]datapoint{
+				{{at: 5 * time.Minute, reducedFingerprint: 71}},
+				{{at: 20 * time.Minute, reducedFingerprint: 71}},
+			},
+			want: nil,
+		},
+		{
+			name:        "RuleDeleted_RawRowWithoutReducedFingerprint",
+			fingerprint: 42,
+			batches: [][]datapoint{
+				{{at: 5 * time.Minute, reducedFingerprint: 72}},
+				{{at: 20 * time.Minute}},
+			},
+			want: []wantRow{{writeCurrent: true}},
+		},
+		{
+			name:        "RuleCreated_RawRowWithReducedFingerprint",
+			fingerprint: 43,
+			batches: [][]datapoint{
+				{{at: 5 * time.Minute}},
+				{{at: 20 * time.Minute, reducedFingerprint: 73}},
+			},
+			want: []wantRow{
+				{reducedFingerprint: 73, writeCurrent: true},
+				{reducedFingerprint: 73, isReduced: true, writeCurrent: true},
+			},
+		},
+		{
+			name:        "RuleEdited_RawRowWithNewReducedFingerprint",
+			fingerprint: 44,
+			batches: [][]datapoint{
+				{{at: 5 * time.Minute, reducedFingerprint: 74}},
+				{{at: 20 * time.Minute, reducedFingerprint: 84}},
+			},
+			want: []wantRow{
+				{reducedFingerprint: 84, writeCurrent: true},
+				{reducedFingerprint: 84, isReduced: true, writeCurrent: true},
+			},
+		},
+		{
+			name:        "RuleDeleted_AfterPreWrite_RawRowForNextBucket",
+			fingerprint: 45,
+			batches: [][]datapoint{
+				{{at: 5 * time.Minute, reducedFingerprint: 75}},
+				{{at: time.Hour - time.Millisecond, reducedFingerprint: 75}},
+				{{at: time.Hour + time.Minute}},
+			},
+			want: []wantRow{{writeCurrent: true, bucket: time.Hour}},
+		},
+		{
+			name:        "RuleCreated_InsideOneBatch_RawRowForEachReducedFingerprint",
+			fingerprint: 46,
+			batches: [][]datapoint{
+				{{at: 19 * time.Minute}, {at: 21 * time.Minute, reducedFingerprint: 76}},
+			},
+			want: []wantRow{
+				{writeCurrent: true},
+				{reducedFingerprint: 76, writeCurrent: true},
+				{reducedFingerprint: 76, isReduced: true, writeCurrent: true},
+			},
+		},
+		{
+			name:        "RuleCreated_SeriesIsItsOwnReduction_RawAndReducedRows",
+			fingerprint: 47,
+			batches: [][]datapoint{
+				{{at: 5 * time.Minute}},
+				{{at: 20 * time.Minute, reducedFingerprint: 47}},
+			},
+			want: []wantRow{
+				{reducedFingerprint: 47, writeCurrent: true},
+				{reducedFingerprint: 47, isReduced: true, writeCurrent: true},
+			},
+		},
+		{
+			name:        "RuleCreated_InsideOneBatch_SeriesIsItsOwnReduction_RawAndReducedRows",
+			fingerprint: 48,
+			batches: [][]datapoint{
+				{{at: 19 * time.Minute}, {at: 21 * time.Minute, reducedFingerprint: 48}},
+			},
+			want: []wantRow{
+				{writeCurrent: true},
+				{reducedFingerprint: 48, writeCurrent: true},
+				{reducedFingerprint: 48, isReduced: true, writeCurrent: true},
+			},
+		},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			exp := newTimeBucketedSetExporter(t)
+			var b *batch
+			for i, datapoints := range testCase.batches {
+				if i > 0 {
+					exp.timeSeriesTimeBucketedSet.Apply(writtenTimeSeriesIDs(b.ts))
+				}
+				b = newBatch(zap.NewNop(), exp.timeSeriesTimeBucketedSet, 0, 0, 0)
+				for _, dp := range datapoints {
+					row := ts{metricName: "http.requests", fingerprint: testCase.fingerprint, reducedFingerprint: dp.reducedFingerprint, unixMilli: bucketStart + dp.at.Milliseconds()}
+					var reduced *reducedSeries
+					if dp.reducedFingerprint != 0 {
+						reduced = &reducedSeries{fingerprint: dp.reducedFingerprint, point: point, scope: point, resource: point}
+					}
+					b.nowMilli = row.unixMilli
+					b.planTimeSeries(row, point, map[string]string{"__scope.name__": "test"}, map[string]string{"service.name": "svc"}, reduced)
+				}
+			}
+
+			require.Len(t, b.ts, len(testCase.want))
+			for i, want := range testCase.want {
+				got := b.ts[i]
+				assert.Equal(t, want.reducedFingerprint, got.reducedFingerprint, "row %d reducedFingerprint", i)
+				assert.Equal(t, want.isReduced, got.isReduced, "row %d isReduced", i)
+				assert.Equal(t, want.writeCurrent, got.writeCurrent, "row %d writeCurrent", i)
+				assert.Equal(t, want.writeNext, got.writeNext, "row %d writeNext", i)
+				assert.Equal(t, bucketStart+want.bucket.Milliseconds(), got.bucketStart, "row %d bucketStart", i)
+			}
 		})
 	}
 }
