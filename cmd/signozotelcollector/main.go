@@ -94,8 +94,8 @@ func main() {
 		},
 	}
 
-	if err := signozcolFeatureGate.ApplyDefaults(otelcolFeatureGate.GlobalRegistry()); err != nil {
-		logger.Fatal("failed to apply feature gate defaults", zap.Error(err))
+	if skipped := signozcolFeatureGate.ApplyDefaults(otelcolFeatureGate.GlobalRegistry()); len(skipped) > 0 {
+		logger.Warn("feature gates not disabled: not registered or not beta", zap.Strings("ids", skipped))
 	}
 
 	config.Clickhouse.RegisterFlags(rootCmd)

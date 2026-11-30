@@ -2,7 +2,6 @@ package featuregate
 
 import (
 	"go.opentelemetry.io/collector/featuregate"
-	"go.uber.org/multierr"
 )
 
 // DisabledByDefault can be overridden with --feature-gates.
@@ -40,11 +39,21 @@ var DisabledByDefault = []string{
 	"service.partialReloadReceivers",
 }
 
-// ApplyDefaults must run before --feature-gates is parsed.
-func ApplyDefaults(reg *featuregate.Registry) error {
-	var errs error
+// ApplyDefaults must run before --feature-gates is parsed. It returns the IDs
+// it could not disable: unregistered, or no longer beta.
+func ApplyDefaults(reg *featuregate.Registry) []string {
+	beta := map[string]bool{}
+	reg.VisitAll(func(g *featuregate.Gate) {
+		beta[g.ID()] = g.Stage() == featuregate.StageBeta
+	})
+
+	var skipped []string
 	for _, id := range DisabledByDefault {
-		errs = multierr.Append(errs, reg.Set(id, false))
+		if !beta[id] {
+			skipped = append(skipped, id)
+			continue
+		}
+		_ = reg.Set(id, false)
 	}
-	return errs
+	return skipped
 }
