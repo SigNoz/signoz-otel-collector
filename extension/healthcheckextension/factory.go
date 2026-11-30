@@ -9,7 +9,6 @@ import (
 
 	"go.opentelemetry.io/collector/component"
 	"go.opentelemetry.io/collector/config/confighttp"
-	"go.opentelemetry.io/collector/config/confignet"
 	"go.opentelemetry.io/collector/extension"
 
 	"github.com/SigNoz/signoz-otel-collector/extension/healthcheckextension/internal/metadata"
@@ -28,13 +27,11 @@ func NewFactory() extension.Factory {
 }
 
 func createDefaultConfig() component.Config {
+	serverConfig := confighttp.NewDefaultServerConfig()
+	serverConfig.NetAddr.Endpoint = fmt.Sprintf("0.0.0.0:%d", defaultPort)
+
 	return &Config{
-		ServerConfig: confighttp.ServerConfig{
-			NetAddr: confignet.AddrConfig{
-				Endpoint:  fmt.Sprintf("0.0.0.0:%d", defaultPort),
-				Transport: "tcp",
-			},
-		},
+		ServerConfig:           serverConfig,
 		CheckCollectorPipeline: defaultCheckCollectorPipelineSettings(),
 		Path:                   "/",
 	}

@@ -4,6 +4,8 @@
 package healthcheckextension
 
 import (
+	"time"
+
 	"path/filepath"
 	"testing"
 
@@ -40,6 +42,9 @@ func TestLoadConfig(t *testing.T) {
 						Endpoint:  "localhost:13",
 						Transport: "tcp",
 					},
+					ReadHeaderTimeout: time.Minute,
+					WriteTimeout:      30 * time.Second,
+					Keepalive:         configoptional.Some(confighttp.NewDefaultKeepaliveServerConfig()),
 					TLS: configoptional.Some(configtls.ServerConfig{
 						Config: configtls.Config{
 							CAFile:   "/path/to/ca",

@@ -4,6 +4,8 @@
 package signozawsfirehosereceiver
 
 import (
+	"time"
+
 	"path/filepath"
 	"testing"
 
@@ -48,6 +50,9 @@ func TestLoadConfig(t *testing.T) {
 							Endpoint:  "0.0.0.0:4433",
 							Transport: "tcp",
 						},
+						ReadHeaderTimeout: time.Minute,
+						WriteTimeout:      30 * time.Second,
+						Keepalive:         configoptional.Some(confighttp.KeepaliveServerConfig{IdleTimeout: defaultIdleTimeout}),
 						TLS: configoptional.Some(configtls.ServerConfig{
 							Config: configtls.Config{
 								CertFile: "server.crt",

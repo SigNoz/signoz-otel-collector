@@ -15,7 +15,7 @@ import (
 	"go.opentelemetry.io/collector/component"
 	"go.opentelemetry.io/collector/component/componentstatus"
 	"go.opentelemetry.io/collector/config/confighttp"
-	"go.opentelemetry.io/collector/config/confignet"
+	"go.opentelemetry.io/collector/config/configoptional"
 	"go.opentelemetry.io/collector/consumer"
 	"go.opentelemetry.io/collector/receiver"
 	"go.opentelemetry.io/collector/receiver/receiverhelper"
@@ -26,6 +26,10 @@ const (
 	defaultEndpoint = ":54321"
 
 	defaultServerTimeout = 20 * time.Second
+
+	// Outlasts load balancer keep-alives (GCP: 600s), so the server never closes
+	// a connection the load balancer is about to reuse.
+	defaultIdleTimeout = 620 * time.Second
 )
 
 // NewFactory creates a factory for httplogreceiver
@@ -35,14 +39,15 @@ func NewFactory() receiver.Factory {
 
 // CreateDefaultConfig creates a config with type and version
 func createDefaultConfig() component.Config {
+	serverConfig := confighttp.NewDefaultServerConfig()
+	serverConfig.NetAddr.Endpoint = defaultEndpoint
+	keepalive := confighttp.NewDefaultKeepaliveServerConfig()
+	keepalive.IdleTimeout = defaultIdleTimeout
+	serverConfig.Keepalive = configoptional.Some(keepalive)
+
 	return &Config{
-		ServerConfig: confighttp.ServerConfig{
-			NetAddr: confignet.AddrConfig{
-				Endpoint:  defaultEndpoint,
-				Transport: "tcp",
-			},
-		},
-		Source: "",
+		ServerConfig: serverConfig,
+		Source:       "",
 	}
 }
 

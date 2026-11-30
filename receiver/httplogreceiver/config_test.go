@@ -1,6 +1,8 @@
 package httplogreceiver
 
 import (
+	"time"
+
 	"path/filepath"
 	"testing"
 
@@ -38,6 +40,9 @@ func TestLoadConfig(t *testing.T) {
 						Endpoint:  "localhost:54321",
 						Transport: "tcp",
 					},
+					ReadHeaderTimeout: time.Minute,
+					WriteTimeout:      30 * time.Second,
+					Keepalive:         configoptional.Some(confighttp.KeepaliveServerConfig{IdleTimeout: defaultIdleTimeout}),
 				},
 			},
 		},
@@ -49,6 +54,9 @@ func TestLoadConfig(t *testing.T) {
 						Endpoint:  ":54321",
 						Transport: "tcp",
 					},
+					ReadHeaderTimeout: time.Minute,
+					WriteTimeout:      30 * time.Second,
+					Keepalive:         configoptional.Some(confighttp.KeepaliveServerConfig{IdleTimeout: defaultIdleTimeout}),
 					TLS: configoptional.Some(configtls.ServerConfig{
 						Config: configtls.Config{
 							CertFile: "/test.crt",
@@ -66,6 +74,9 @@ func TestLoadConfig(t *testing.T) {
 						Endpoint:  ":54321",
 						Transport: "tcp",
 					},
+					ReadHeaderTimeout: time.Minute,
+					WriteTimeout:      30 * time.Second,
+					Keepalive:         configoptional.Some(confighttp.KeepaliveServerConfig{IdleTimeout: defaultIdleTimeout}),
 				},
 				Source: "heroku",
 			},
@@ -78,6 +89,9 @@ func TestLoadConfig(t *testing.T) {
 						Endpoint:  ":54321",
 						Transport: "tcp",
 					},
+					ReadHeaderTimeout: time.Minute,
+					WriteTimeout:      30 * time.Second,
+					Keepalive:         configoptional.Some(confighttp.KeepaliveServerConfig{IdleTimeout: defaultIdleTimeout}),
 				},
 				Source: "google",
 			},
@@ -90,6 +104,9 @@ func TestLoadConfig(t *testing.T) {
 						Endpoint:  ":54321",
 						Transport: "tcp",
 					},
+					ReadHeaderTimeout: time.Minute,
+					WriteTimeout:      30 * time.Second,
+					Keepalive:         configoptional.Some(confighttp.KeepaliveServerConfig{IdleTimeout: defaultIdleTimeout}),
 				},
 				Source: "json",
 			},
