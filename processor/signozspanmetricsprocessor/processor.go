@@ -37,6 +37,7 @@ import (
 	"go.opentelemetry.io/collector/pdata/ptrace"
 	"go.opentelemetry.io/collector/pipeline"
 	conventions "go.opentelemetry.io/collector/semconv/v1.6.1"
+	semconv143 "go.opentelemetry.io/otel/semconv/v1.43.0"
 	"go.uber.org/zap"
 
 	"github.com/SigNoz/signoz-otel-collector/processor/signozspanmetricsprocessor/internal/cache"
@@ -961,7 +962,7 @@ func getRemoteAddress(span ptrace.Span) (string, bool) {
 	peerService, ok := attrs.Get(conventions.AttributePeerService)
 	if !ok {
 		// peer.service is renamed to service.peer.name
-		peerService, ok = attrs.Get("service.peer.name")
+		peerService, ok = attrs.Get(string(semconv143.ServicePeerNameKey))
 	}
 	if ok {
 		return peerService.Str(), true
