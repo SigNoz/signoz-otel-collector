@@ -5,6 +5,7 @@ import (
 	"time"
 
 	pkgfingerprint "github.com/SigNoz/signoz-otel-collector/internal/common/fingerprint"
+	"github.com/SigNoz/signoz-otel-collector/pkg/timebucketedset"
 	"go.opentelemetry.io/collector/pdata/pmetric"
 	"go.uber.org/zap"
 )
@@ -15,18 +16,40 @@ type batch struct {
 	metadata []metadata
 	// per-batch dedup of metadata rows by identity (metaKey)
 	metaIdx map[metaKey]int
-	logger  *zap.Logger
+	// per-batch dedup of time series rows: the time bucketed set is only marked
+	// after a successful send, so repeats within one batch must be caught here
+	tsSeen                    map[tsKey]struct{}
+	nowMilli                  int64
+	timeSeriesTimeBucketedSet *timebucketedset.Set
+	logger                    *zap.Logger
+}
+
+type tsKey struct {
+	fingerprint        uint64
+	reducedFingerprint uint64
+	reduced            bool
+	bucketStart        int64
 }
 
 // newBatch pre-sizes each slice from a per-table hint (the previous batch's length).
-func newBatch(logger *zap.Logger, samplesHint, tsHint, metadataHint int) *batch {
+func newBatch(logger *zap.Logger, timeSeriesTimeBucketedSet *timebucketedset.Set, samplesHint, tsHint, metadataHint int) *batch {
 	return &batch{
-		samples:  make([]sample, 0, max(samplesHint, 0)),
-		ts:       make([]ts, 0, max(tsHint, 0)),
-		metadata: make([]metadata, 0, max(metadataHint, 0)),
-		metaIdx:  make(map[metaKey]int, max(metadataHint, 0)),
-		logger:   logger,
+		samples:                   make([]sample, 0, max(samplesHint, 0)),
+		ts:                        make([]ts, 0, max(tsHint, 0)),
+		metadata:                  make([]metadata, 0, max(metadataHint, 0)),
+		metaIdx:                   make(map[metaKey]int, max(metadataHint, 0)),
+		tsSeen:                    make(map[tsKey]struct{}, max(tsHint, 0)),
+		timeSeriesTimeBucketedSet: timeSeriesTimeBucketedSet,
+		logger:                    logger,
 	}
+}
+
+func (b *batch) firstSeen(key tsKey) bool {
+	if _, ok := b.tsSeen[key]; ok {
+		return false
+	}
+	b.tsSeen[key] = struct{}{}
+	return true
 }
 
 func (b *batch) addMetadata(name, desc, unit string, typ pmetric.MetricType, temporality pmetric.AggregationTemporality, isMonotonic bool, fingerprint *pkgfingerprint.Fingerprint, firstSeenUnixMilli, lastSeenUnixMilli int64) {
@@ -84,4 +107,39 @@ func (b *batch) addSample(sample *sample) {
 
 func (b *batch) addTs(ts *ts) {
 	b.ts = append(b.ts, *ts)
+}
+
+// setLabels builds the labels JSON and attribute maps, the expensive part of a row.
+func (row *ts) setLabels(fingerprint *pkgfingerprint.Fingerprint, scopeAttrs, resourceAttrs map[string]string) {
+	attrs := fingerprint.AttributesAsMap()
+	row.labels = pkgfingerprint.NewLabelsAsJSONString(row.metricName, attrs, scopeAttrs, resourceAttrs)
+	row.attrs = attrs
+	row.scopeAttrs = scopeAttrs
+	row.resourceAttrs = resourceAttrs
+}
+
+// planTimeSeries adds the time series rows one datapoint needs. row carries
+// only scalar fields: labels are built solely for rows that will be written,
+// which in steady state is none.
+func (b *batch) planTimeSeries(row ts, fingerprint *pkgfingerprint.Fingerprint, scopeAttrs, resourceAttrs map[string]string, reduced *reducedSeries) {
+	row.bucketStart = row.unixMilli / timeSeriesBucket.Milliseconds() * timeSeriesBucket.Milliseconds()
+
+	var key [17]byte
+	if b.firstSeen(tsKey{fingerprint: row.fingerprint, reducedFingerprint: row.reducedFingerprint, bucketStart: row.bucketStart}) {
+		row.writeCurrent, row.writeNext = b.timeSeriesTimeBucketedSet.Plan(timeSeriesID(&key, row.fingerprint, row.reducedFingerprint, false), row.bucketStart, b.nowMilli)
+	}
+	var reducedCurrent, reducedNext bool
+	if reduced != nil && b.firstSeen(tsKey{fingerprint: reduced.fingerprint, reduced: true, bucketStart: row.bucketStart}) {
+		reducedCurrent, reducedNext = b.timeSeriesTimeBucketedSet.Plan(timeSeriesID(&key, reduced.fingerprint, reduced.fingerprint, true), row.bucketStart, b.nowMilli)
+	}
+
+	if row.writeCurrent || row.writeNext {
+		row.setLabels(fingerprint, scopeAttrs, resourceAttrs)
+		b.addTs(&row)
+	}
+	if reducedCurrent || reducedNext {
+		reducedRow := reducedTsFrom(&row, reduced)
+		reducedRow.writeCurrent, reducedRow.writeNext = reducedCurrent, reducedNext
+		b.addTs(&reducedRow)
+	}
 }
