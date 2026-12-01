@@ -57,10 +57,10 @@ type DistributedDDLQueue struct {
 	Cluster         string    `ch:"cluster"`
 	Query           string    `ch:"query"`
 	QueryCreateTime time.Time `ch:"query_create_time"`
-	Host            string    `ch:"host"`
-	Port            uint16    `ch:"port"`
-	Status          string    `ch:"status"`
-	ExceptionCode   string    `ch:"exception_code"`
+	Host            *string   `ch:"host"`
+	Port            *uint16   `ch:"port"`
+	Status          *string   `ch:"status"`
+	ExceptionCode   *uint16   `ch:"exception_code"`
 }
 
 type SchemaMigrationRecord struct {
@@ -527,9 +527,9 @@ func (m *MigrationManager) WaitDistributedDDLQueue(ctx context.Context) error {
 			for _, ddl := range ddlQueue {
 				m.logger.Info("DDL details",
 					zap.String("query", ddl.Query),
-					zap.String("status", ddl.Status),
-					zap.String("host", ddl.Host),
-					zap.String("exception_code", ddl.ExceptionCode),
+					zap.Stringp("status", ddl.Status),
+					zap.Stringp("host", ddl.Host),
+					zap.Uint16p("exception_code", ddl.ExceptionCode),
 				)
 			}
 			time.Sleep(m.backoff.NextBackOff())
