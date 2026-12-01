@@ -9,7 +9,6 @@ import (
 	"github.com/SigNoz/signoz-otel-collector/pkg/pdatagen/plogsgen"
 	"github.com/SigNoz/signoz-otel-collector/pkg/pdatagen/pmetricsgen"
 	"github.com/SigNoz/signoz-otel-collector/pkg/pdatagen/ptracesgen"
-	"github.com/open-telemetry/opentelemetry-collector-contrib/pkg/pdatautil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/collector/component/componenttest"
@@ -17,6 +16,7 @@ import (
 	"go.opentelemetry.io/collector/consumer/consumertest"
 	"go.opentelemetry.io/collector/pdata/pcommon"
 	"go.opentelemetry.io/collector/pdata/pmetric"
+	"go.opentelemetry.io/collector/pdata/xpdata/xhash"
 	"go.uber.org/zap/zaptest"
 )
 
@@ -214,7 +214,7 @@ func TestAggregateMeterMetricsFromTraces(t *testing.T) {
 	m := pcommon.NewMap()
 	m.PutStr("resource.0", "unknown_service")
 	expectedData := map[[16]byte]*meterMetric{
-		pdatautil.MapHash(m): {
+		xhash.MapHash(m): {
 			spanCount: 10,
 			spanSize:  4150,
 			attrs:     m,
@@ -236,7 +236,7 @@ func TestAggregateMeterMetricsFromMultiTraces(t *testing.T) {
 	m := pcommon.NewMap()
 	m.PutStr("resource.0", "unknown_service")
 	expectedData := map[[16]byte]*meterMetric{
-		pdatautil.MapHash(m): {
+		xhash.MapHash(m): {
 			spanCount: 30,
 			spanSize:  12450,
 			attrs:     m,
@@ -259,7 +259,7 @@ func TestAggregateMeterMetricsFromMetrics(t *testing.T) {
 	m := pcommon.NewMap()
 	m.PutStr("resource.attr_0", "unknown_service0")
 	expectedData := map[[16]byte]*meterMetric{
-		pdatautil.MapHash(m): {
+		xhash.MapHash(m): {
 			metricDataPointCount: 100,
 			metricDataPointSize:  0,
 			attrs:                m,
@@ -284,7 +284,7 @@ func TestAggregateMeterMetricsFromMultiMetrics(t *testing.T) {
 	m := pcommon.NewMap()
 	m.PutStr("resource.attr_0", "unknown_service0")
 	expectedData := map[[16]byte]*meterMetric{
-		pdatautil.MapHash(m): {
+		xhash.MapHash(m): {
 			metricDataPointCount: 300,
 			metricDataPointSize:  0,
 			attrs:                m,
@@ -304,7 +304,7 @@ func TestAggregateMeterMetricsFromLogs(t *testing.T) {
 	m := pcommon.NewMap()
 	m.PutStr("resource.0", "unknown_service")
 	expectedData := map[[16]byte]*meterMetric{
-		pdatautil.MapHash(m): {
+		xhash.MapHash(m): {
 			logCount: 10,
 			logSize:  590,
 			attrs:    m,
@@ -326,7 +326,7 @@ func TestAggregateMeterMetricsFromMultipleLogs(t *testing.T) {
 	m := pcommon.NewMap()
 	m.PutStr("resource.0", "unknown_service")
 	expectedData := map[[16]byte]*meterMetric{
-		pdatautil.MapHash(m): {
+		xhash.MapHash(m): {
 			logCount: 30,
 			logSize:  1770,
 			attrs:    m,
