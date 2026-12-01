@@ -13,11 +13,13 @@ import (
 	"github.com/SigNoz/signoz-otel-collector/cmd/signozotelcollector/config"
 	"github.com/SigNoz/signoz-otel-collector/cmd/signozotelcollector/migrate"
 	"github.com/SigNoz/signoz-otel-collector/constants"
+	signozcolFeatureGate "github.com/SigNoz/signoz-otel-collector/featuregate"
 	"github.com/SigNoz/signoz-otel-collector/service"
 	"github.com/SigNoz/signoz-otel-collector/signozcol"
 	"github.com/spf13/cobra"
 	flag "github.com/spf13/pflag"
 	"github.com/spf13/viper"
+	otelcolFeatureGate "go.opentelemetry.io/collector/featuregate"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
 )
@@ -90,6 +92,10 @@ func main() {
 
 			return err
 		},
+	}
+
+	if skipped := signozcolFeatureGate.ApplyDefaults(otelcolFeatureGate.GlobalRegistry()); len(skipped) > 0 {
+		logger.Warn("feature gates not disabled: not registered or not beta", zap.Strings("ids", skipped))
 	}
 
 	config.Clickhouse.RegisterFlags(rootCmd)
