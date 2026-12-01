@@ -12,6 +12,7 @@ import (
 	"github.com/goccy/go-json"
 
 	"github.com/SigNoz/signoz-otel-collector/pkg/metering"
+	"github.com/SigNoz/signoz-otel-collector/pkg/pdatajson"
 	tracesschema "github.com/SigNoz/signoz-otel-collector/pkg/schema/traces"
 	"github.com/SigNoz/signoz-otel-collector/usage"
 	"github.com/SigNoz/signoz-otel-collector/utils"
@@ -331,7 +332,7 @@ func newStructuredSpanV3(bucketStart uint64, fingerprint string, otelSpan ptrace
 
 	tenant := usage.GetTenantNameFromResource()
 
-	attributesJSON := utils.MapJSON(otelSpan.Attributes())
+	attributesJSON := pdatajson.MarshalMap(otelSpan.Attributes())
 
 	billableNumberAttrs := billableNumberAttributes(attrMap.NumberMap)
 
@@ -363,7 +364,7 @@ func newStructuredSpanV3(bucketStart uint64, fingerprint string, otelSpan ptrace
 		BillableAttributesNumber: billableNumberAttrs,
 		AttributesBool:           attrMap.BoolMap,
 		Attributes:               attributesJSON,
-		AttributesPromoted:       utils.PromotedPathsJSON(otelSpan.Attributes(), promotedPaths),
+		AttributesPromoted:       pdatajson.MarshalPaths(otelSpan.Attributes(), promotedPaths),
 
 		ResourcesString:         resourceAttrs,
 		BillableResourcesString: billableResourceAttrs,

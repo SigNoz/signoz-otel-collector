@@ -2,6 +2,7 @@ package clickhouselogsexporter
 
 import (
 	"context"
+	encodingjson "encoding/json"
 	"errors"
 	"log"
 	"math"
@@ -788,7 +789,7 @@ func TestProcessBody(t *testing.T) {
 				return v
 			},
 			expectedBody:     "",
-			expectedBodyJSON: `{"arr":[null,{"h":1e+20}],"big":1.8446744073709552e+19,"message":"m","nan":null,"neg":-1e+19,"ok":1.5}`,
+			expectedBodyJSON: `{"arr":[null,{"h":1.0e+20}],"big":1.8446744073709552e+19,"message":"m","nan":null,"neg":-1.0e+19,"ok":1.5}`,
 			expectedPromoted: `{"big":1.8446744073709552e+19}`,
 		},
 		{
@@ -804,7 +805,7 @@ func TestProcessBody(t *testing.T) {
 				return v
 			},
 			expectedBody:     "",
-			expectedBodyJSON: `{"max":9223372036854775807,"min":-9223372036854775808,"tiny":1e-07,"whole":200.0}`,
+			expectedBodyJSON: `{"max":9223372036854775807,"min":-9223372036854775808,"tiny":1.0e-07,"whole":200.0}`,
 			expectedPromoted: "{}",
 		},
 		{
@@ -974,10 +975,22 @@ func TestProcessBody(t *testing.T) {
 
 			// Verify results
 			assert.Equal(t, testCase.expectedBody, bodyStr, "body string mismatch")
-			assert.Equal(t, testCase.expectedBodyJSON, bodyJSONStr, "bodyJSON string mismatch")
-			assert.Equal(t, testCase.expectedPromoted, promotedStr, "promoted string mismatch")
+			assert.Equal(t, decodeJSONNumbers(t, testCase.expectedBodyJSON), decodeJSONNumbers(t, bodyJSONStr), "bodyJSON mismatch")
+			assert.Equal(t, decodeJSONNumbers(t, testCase.expectedPromoted), decodeJSONNumbers(t, promotedStr), "promoted mismatch")
 		})
 	}
+}
+
+func decodeJSONNumbers(t *testing.T, s string) any {
+	t.Helper()
+	if s == "" {
+		return s
+	}
+	dec := encodingjson.NewDecoder(strings.NewReader(s))
+	dec.UseNumber()
+	var v any
+	require.NoError(t, dec.Decode(&v))
+	return v
 }
 
 func TestProcessBodyNonMapCounter(t *testing.T) {

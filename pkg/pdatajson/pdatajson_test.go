@@ -1,4 +1,4 @@
-package utils
+package pdatajson
 
 import (
 	"bytes"
@@ -16,7 +16,7 @@ import (
 	"go.opentelemetry.io/collector/pdata/plog"
 )
 
-func TestAppendJSONFloat(t *testing.T) {
+func TestAppendFloat(t *testing.T) {
 	testCases := []struct {
 		name     string
 		in       float64
@@ -27,26 +27,28 @@ func TestAppendJSONFloat(t *testing.T) {
 		{name: "Zero_DecimalAdded", in: 0, expected: `0.0`},
 		{name: "NegativeZero_DecimalAdded", in: math.Copysign(0, -1), expected: `-0.0`},
 		{name: "Fraction_Unchanged", in: 2.5, expected: `2.5`},
-		{name: "Tiny_Exponent", in: 1e-7, expected: `1e-07`},
-		{name: "SmallestFixed_Unchanged", in: 0.000001, expected: `0.000001`},
-		{name: "LargestBelowInt64Max_DecimalAdded", in: math.Nextafter(1<<63, 0), expected: `9223372036854775000.0`},
+		{name: "LargestFixed_DecimalAdded", in: 999999, expected: `999999.0`},
+		{name: "Million_ExponentDecimalAdded", in: 1e6, expected: `1.0e+06`},
+		{name: "LargeFraction_Exponent", in: 1234567.5, expected: `1.2345675e+06`},
+		{name: "SmallestFixed_Unchanged", in: 0.0001, expected: `0.0001`},
+		{name: "Small_ExponentDecimalAdded", in: 1e-5, expected: `1.0e-05`},
+		{name: "SmallFraction_Exponent", in: 2.5e-7, expected: `2.5e-07`},
 		{name: "Int64Max_Exponent", in: 1 << 63, expected: `9.223372036854776e+18`},
 		{name: "Int64Min_Exponent", in: float64(math.MinInt64), expected: `-9.223372036854776e+18`},
 		{name: "UInt64Range_Exponent", in: 1.85e19, expected: `1.85e+19`},
-		{name: "BelowInt64_Exponent", in: -9.3e18, expected: `-9.3e+18`},
-		{name: "Huge_Exponent", in: 1.5e300, expected: `1.5e+300`},
+		{name: "Huge_ExponentDecimalAdded", in: 1e300, expected: `1.0e+300`},
 		{name: "NaN_Null", in: math.NaN(), expected: `null`},
 		{name: "PosInf_Null", in: math.Inf(1), expected: `null`},
 		{name: "NegInf_Null", in: math.Inf(-1), expected: `null`},
 	}
 	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {
-			assert.Equal(t, testCase.expected, string(appendJSONFloat(nil, testCase.in)))
+			assert.Equal(t, testCase.expected, string(appendFloat(nil, testCase.in)))
 		})
 	}
 }
 
-func TestMapJSON(t *testing.T) {
+func TestMarshalMap(t *testing.T) {
 	testCases := []struct {
 		name        string
 		build       func(m pcommon.Map)
@@ -64,7 +66,7 @@ func TestMapJSON(t *testing.T) {
 				m.PutEmptyBytes("raw").FromRaw([]byte("hi"))
 				m.PutEmpty("e")
 			},
-			expected: `{"b":true,"d":1.0,"e":null,"i":1,"raw":"aGk=","s":"x"}`,
+			expected: `{"s":"x","i":1,"d":1.0,"b":true,"raw":"aGk=","e":null}`,
 		},
 		{
 			name: "Int64Bounds_Unchanged",
@@ -81,10 +83,10 @@ func TestMapJSON(t *testing.T) {
 				m.PutDouble("inf", math.Inf(-1))
 				m.PutStr("k", "v")
 			},
-			expected: `{"inf":null,"k":"v","nan":null}`,
+			expected: `{"nan":null,"inf":null,"k":"v"}`,
 		},
 		{
-			name: "Nested_SortedAndTyped",
+			name: "Nested_InsertionOrderAndTyped",
 			build: func(m pcommon.Map) {
 				n := m.PutEmptyMap("z")
 				n.PutDouble("y", 2.5)
@@ -95,7 +97,7 @@ func TestMapJSON(t *testing.T) {
 				s.AppendEmpty().SetEmptyMap()
 				s.AppendEmpty().SetEmptySlice()
 			},
-			expected: `{"a":[-1,1e+19,{},[]],"z":{"x":3,"y":2.5}}`,
+			expected: `{"z":{"y":2.5,"x":3},"a":[-1,1.0e+19,{},[]]}`,
 		},
 		{
 			name: "ExcludeKeys_TopLevelOnly",
@@ -123,12 +125,12 @@ func TestMapJSON(t *testing.T) {
 			m := pcommon.NewMap()
 			testCase.build(m)
 
-			assert.Equal(t, testCase.expected, MapJSON(m, testCase.excludeKeys...))
+			assert.Equal(t, testCase.expected, MarshalMap(m, testCase.excludeKeys...))
 		})
 	}
 }
 
-func TestMapJSON_DuplicateKey_LastWins(t *testing.T) {
+func TestMarshalMap_DuplicateKey_WrittenAsIs(t *testing.T) {
 	ld, err := (&plog.JSONUnmarshaler{}).UnmarshalLogs([]byte(`{"resourceLogs":[{"scopeLogs":[{"logRecords":[{"attributes":[
 		{"key":"a","value":{"stringValue":"first"}},
 		{"key":"b","value":{"stringValue":"y"}},
@@ -137,100 +139,88 @@ func TestMapJSON_DuplicateKey_LastWins(t *testing.T) {
 	m := ld.ResourceLogs().At(0).ScopeLogs().At(0).LogRecords().At(0).Attributes()
 	require.Equal(t, 3, m.Len())
 
-	assert.Equal(t, `{"a":"last","b":"y"}`, MapJSON(m))
-	assert.Equal(t, `{"a":"last"}`, PromotedPathsJSON(m, map[string]struct{}{"a": {}}))
+	assert.Equal(t, `{"a":"first","b":"y","a":"last"}`, MarshalMap(m))
+	assert.Equal(t, `{"a":"first"}`, MarshalPaths(m, map[string]struct{}{"a": {}}))
 }
 
-func TestMapJSONDepthLimits(t *testing.T) {
-	testCases := []struct {
-		name         string
-		in           func() map[string]any
-		wantDepth    int
-		wantArrayRun int
-		wantDeepest  any
-	}{
-		{
-			name:        "Objects_AtDepthLimit_Unchanged",
-			in:          func() map[string]any { return nestMaps(1000, map[string]any{"leaf": int64(1)}) },
-			wantDepth:   1000,
-			wantDeepest: encodingjson.Number("1"),
-		},
-		{
-			name:        "Objects_PastDepthLimit_DeepestObjectStringified",
-			in:          func() map[string]any { return nestMaps(1001, map[string]any{"leaf": int64(1)}) },
-			wantDepth:   1000,
-			wantDeepest: `{"leaf":1}`,
-		},
-		{
-			name:        "Objects_FarPastDepthLimit_RemainderStringifiedOnce",
-			in:          func() map[string]any { return nestMaps(1003, map[string]any{"leaf": 2.0}) },
-			wantDepth:   1000,
-			wantDeepest: `{"a":{"a":{"leaf":2.0}}}`,
-		},
-		{
-			name:         "Arrays_AtArrayLimit_Unchanged",
-			in:           func() map[string]any { return map[string]any{"a": nestSlices(128, int64(1))} },
-			wantDepth:    129,
-			wantArrayRun: 128,
-			wantDeepest:  encodingjson.Number("1"),
-		},
-		{
-			name:         "Arrays_PastArrayLimit_InnermostStringified",
-			in:           func() map[string]any { return map[string]any{"a": nestSlices(130, int64(1))} },
-			wantDepth:    129,
-			wantArrayRun: 128,
-			wantDeepest:  `[[1]]`,
-		},
-		{
-			name: "Arrays_RunResetsInsideObject_Unchanged",
-			in: func() map[string]any {
-				return map[string]any{"a": nestSlices(100, map[string]any{"b": nestSlices(100, int64(1))})}
-			},
-			wantDepth:    202,
-			wantArrayRun: 100,
-			wantDeepest:  encodingjson.Number("1"),
-		},
-		{
-			name: "Stringified_SubtreeFloatsSanitized",
-			in: func() map[string]any {
-				return map[string]any{"a": nestSlices(129, map[string]any{"nan": math.NaN(), "big": 1e20})}
-			},
-			wantDepth:    129,
-			wantArrayRun: 128,
-			wantDeepest:  `[{"big":1e+20,"nan":null}]`,
-		},
-	}
-	for _, testCase := range testCases {
-		t.Run(testCase.name, func(t *testing.T) {
-			m := pcommon.NewMap()
-			require.NoError(t, m.FromRaw(testCase.in()))
-
-			got := decodeJSONNumbers(t, MapJSON(m))
-
-			depth, arrayRun, deepest := jsonShape(got, 0)
-			assert.Equal(t, testCase.wantDepth, depth, "depth")
-			assert.Equal(t, testCase.wantArrayRun, arrayRun, "array run")
-			assert.Equal(t, testCase.wantDeepest, deepest, "deepest value")
-		})
-	}
-}
-
-func TestMapJSONMatchesSanitizeJSON(t *testing.T) {
+func TestMarshalMap_MatchesAsRaw(t *testing.T) {
 	rng := rand.New(rand.NewPCG(1, 2))
 	for i := 0; i < 2000; i++ {
 		m := pcommon.NewMap()
 		fillRandomMap(rng, m, 0)
 
-		legacy, err := json.Marshal(SanitizeJSON(m.AsRaw()))
+		want, err := encodingjson.Marshal(m.AsRaw())
 		require.NoError(t, err)
-		got := MapJSON(m)
+		got := MarshalMap(m)
 
-		require.True(t, jsonValuesEqual(decodeJSONNumbers(t, string(legacy)), decodeJSONNumbers(t, got)),
-			"case %d\nlegacy: %s\ngot:    %s", i, legacy, got)
+		require.True(t, jsonValuesEqual(decodeJSONNumbers(t, string(want)), decodeJSONNumbers(t, got)),
+			"case %d\nwant: %s\ngot:  %s", i, want, got)
 	}
 }
 
-func FuzzAppendJSONString(f *testing.F) {
+func TestMarshalMap_DeepNesting_NotLimited(t *testing.T) {
+	testCases := []struct {
+		name     string
+		build    func(m pcommon.Map)
+		expected string
+	}{
+		{
+			name: "Objects_2000Levels_Kept",
+			build: func(m pcommon.Map) {
+				for i := 0; i < 2000; i++ {
+					m = m.PutEmptyMap("a")
+				}
+				m.PutInt("leaf", 1)
+			},
+			expected: strings.Repeat(`{"a":`, 2000) + `{"leaf":1}` + strings.Repeat("}", 2000),
+		},
+		{
+			name: "Arrays_500Levels_Kept",
+			build: func(m pcommon.Map) {
+				s := m.PutEmptySlice("a")
+				for i := 0; i < 499; i++ {
+					s = s.AppendEmpty().SetEmptySlice()
+				}
+				s.AppendEmpty().SetDouble(2)
+			},
+			expected: `{"a":` + strings.Repeat("[", 500) + "2.0" + strings.Repeat("]", 500) + "}",
+		},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			m := pcommon.NewMap()
+			testCase.build(m)
+
+			assert.Equal(t, testCase.expected, MarshalMap(m))
+		})
+	}
+}
+
+func TestAppend(t *testing.T) {
+	m := pcommon.NewMap()
+	m.PutStr("k", "v")
+	m.PutDouble("d", 3)
+	v := pcommon.NewValueSlice()
+	v.Slice().AppendEmpty().SetInt(7)
+	v.Slice().AppendEmpty().SetBool(false)
+
+	testCases := []struct {
+		name     string
+		appendTo func(dst []byte) []byte
+		expected string
+	}{
+		{name: "Map_AppendedAfterPrefix", appendTo: func(dst []byte) []byte { return AppendMap(dst, m) }, expected: `x={"k":"v","d":3.0}`},
+		{name: "Map_ExcludeKeys", appendTo: func(dst []byte) []byte { return AppendMap(dst, m, "k") }, expected: `x={"d":3.0}`},
+		{name: "Value_AppendedAfterPrefix", appendTo: func(dst []byte) []byte { return AppendValue(dst, v) }, expected: `x=[7,false]`},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			assert.Equal(t, testCase.expected, string(testCase.appendTo([]byte("x="))))
+		})
+	}
+}
+
+func FuzzAppendString(f *testing.F) {
 	for _, s := range []string{"", "plain", "<a>&", "\x00\x1f\x7f", "\u2028\u2029", "é🙂", "\xff\xfe", "a\xc3", `"\`} {
 		f.Add(s)
 	}
@@ -239,20 +229,9 @@ func FuzzAppendJSONString(f *testing.F) {
 		require.NoError(t, err)
 		var wantStr, gotStr string
 		require.NoError(t, encodingjson.Unmarshal(want, &wantStr))
-		require.NoError(t, encodingjson.Unmarshal(appendJSONString(nil, s), &gotStr))
+		require.NoError(t, encodingjson.Unmarshal(appendString(nil, s), &gotStr))
 		assert.Equal(t, wantStr, gotStr)
 	})
-}
-
-func TestPromotedPathsJSON_DepthLimitAppliesAtSourceDepth(t *testing.T) {
-	m := pcommon.NewMap()
-	require.NoError(t, m.FromRaw(map[string]any{"a": map[string]any{"b": nestSlices(130, int64(1))}}))
-
-	got := decodeJSONNumbers(t, PromotedPathsJSON(m, map[string]struct{}{"a.b": {}}))
-
-	_, arrayRun, deepest := jsonShape(got, 0)
-	assert.Equal(t, 128, arrayRun)
-	assert.Equal(t, `[[1]]`, deepest)
 }
 
 func decodeJSONNumbers(t *testing.T, s string) any {
@@ -340,7 +319,7 @@ func fillRandomValue(rng *rand.Rand, v pcommon.Value, depth int) {
 	case 1:
 		v.SetInt([]int64{0, 1, -1, math.MaxInt64, math.MinInt64, rng.Int64()}[rng.IntN(6)])
 	case 2:
-		v.SetDouble([]float64{0, 1, -1, 2.5, 1e-7, 1e19, -9.3e18, 1.5e300, math.NaN(), math.Inf(1), rng.NormFloat64() * 1e6}[rng.IntN(11)])
+		v.SetDouble([]float64{0, 1, -1, 2.5, 1e-7, 1e19, -9.3e18, 1.5e300, 1e6, 1e-5, rng.NormFloat64() * 1e6}[rng.IntN(11)])
 	case 3:
 		v.SetBool(rng.IntN(2) == 0)
 	case 4:
@@ -390,7 +369,7 @@ func BenchmarkBodyJSON(b *testing.B) {
 	paths := map[string]struct{}{"request.host": {}, "status": {}}
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
-		_ = MapJSON(m)
-		_ = PromotedPathsJSON(m, paths)
+		_ = MarshalMap(m)
+		_ = MarshalPaths(m, paths)
 	}
 }

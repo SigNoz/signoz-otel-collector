@@ -31,6 +31,7 @@ import (
 	"github.com/SigNoz/signoz-otel-collector/constants"
 	"github.com/SigNoz/signoz-otel-collector/internal/common"
 	"github.com/SigNoz/signoz-otel-collector/pkg/keycheck"
+	"github.com/SigNoz/signoz-otel-collector/pkg/pdatajson"
 	"github.com/SigNoz/signoz-otel-collector/pkg/tagdedup"
 	"github.com/SigNoz/signoz-otel-collector/usage"
 	"github.com/SigNoz/signoz-otel-collector/utils"
@@ -680,9 +681,9 @@ producerIteration:
 					if len(resourcesMap.StringData) > 100 {
 						e.logger.Warn("resourcemap exceeded the limit of 100 keys")
 					}
-					attributesJSON := utils.MapJSON(record.Attributes(), constants.OriginalBodyAttributeKey)
+					attributesJSON := pdatajson.MarshalMap(record.Attributes(), constants.OriginalBodyAttributeKey)
 					promotedAttrPaths := e.promotedAttributePaths.Load().(map[string]struct{})
-					attributesJSONPromoted := utils.PromotedPathsJSON(record.Attributes(), promotedAttrPaths)
+					attributesJSONPromoted := pdatajson.MarshalPaths(record.Attributes(), promotedAttrPaths)
 
 					originalBody, hasOriginalBody := record.Attributes().Get(constants.OriginalBodyAttributeKey)
 					body, bodyJSON, promoted := e.processBody(groupCtx, record.Body(), originalBody, hasOriginalBody)
@@ -817,11 +818,11 @@ func (e *clickhouseLogsExporter) processBody(ctx context.Context, body pcommon.V
 		e.nonMapBodyCounter.Add(ctx, 1)
 	}
 
-	bodyJSONColumn := utils.MapJSON(bodyJSON.Map())
+	bodyJSONColumn := pdatajson.MarshalMap(bodyJSON.Map())
 
 	// promoted paths extraction using cached set
 	promotedSet := e.promotedPaths.Load().(map[string]struct{})
-	promoted := utils.PromotedPathsJSON(bodyJSON.Map(), promotedSet)
+	promoted := pdatajson.MarshalPaths(bodyJSON.Map(), promotedSet)
 
 	if e.cfg.BodyJSONEnabled {
 		// set body to empty string

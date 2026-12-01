@@ -1,4 +1,4 @@
-package utils
+package pdatajson
 
 import (
 	"testing"
@@ -10,7 +10,7 @@ import (
 )
 
 func TestInvalidBodyType(t *testing.T) {
-	assert.Equal(t, "{}", PromotedPathsJSON(pcommon.NewMap(), map[string]struct{}{}))
+	assert.Equal(t, "{}", MarshalPaths(pcommon.NewMap(), map[string]struct{}{}))
 }
 
 func TestPromotedPathSeparation(t *testing.T) {
@@ -94,15 +94,11 @@ func TestPromotedPathSeparation(t *testing.T) {
 				},
 			},
 		},
-		// This is likely not happen, but is covered for completeness
-		// ClickHouse will fail ingestion if there are multiple occurrences of the same path
-		// type_json_skip_duplicated_paths can be enabled during parsing JSON object into JSON type duplicated paths will be ignored and only the first one will be inserted instead of an exception
-		// https://clickhouse.com/docs/operations/settings/formats#type_json_skip_duplicated_paths
 		{
 			name: "ambiguous_dot_notation_literal_preference",
 			body: map[string]interface{}{
 				"message": "test log",
-				"a.b.c":   "literal_value", // use first occurrence of the path
+				"a.b.c":   "literal_value",
 				"a": map[string]interface{}{
 					"b": map[string]interface{}{
 						"c": "nested_value",
@@ -299,18 +295,14 @@ func TestPromotedPathSeparation(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			// Create pcommon.Value from test body
 			body := pcommon.NewValueMap()
 			err := body.Map().FromRaw(tc.body)
 			assert.NoError(t, err, "failed to convert map to pcommon.Map")
 
-			// Extract promoted paths
-			promoted := PromotedPathsJSON(body.Map(), tc.promotedPaths)
+			promoted := MarshalPaths(body.Map(), tc.promotedPaths)
 
-			// Convert results back to interface{} for comparison
 			actualBody := body.Map().AsRaw()
 
-			// Assertions
 			assert.Equal(t, tc.body, actualBody, "Body should stay the same after extraction")
 			expectedPromoted := "{}"
 			if tc.expectedPromoted != nil {
