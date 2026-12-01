@@ -681,9 +681,9 @@ producerIteration:
 					if len(resourcesMap.StringData) > 100 {
 						e.logger.Warn("resourcemap exceeded the limit of 100 keys")
 					}
-					attributesJSON := pdatajson.MarshalMap(record.Attributes(), constants.SignozInternalAttrPrefix)
+					attributesJSON := attributesEncoder.MarshalMap(record.Attributes())
 					promotedAttrPaths := e.promotedAttributePaths.Load().(map[string]struct{})
-					attributesJSONPromoted := pdatajson.MarshalPaths(record.Attributes(), promotedAttrPaths)
+					attributesJSONPromoted := attributesEncoder.MarshalPaths(record.Attributes(), promotedAttrPaths)
 
 					originalBody, hasOriginalBody := record.Attributes().Get(constants.OriginalBodyAttributeKey)
 					body, bodyJSON, promoted := e.processBody(groupCtx, record.Body(), originalBody, hasOriginalBody)
@@ -818,11 +818,11 @@ func (e *clickhouseLogsExporter) processBody(ctx context.Context, body pcommon.V
 		e.nonMapBodyCounter.Add(ctx, 1)
 	}
 
-	bodyJSONColumn := pdatajson.MarshalMap(bodyJSON.Map())
+	bodyJSONColumn := pdatajson.Encoder{}.MarshalMap(bodyJSON.Map())
 
 	// promoted paths extraction using cached set
 	promotedSet := e.promotedPaths.Load().(map[string]struct{})
-	promoted := pdatajson.MarshalPaths(bodyJSON.Map(), promotedSet)
+	promoted := pdatajson.Encoder{}.MarshalPaths(bodyJSON.Map(), promotedSet)
 
 	if e.cfg.BodyJSONEnabled {
 		// set body to empty string
@@ -989,6 +989,8 @@ func (e *clickhouseLogsExporter) addAttrsToTagStatement(
 	}
 	return nil
 }
+
+var attributesEncoder = pdatajson.Encoder{SkipTopLevelKeyPrefixes: []string{constants.SignozInternalAttrPrefix}}
 
 func attributesToMap(attributes pcommon.Map, forceStringValues bool) (response attributeMap) {
 	response.BoolData = map[string]bool{}

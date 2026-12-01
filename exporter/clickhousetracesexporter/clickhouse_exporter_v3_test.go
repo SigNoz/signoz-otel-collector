@@ -1027,7 +1027,7 @@ func Test_attributesJSON(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			gotJSON := pdatajson.MarshalMap(tt.attrs)
+			gotJSON := pdatajson.Encoder{}.MarshalMap(tt.attrs)
 
 			var got map[string]any
 			require.NoError(t, json.Unmarshal([]byte(gotJSON), &got))

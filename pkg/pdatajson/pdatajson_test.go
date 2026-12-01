@@ -136,7 +136,7 @@ func TestMarshalMap(t *testing.T) {
 			m := pcommon.NewMap()
 			testCase.build(m)
 
-			assert.Equal(t, testCase.expected, MarshalMap(m, testCase.skipKeyPrefixes...))
+			assert.Equal(t, testCase.expected, Encoder{SkipTopLevelKeyPrefixes: testCase.skipKeyPrefixes}.MarshalMap(m))
 		})
 	}
 }
@@ -150,8 +150,34 @@ func TestMarshalMap_DuplicateKey_WrittenAsIs(t *testing.T) {
 	m := ld.ResourceLogs().At(0).ScopeLogs().At(0).LogRecords().At(0).Attributes()
 	require.Equal(t, 3, m.Len())
 
-	assert.Equal(t, `{"a":"first","b":"y","a":"last"}`, MarshalMap(m))
-	assert.Equal(t, `{"a":"first"}`, MarshalPaths(m, map[string]struct{}{"a": {}}))
+	assert.Equal(t, `{"a":"first","b":"y","a":"last"}`, Encoder{}.MarshalMap(m))
+	assert.Equal(t, `{"a":"first"}`, Encoder{}.MarshalPaths(m, map[string]struct{}{"a": {}}))
+}
+
+func TestMarshalPaths_SkipTopLevelKeyPrefixes(t *testing.T) {
+	m := pcommon.NewMap()
+	m.PutStr("internal.stash", "hidden")
+	m.PutEmptyMap("internal").PutStr("visible", "nested")
+	m.PutEmptyMap("svc").PutStr("internal.flag", "kept")
+	m.PutStr("host", "h1")
+
+	testCases := []struct {
+		name     string
+		paths    map[string]struct{}
+		expected string
+	}{
+		{name: "TopLevelLiteralKey_Skipped", paths: map[string]struct{}{"internal.stash": {}}, expected: `{}`},
+		{name: "NestedUnderUnprefixedHead_Kept", paths: map[string]struct{}{"internal.visible": {}}, expected: `{"internal.visible":"nested"}`},
+		{name: "PrefixBelowTopLevel_Kept", paths: map[string]struct{}{"svc.internal.flag": {}}, expected: `{"svc.internal.flag":"kept"}`},
+		{name: "UnprefixedKey_Kept", paths: map[string]struct{}{"host": {}}, expected: `{"host":"h1"}`},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			got := Encoder{SkipTopLevelKeyPrefixes: []string{"internal."}}.MarshalPaths(m, testCase.paths)
+
+			assert.Equal(t, testCase.expected, got)
+		})
+	}
 }
 
 func TestMarshalMap_MatchesAsRaw(t *testing.T) {
@@ -162,7 +188,7 @@ func TestMarshalMap_MatchesAsRaw(t *testing.T) {
 
 		want, err := encodingjson.Marshal(m.AsRaw())
 		require.NoError(t, err)
-		got := MarshalMap(m)
+		got := Encoder{}.MarshalMap(m)
 
 		require.True(t, jsonValuesEqual(decodeJSONNumbers(t, string(want)), decodeJSONNumbers(t, got)),
 			"case %d\nwant: %s\ngot:  %s", i, want, got)
@@ -202,7 +228,7 @@ func TestMarshalMap_DeepNesting_NotLimited(t *testing.T) {
 			m := pcommon.NewMap()
 			testCase.build(m)
 
-			assert.Equal(t, testCase.expected, MarshalMap(m))
+			assert.Equal(t, testCase.expected, Encoder{}.MarshalMap(m))
 		})
 	}
 }
@@ -211,6 +237,8 @@ func TestAppend(t *testing.T) {
 	m := pcommon.NewMap()
 	m.PutStr("k", "v")
 	m.PutDouble("d", 3)
+	mv := pcommon.NewValueMap()
+	m.CopyTo(mv.Map())
 	v := pcommon.NewValueSlice()
 	v.Slice().AppendEmpty().SetInt(7)
 	v.Slice().AppendEmpty().SetBool(false)
@@ -220,9 +248,10 @@ func TestAppend(t *testing.T) {
 		appendTo func(dst []byte) []byte
 		expected string
 	}{
-		{name: "Map_AppendedAfterPrefix", appendTo: func(dst []byte) []byte { return AppendMap(dst, m) }, expected: `x={"k":"v","d":3.0}`},
-		{name: "Map_SkipKeyPrefix", appendTo: func(dst []byte) []byte { return AppendMap(dst, m, "k") }, expected: `x={"d":3.0}`},
-		{name: "Value_AppendedAfterPrefix", appendTo: func(dst []byte) []byte { return AppendValue(dst, v) }, expected: `x=[7,false]`},
+		{name: "Map_AppendedAfterPrefix", appendTo: func(dst []byte) []byte { return Encoder{}.AppendMap(dst, m) }, expected: `x={"k":"v","d":3.0}`},
+		{name: "Map_SkipTopLevelKeyPrefix", appendTo: func(dst []byte) []byte { return Encoder{SkipTopLevelKeyPrefixes: []string{"k"}}.AppendMap(dst, m) }, expected: `x={"d":3.0}`},
+		{name: "MapValue_SkipTopLevelKeyPrefix", appendTo: func(dst []byte) []byte { return Encoder{SkipTopLevelKeyPrefixes: []string{"d"}}.AppendValue(dst, mv) }, expected: `x={"k":"v"}`},
+		{name: "Value_AppendedAfterPrefix", appendTo: func(dst []byte) []byte { return Encoder{}.AppendValue(dst, v) }, expected: `x=[7,false]`},
 	}
 	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {

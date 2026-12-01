@@ -332,7 +332,7 @@ func newStructuredSpanV3(bucketStart uint64, fingerprint string, otelSpan ptrace
 
 	tenant := usage.GetTenantNameFromResource()
 
-	attributesJSON := pdatajson.MarshalMap(otelSpan.Attributes())
+	attributesJSON := pdatajson.Encoder{}.MarshalMap(otelSpan.Attributes())
 
 	billableNumberAttrs := billableNumberAttributes(attrMap.NumberMap)
 
@@ -364,7 +364,7 @@ func newStructuredSpanV3(bucketStart uint64, fingerprint string, otelSpan ptrace
 		BillableAttributesNumber: billableNumberAttrs,
 		AttributesBool:           attrMap.BoolMap,
 		Attributes:               attributesJSON,
-		AttributesPromoted:       pdatajson.MarshalPaths(otelSpan.Attributes(), promotedPaths),
+		AttributesPromoted:       pdatajson.Encoder{}.MarshalPaths(otelSpan.Attributes(), promotedPaths),
 
 		ResourcesString:         resourceAttrs,
 		BillableResourcesString: billableResourceAttrs,

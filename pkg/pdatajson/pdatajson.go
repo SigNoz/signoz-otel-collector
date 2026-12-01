@@ -29,7 +29,71 @@ func putBuffer(b *[]byte) {
 	bufferPool.Put(b)
 }
 
-func AppendValue(dst []byte, v pcommon.Value) []byte {
+type Encoder struct {
+	SkipTopLevelKeyPrefixes []string
+}
+
+func (e Encoder) AppendValue(dst []byte, v pcommon.Value) []byte {
+	if v.Type() == pcommon.ValueTypeMap {
+		return e.AppendMap(dst, v.Map())
+	}
+	return appendValue(dst, v)
+}
+
+func (e Encoder) AppendMap(dst []byte, m pcommon.Map) []byte {
+	return appendMap(dst, m, e.SkipTopLevelKeyPrefixes)
+}
+
+func (e Encoder) MarshalMap(m pcommon.Map) string {
+	if m.Len() == 0 {
+		return "{}"
+	}
+	b := getBuffer()
+	defer putBuffer(b)
+	*b = e.AppendMap(*b, m)
+	return string(*b)
+}
+
+func (e Encoder) MarshalPaths(m pcommon.Map, paths map[string]struct{}) string {
+	if m.Len() == 0 || len(paths) == 0 {
+		return "{}"
+	}
+	b := getBuffer()
+	defer putBuffer(b)
+	*b = append(*b, '{')
+	first := true
+	for path := range paths {
+		v, ok := pathValue(m, path, e.SkipTopLevelKeyPrefixes)
+		if !ok {
+			continue
+		}
+		if !first {
+			*b = append(*b, ',')
+		}
+		first = false
+		*b = appendString(*b, path)
+		*b = append(*b, ':')
+		*b = appendValue(*b, v)
+	}
+	*b = append(*b, '}')
+	return string(*b)
+}
+
+func pathValue(m pcommon.Map, path string, skipKeyPrefixes []string) (pcommon.Value, bool) {
+	if v, ok := m.Get(path); ok && v.Type() != pcommon.ValueTypeMap && !hasAnyPrefix(path, skipKeyPrefixes) {
+		return v, true
+	}
+	head, tail, ok := strings.Cut(path, ".")
+	if !ok || hasAnyPrefix(head, skipKeyPrefixes) {
+		return pcommon.Value{}, false
+	}
+	if nested, ok := m.Get(head); ok && nested.Type() == pcommon.ValueTypeMap {
+		return pathValue(nested.Map(), tail, nil)
+	}
+	return pcommon.Value{}, false
+}
+
+func appendValue(dst []byte, v pcommon.Value) []byte {
 	switch v.Type() {
 	case pcommon.ValueTypeStr:
 		return appendString(dst, v.Str())
@@ -44,7 +108,7 @@ func AppendValue(dst []byte, v pcommon.Value) []byte {
 		dst = base64.StdEncoding.AppendEncode(dst, v.Bytes().AsRaw())
 		return append(dst, '"')
 	case pcommon.ValueTypeMap:
-		return AppendMap(dst, v.Map())
+		return appendMap(dst, v.Map(), nil)
 	case pcommon.ValueTypeSlice:
 		s := v.Slice()
 		dst = append(dst, '[')
@@ -52,7 +116,7 @@ func AppendValue(dst []byte, v pcommon.Value) []byte {
 			if i > 0 {
 				dst = append(dst, ',')
 			}
-			dst = AppendValue(dst, s.At(i))
+			dst = appendValue(dst, s.At(i))
 		}
 		return append(dst, ']')
 	default:
@@ -60,7 +124,7 @@ func AppendValue(dst []byte, v pcommon.Value) []byte {
 	}
 }
 
-func AppendMap(dst []byte, m pcommon.Map, skipKeyPrefixes ...string) []byte {
+func appendMap(dst []byte, m pcommon.Map, skipKeyPrefixes []string) []byte {
 	dst = append(dst, '{')
 	first := true
 	for k, v := range m.All() {
@@ -73,7 +137,7 @@ func AppendMap(dst []byte, m pcommon.Map, skipKeyPrefixes ...string) []byte {
 		first = false
 		dst = appendString(dst, k)
 		dst = append(dst, ':')
-		dst = AppendValue(dst, v)
+		dst = appendValue(dst, v)
 	}
 	return append(dst, '}')
 }
@@ -85,55 +149,6 @@ func hasAnyPrefix(k string, prefixes []string) bool {
 		}
 	}
 	return false
-}
-
-func MarshalMap(m pcommon.Map, skipKeyPrefixes ...string) string {
-	if m.Len() == 0 {
-		return "{}"
-	}
-	b := getBuffer()
-	defer putBuffer(b)
-	*b = AppendMap(*b, m, skipKeyPrefixes...)
-	return string(*b)
-}
-
-func MarshalPaths(m pcommon.Map, paths map[string]struct{}) string {
-	if m.Len() == 0 || len(paths) == 0 {
-		return "{}"
-	}
-	b := getBuffer()
-	defer putBuffer(b)
-	*b = append(*b, '{')
-	first := true
-	for path := range paths {
-		v, ok := pathValue(m, path)
-		if !ok {
-			continue
-		}
-		if !first {
-			*b = append(*b, ',')
-		}
-		first = false
-		*b = appendString(*b, path)
-		*b = append(*b, ':')
-		*b = AppendValue(*b, v)
-	}
-	*b = append(*b, '}')
-	return string(*b)
-}
-
-func pathValue(m pcommon.Map, path string) (pcommon.Value, bool) {
-	if v, ok := m.Get(path); ok && v.Type() != pcommon.ValueTypeMap {
-		return v, true
-	}
-	head, tail, ok := strings.Cut(path, ".")
-	if !ok {
-		return pcommon.Value{}, false
-	}
-	if nested, ok := m.Get(head); ok && nested.Type() == pcommon.ValueTypeMap {
-		return pathValue(nested.Map(), tail)
-	}
-	return pcommon.Value{}, false
 }
 
 func appendFloat(dst []byte, f float64) []byte {

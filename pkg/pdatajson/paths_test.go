@@ -10,7 +10,7 @@ import (
 )
 
 func TestInvalidBodyType(t *testing.T) {
-	assert.Equal(t, "{}", MarshalPaths(pcommon.NewMap(), map[string]struct{}{}))
+	assert.Equal(t, "{}", Encoder{}.MarshalPaths(pcommon.NewMap(), map[string]struct{}{}))
 }
 
 func TestPromotedPathSeparation(t *testing.T) {
@@ -299,7 +299,7 @@ func TestPromotedPathSeparation(t *testing.T) {
 			err := body.Map().FromRaw(tc.body)
 			assert.NoError(t, err, "failed to convert map to pcommon.Map")
 
-			promoted := MarshalPaths(body.Map(), tc.promotedPaths)
+			promoted := Encoder{}.MarshalPaths(body.Map(), tc.promotedPaths)
 
 			actualBody := body.Map().AsRaw()
 
