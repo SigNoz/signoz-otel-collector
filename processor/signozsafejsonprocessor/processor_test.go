@@ -19,22 +19,22 @@ func TestProcessLogs(t *testing.T) {
 		expectedAttrs map[string]any
 	}{
 		{
-			name:          "BodyAndAttributes_BothNormalized",
+			name:          "BodyAndAttributes_BothSanitized",
 			fields:        []Field{FieldBody, FieldAttributes},
-			expectedBody:  map[string]any{"latency": nil, "msg": "slow"},
-			expectedAttrs: map[string]any{"ratio": nil, "code": int64(500)},
+			expectedBody:  map[string]any{"msg": "slow"},
+			expectedAttrs: map[string]any{"code": int64(500)},
 		},
 		{
 			name:          "BodyOnly_AttributesUntouched",
 			fields:        []Field{FieldBody},
-			expectedBody:  map[string]any{"latency": nil, "msg": "slow"},
+			expectedBody:  map[string]any{"msg": "slow"},
 			expectedAttrs: map[string]any{"ratio": math.Inf(1), "code": int64(500)},
 		},
 		{
 			name:          "AttributesOnly_BodyUntouched",
 			fields:        []Field{FieldAttributes},
 			expectedBody:  map[string]any{"latency": math.Inf(-1), "msg": "slow"},
-			expectedAttrs: map[string]any{"ratio": nil, "code": int64(500)},
+			expectedAttrs: map[string]any{"code": int64(500)},
 		},
 	}
 	for _, testCase := range testCases {
@@ -61,21 +61,21 @@ func TestProcessTraces(t *testing.T) {
 		expectedScope map[string]any
 	}{
 		{
-			name:          "AttributesAndScope_BothNormalized",
+			name:          "AttributesAndScope_BothSanitized",
 			fields:        []Field{FieldAttributes, FieldScope},
-			expectedAttrs: map[string]any{"db.rows": nil, "db.system": "postgres"},
-			expectedScope: map[string]any{"sample.rate": nil},
+			expectedAttrs: map[string]any{"db.system": "postgres"},
+			expectedScope: map[string]any{},
 		},
 		{
 			name:          "ScopeOnly_AttributesUntouched",
 			fields:        []Field{FieldScope},
 			expectedAttrs: map[string]any{"db.rows": math.NaN(), "db.system": "postgres"},
-			expectedScope: map[string]any{"sample.rate": nil},
+			expectedScope: map[string]any{},
 		},
 		{
 			name:          "AttributesOnly_ScopeUntouched",
 			fields:        []Field{FieldAttributes},
-			expectedAttrs: map[string]any{"db.rows": nil, "db.system": "postgres"},
+			expectedAttrs: map[string]any{"db.system": "postgres"},
 			expectedScope: map[string]any{"sample.rate": math.Inf(1)},
 		},
 	}

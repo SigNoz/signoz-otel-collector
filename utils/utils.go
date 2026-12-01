@@ -77,20 +77,23 @@ func sanitizeJSON(v any, depth, arrayDepth int, limitDepth bool) any {
 }
 
 // SanitizeMap applies SanitizeJSON to m in place, but leaves floats outside the Int64 range as doubles:
-// their exponent form only exists in JSON text. NaN/Inf become empty values.
+// their exponent form only exists in JSON text. NaN/Inf map entries are removed; NaN/Inf slice elements become empty values.
 func SanitizeMap(m pcommon.Map) {
 	sanitizeMap(m, 0)
 }
 
-// SanitizeValue is SanitizeMap for a single value.
+// SanitizeValue is SanitizeMap for a single value. A NaN/Inf v becomes an empty value.
 func SanitizeValue(v pcommon.Value) {
 	sanitizeValue(v, 0, 0)
 }
 
 func sanitizeMap(m pcommon.Map, depth int) {
-	m.Range(func(_ string, v pcommon.Value) bool {
+	m.RemoveIf(func(_ string, v pcommon.Value) bool {
+		if v.Type() == pcommon.ValueTypeDouble && !IsValidFloat(v.Double()) {
+			return true
+		}
 		sanitizeValue(v, depth+1, 0)
-		return true
+		return false
 	})
 }
 

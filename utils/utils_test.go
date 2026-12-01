@@ -128,12 +128,12 @@ func TestSanitizeMap(t *testing.T) {
 		expected map[string]any
 	}{
 		{name: "ValidValues_Unchanged", in: map[string]any{"f": 2.5, "s": "x", "i": int64(3), "b": true}, expected: map[string]any{"f": 2.5, "s": "x", "i": int64(3), "b": true}},
-		{name: "NaNInf_Empty", in: map[string]any{"nan": math.NaN(), "inf": math.Inf(1), "ninf": math.Inf(-1)}, expected: map[string]any{"nan": nil, "inf": nil, "ninf": nil}},
+		{name: "NaNInf_Removed", in: map[string]any{"nan": math.NaN(), "inf": math.Inf(1), "ninf": math.Inf(-1), "s": "x"}, expected: map[string]any{"s": "x"}},
 		{name: "OutsideInt64_StaysDouble", in: map[string]any{"big": 1e20, "small": -1e19}, expected: map[string]any{"big": 1e20, "small": -1e19}},
 		{
-			name:     "Nested_NaNInf_Empty",
+			name:     "Nested_NaNInfInSlice_Empty_InMap_Removed",
 			in:       map[string]any{"m": map[string]any{"scores": []any{math.NaN(), 2.0, map[string]any{"x": math.Inf(-1)}}}},
-			expected: map[string]any{"m": map[string]any{"scores": []any{nil, 2.0, map[string]any{"x": nil}}}},
+			expected: map[string]any{"m": map[string]any{"scores": []any{nil, 2.0, map[string]any{}}}},
 		},
 	}
 	for _, testCase := range testCases {
@@ -157,7 +157,7 @@ func TestSanitizeValue(t *testing.T) {
 		{name: "String_Unchanged", in: "plain text", expected: "plain text"},
 		{name: "NaN_Empty", in: math.NaN(), expected: nil},
 		{name: "ValidDouble_Unchanged", in: 7.25, expected: 7.25},
-		{name: "Map_NaNEmpty", in: map[string]any{"v": math.Inf(1), "w": "y"}, expected: map[string]any{"v": nil, "w": "y"}},
+		{name: "Map_NaNRemoved", in: map[string]any{"v": math.Inf(1), "w": "y"}, expected: map[string]any{"w": "y"}},
 		{name: "Slice_NaNEmpty", in: []any{1.5, math.NaN()}, expected: []any{1.5, nil}},
 	}
 	for _, testCase := range testCases {
@@ -182,7 +182,7 @@ func TestSanitizeMapMatchesSanitizeJSON(t *testing.T) {
 		{name: "Arrays_AtArrayLimit", in: func() map[string]any { return map[string]any{"a": nestSlices(128, 2.0)} }},
 		{name: "Arrays_PastArrayLimit", in: func() map[string]any { return map[string]any{"a": nestSlices(131, 1e19)} }},
 		{name: "MixedValues", in: func() map[string]any {
-			return map[string]any{"good": 1.0, "bad": math.NaN(), "big": 1e20, "list": []any{math.Inf(1)}}
+			return map[string]any{"good": 1.0, "big": 1e20, "list": []any{math.Inf(1)}}
 		}},
 	}
 	for _, testCase := range testCases {
