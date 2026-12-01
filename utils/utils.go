@@ -76,6 +76,48 @@ func sanitizeJSON(v any, depth, arrayDepth int, limitDepth bool) any {
 	}
 }
 
+// SanitizeMap applies SanitizeJSON to m in place, but leaves floats outside the Int64 range as doubles:
+// their exponent form only exists in JSON text. NaN/Inf become empty values.
+func SanitizeMap(m pcommon.Map) {
+	sanitizeMap(m, 0)
+}
+
+// SanitizeValue is SanitizeMap for a single value.
+func SanitizeValue(v pcommon.Value) {
+	sanitizeValue(v, 0, 0)
+}
+
+func sanitizeMap(m pcommon.Map, depth int) {
+	m.Range(func(_ string, v pcommon.Value) bool {
+		sanitizeValue(v, depth+1, 0)
+		return true
+	})
+}
+
+func sanitizeValue(v pcommon.Value, depth, arrayDepth int) {
+	switch v.Type() {
+	case pcommon.ValueTypeDouble:
+		if !IsValidFloat(v.Double()) {
+			pcommon.NewValueEmpty().CopyTo(v)
+		}
+	case pcommon.ValueTypeMap:
+		if depth >= maxJSONDepth {
+			v.SetStr(jsonText(v.Map().AsRaw()))
+			return
+		}
+		sanitizeMap(v.Map(), depth)
+	case pcommon.ValueTypeSlice:
+		if depth >= maxJSONDepth || arrayDepth >= maxJSONArrayDepth {
+			v.SetStr(jsonText(v.Slice().AsRaw()))
+			return
+		}
+		s := v.Slice()
+		for i := 0; i < s.Len(); i++ {
+			sanitizeValue(s.At(i), depth+1, arrayDepth+1)
+		}
+	}
+}
+
 func jsonText(v any) string {
 	b, err := json.Marshal(sanitizeJSON(v, 0, 0, false))
 	if err != nil {

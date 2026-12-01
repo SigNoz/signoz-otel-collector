@@ -1,0 +1,21 @@
+signozjsonvaluenormalizer:
+signozjsonvaluenormalizer/logs_body_only:
+  logs:
+    fields: [body]
+signozjsonvaluenormalizer/traces_scope_only:
+  traces:
+    fields: [scope]
+signozjsonvaluenormalizer/none:
+  logs:
+    fields: []
+  traces:
+    fields: []
+signozjsonvaluenormalizer/logs_scope:
+  logs:
+    fields: [scope]
+signozjsonvaluenormalizer/traces_body:
+  traces:
+    fields: [body]
+signozjsonvaluenormalizer/unknown:
+  logs:
+    unknown_key: true

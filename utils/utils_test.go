@@ -7,6 +7,7 @@ import (
 	"github.com/goccy/go-json"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/collector/pdata/pcommon"
 )
 
 func TestToLookUpMap_String(t *testing.T) {
@@ -116,6 +117,89 @@ func TestSanitizeJSON(t *testing.T) {
 			b, err := json.Marshal(SanitizeJSON(testCase.in))
 			require.NoError(t, err)
 			assert.Equal(t, testCase.wantJSON, string(b))
+		})
+	}
+}
+
+func TestSanitizeMap(t *testing.T) {
+	testCases := []struct {
+		name     string
+		in       map[string]any
+		expected map[string]any
+	}{
+		{name: "ValidValues_Unchanged", in: map[string]any{"f": 2.5, "s": "x", "i": int64(3), "b": true}, expected: map[string]any{"f": 2.5, "s": "x", "i": int64(3), "b": true}},
+		{name: "NaNInf_Empty", in: map[string]any{"nan": math.NaN(), "inf": math.Inf(1), "ninf": math.Inf(-1)}, expected: map[string]any{"nan": nil, "inf": nil, "ninf": nil}},
+		{name: "OutsideInt64_StaysDouble", in: map[string]any{"big": 1e20, "small": -1e19}, expected: map[string]any{"big": 1e20, "small": -1e19}},
+		{
+			name:     "Nested_NaNInf_Empty",
+			in:       map[string]any{"m": map[string]any{"scores": []any{math.NaN(), 2.0, map[string]any{"x": math.Inf(-1)}}}},
+			expected: map[string]any{"m": map[string]any{"scores": []any{nil, 2.0, map[string]any{"x": nil}}}},
+		},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			m := pcommon.NewMap()
+			require.NoError(t, m.FromRaw(testCase.in))
+
+			SanitizeMap(m)
+
+			assert.Equal(t, testCase.expected, m.AsRaw())
+		})
+	}
+}
+
+func TestSanitizeValue(t *testing.T) {
+	testCases := []struct {
+		name     string
+		in       any
+		expected any
+	}{
+		{name: "String_Unchanged", in: "plain text", expected: "plain text"},
+		{name: "NaN_Empty", in: math.NaN(), expected: nil},
+		{name: "ValidDouble_Unchanged", in: 7.25, expected: 7.25},
+		{name: "Map_NaNEmpty", in: map[string]any{"v": math.Inf(1), "w": "y"}, expected: map[string]any{"v": nil, "w": "y"}},
+		{name: "Slice_NaNEmpty", in: []any{1.5, math.NaN()}, expected: []any{1.5, nil}},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			v := pcommon.NewValueEmpty()
+			require.NoError(t, v.FromRaw(testCase.in))
+
+			SanitizeValue(v)
+
+			assert.Equal(t, testCase.expected, v.AsRaw())
+		})
+	}
+}
+
+func TestSanitizeMapMatchesSanitizeJSON(t *testing.T) {
+	testCases := []struct {
+		name string
+		in   func() map[string]any
+	}{
+		{name: "Objects_AtDepthLimit", in: func() map[string]any { return nestMaps(1000, map[string]any{"leaf": int64(1)}) }},
+		{name: "Objects_PastDepthLimit", in: func() map[string]any { return nestMaps(1003, map[string]any{"leaf": math.NaN()}) }},
+		{name: "Arrays_AtArrayLimit", in: func() map[string]any { return map[string]any{"a": nestSlices(128, 2.0)} }},
+		{name: "Arrays_PastArrayLimit", in: func() map[string]any { return map[string]any{"a": nestSlices(131, 1e19)} }},
+		{name: "MixedValues", in: func() map[string]any {
+			return map[string]any{"good": 1.0, "bad": math.NaN(), "big": 1e20, "list": []any{math.Inf(1)}}
+		}},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			expected, err := json.Marshal(SanitizeJSON(testCase.in()))
+			require.NoError(t, err)
+
+			m := pcommon.NewMap()
+			require.NoError(t, m.FromRaw(testCase.in()))
+			SanitizeMap(m)
+
+			depth, arrayRun, _ := jsonShape(m.AsRaw(), 0)
+			assert.LessOrEqual(t, depth, maxJSONDepth)
+			assert.LessOrEqual(t, arrayRun, maxJSONArrayDepth)
+			actual, err := json.Marshal(SanitizeJSON(m.AsRaw()))
+			require.NoError(t, err)
+			assert.JSONEq(t, string(expected), string(actual))
 		})
 	}
 }
