@@ -11,6 +11,9 @@ import (
 
 const meterScope = "github.com/SigNoz/signoz-otel-collector/exporter/metadataexporter/fieldvalues"
 
+// partAhead is the part of the cache gauges for the keys written ahead.
+const partAhead = 2
+
 type telemetry struct {
 	attrs               metric.MeasurementOption
 	signal              attribute.KeyValue
@@ -28,13 +31,14 @@ type telemetry struct {
 	keyInsertErrors     metric.Int64Counter
 	keysNotQueued       metric.Int64Counter
 	// keysKnown and keysPending are read by the gauge.
-	keysKnown   atomic.Int64
-	keysPending atomic.Int64
+	keysKnown        atomic.Int64
+	keysPending      atomic.Int64
+	keysWrittenAhead metric.Int64Counter
 
 	// cacheUsed, cacheCapacity, trackerUsed and trackerCapacity are read by
 	// the gauges.
-	cacheUsed       [2]atomic.Int64
-	cacheCapacity   [2]atomic.Int64
+	cacheUsed       [3]atomic.Int64
+	cacheCapacity   [3]atomic.Int64
 	trackerUsed     atomic.Int64
 	trackerCapacity atomic.Int64
 }
@@ -62,6 +66,7 @@ func newTelemetry(set component.TelemetrySettings, signal, source string) (*tele
 		{&t.keyInsertErrors, "signoz_metadata_exporter_field_keys_insert_errors", "Failed inserts of keys. The keys wait and are inserted again."},
 		{&t.keysNotQueued, "signoz_metadata_exporter_field_keys_not_queued", "Keys seen while the list of waiting keys was full. Such a key has no row until its next record."},
 		{&t.resourcesUntracked, "signoz_metadata_exporter_field_values_resources_untracked", "Resources of a batch without a state, because the memory of the tracker is full. Their records write into the overflow set."},
+		{&t.keysWrittenAhead, "signoz_metadata_exporter_field_values_keys_written_ahead", "Keys written for the next window in the pre-write window."},
 	}
 	for _, c := range counters {
 		counter, err := meter.Int64Counter(c.name, metric.WithDescription(c.desc))
@@ -71,11 +76,11 @@ func newTelemetry(set component.TelemetrySettings, signal, source string) (*tele
 		*c.dst = counter
 	}
 	gauges := []struct {
-		values *[2]atomic.Int64
+		values *[3]atomic.Int64
 		name   string
 		desc   string
 	}{
-		{&t.cacheUsed, "signoz_metadata_exporter_field_values_cache_keys", "Keys counted in the local key cache for the window, by part: exact and reserve."},
+		{&t.cacheUsed, "signoz_metadata_exporter_field_values_cache_keys", "Keys counted in the local key cache, by part: exact and reserve for the window, ahead for the next window."},
 		{&t.cacheCapacity, "signoz_metadata_exporter_field_values_cache_capacity", "Keys that each part of the local key cache can take before the writer degrades."},
 	}
 	for _, g := range gauges {
@@ -84,6 +89,7 @@ func newTelemetry(set component.TelemetrySettings, signal, source string) (*tele
 			metric.WithInt64Callback(func(_ context.Context, o metric.Int64Observer) error {
 				o.Observe(values[classExact].Load(), metric.WithAttributes(t.signal, t.source, attribute.String("part", "exact")))
 				o.Observe(values[classReserve].Load(), metric.WithAttributes(t.signal, t.source, attribute.String("part", "reserve")))
+				o.Observe(values[partAhead].Load(), metric.WithAttributes(t.signal, t.source, attribute.String("part", "ahead")))
 				return nil
 			}))
 		if err != nil {
@@ -141,5 +147,8 @@ func (t *telemetry) recordBatch(ctx context.Context, stats batchStats) {
 	}
 	if stats.resourcesUntracked > 0 {
 		t.resourcesUntracked.Add(ctx, int64(stats.resourcesUntracked), t.attrs)
+	}
+	if stats.keysWrittenAhead > 0 {
+		t.keysWrittenAhead.Add(ctx, int64(stats.keysWrittenAhead), t.attrs)
 	}
 }

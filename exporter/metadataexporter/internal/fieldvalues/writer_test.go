@@ -87,8 +87,8 @@ func TestAutoWritersShareTheirKeys(t *testing.T) {
 		}
 	})
 	total := autoTotal()
-	pool := windowKeys(total / 8 * 3)
-	floor := windowKeys(total / 3 / 4 * 3 / 2)
+	pool := windowKeys(total/8*3, cacheBuckets)
+	floor := windowKeys(total/3/4*3/2, cacheBuckets)
 	logs, metrics := writers[0].state.cache, writers[2].state.cache
 	assert.Equal(t, int64(pool), autoPool.size.Load(), "the pool is half of the key cache of all writers")
 
@@ -114,6 +114,12 @@ func TestMemoryIsSplitBetweenCacheAndTracker(t *testing.T) {
 	small, _ := newTestExporter(t, testConfig(), pipeline.SignalLogs)
 	exact, reserve = small.state.cache.capacity()
 	assert.Equal(t, bucketCapacity(minBucketBytes), exact+reserve, "a bucket has at least the 32 MiB of pkg/timebucketedset")
+
+	cfg = testConfig()
+	cfg.Cache.TimeBucketedSet.MaxBucketSize = 64 << 20
+	sized, _ := newTestExporter(t, cfg, pipeline.SignalLogs)
+	exact, reserve = sized.state.cache.capacity()
+	assert.Equal(t, bucketCapacity(64<<20), exact+reserve, "a bucket size in time_bucketed_set replaces the size from the memory")
 }
 
 func TestFailedInsertsWarnOncePerInterval(t *testing.T) {

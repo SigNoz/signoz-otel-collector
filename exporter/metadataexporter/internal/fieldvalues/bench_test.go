@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/SigNoz/signoz-otel-collector/pkg/timebucketedset"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/collector/component/componenttest"
@@ -134,11 +136,11 @@ func BenchmarkWriteMetricsNewData(b *testing.B) {
 }
 
 func BenchmarkKeyCache(b *testing.B) {
-	c, err := newKeyCache(24*time.Hour, time.Hour, 64<<20, 0.1, componenttest.NewNopTelemetrySettings())
+	c, err := newKeyCache(24*time.Hour, timebucketedset.Config{MaxBuckets: cacheBuckets, MaxBucketSize: 32 << 20, PreWriteWindow: time.Hour}, 0.1, componenttest.NewNopTelemetrySettings())
 	require.NoError(b, err)
 	window, now := uint64(20000)*dayMillis, uint64(20000)*dayMillis+1000
 	c.rotate(window)
-	c.known(1, window, now)
+	c.plan(1, window, now)
 	keys := make(map[uint64]cacheClass, 1<<20)
 	for i := 0; i < 1<<20; i++ {
 		keys[mix64(uint64(i)+1)] = classExact
@@ -148,15 +150,15 @@ func BenchmarkKeyCache(b *testing.B) {
 		for i := 0; i < b.N; i++ {
 			batch[mix64(uint64(i)+1)] = classExact
 			if len(batch) == 1000 {
-				c.apply(window, now, batch)
+				c.apply(window, batch, nil)
 				clear(batch)
 			}
 		}
 	})
-	c.apply(window, now, keys)
-	b.Run("known", func(b *testing.B) {
+	c.apply(window, keys, nil)
+	b.Run("plan", func(b *testing.B) {
 		for i := 0; i < b.N; i++ {
-			c.known(mix64(uint64(i%(1<<20))+1), window, now)
+			c.plan(mix64(uint64(i%(1<<20))+1), window, now)
 		}
 	})
 }
@@ -184,6 +186,7 @@ func TestConcurrentPushes(t *testing.T) {
 	assert.LessOrEqual(t, w.state.cache.used[classExact], 5000)
 	assert.LessOrEqual(t, w.state.cache.used[classReserve], 500)
 	assert.Equal(t, [2]int{0, 0}, w.state.inflight)
+	assert.Zero(t, w.state.inflightAhead)
 }
 
 // BenchmarkWriteCorrelatedNewData is BenchmarkWrite*NewData with correlated

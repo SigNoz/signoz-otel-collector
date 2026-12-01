@@ -2,7 +2,10 @@ package fieldvalues
 
 import (
 	"errors"
+	"fmt"
 	"time"
+
+	"github.com/SigNoz/signoz-otel-collector/pkg/timebucketedset"
 )
 
 // CacheProvider names the key cache that is shared by the collectors of a
@@ -53,13 +56,30 @@ type CacheConfig struct {
 	// Window is the time in which each set, pair and resource is written once
 	// per collector. It must divide a UTC day.
 	Window time.Duration `mapstructure:"window"`
-	// PreWriteWindow is the time at the start of each window over which the
-	// writes of the keys of the last window are spread: the window of a key
-	// starts later than the window of the clock, by a time under
-	// PreWriteWindow that its hash sets. The daily sample of high-cardinality
-	// fields is spread over the first PreWriteWindow of each UTC day. 0
-	// disables both.
-	PreWriteWindow time.Duration `mapstructure:"pre_write_window"`
+	// TimeBucketedSet configures the set that keeps the keys of each window.
+	// In the last pre_write_window of a window, a key seen again is also
+	// written for the next window, from a time set by its hash, so the writes
+	// of a new window are spread over this time. The daily sample of
+	// high-cardinality fields is spread over the first pre_write_window of
+	// each UTC day. With max_buckets 0, the set has two buckets: the window
+	// and the next one. With max_bucket_size 0, the size of a bucket comes
+	// from the memory of the writer; a size that is set replaces it, and the
+	// writer then does not share its key cache with other writers.
+	TimeBucketedSet timebucketedset.Config `mapstructure:"time_bucketed_set"`
+}
+
+// timeBucketedSet gives the config of the set with the bucket count filled
+// in, and the smallest bucket when the size comes from the memory of the
+// writer.
+func (c CacheConfig) timeBucketedSet() timebucketedset.Config {
+	cfg := c.TimeBucketedSet
+	if cfg.MaxBuckets == 0 {
+		cfg.MaxBuckets = cacheBuckets
+	}
+	if cfg.MaxBucketSize == 0 {
+		cfg.MaxBucketSize = minBucketBytes
+	}
+	return cfg
 }
 
 // ClassificationConfig controls the reads of the fields over the limit.
@@ -106,10 +126,10 @@ func DefaultConfig() Config {
 			MaxOutsidePairsPerResource: 16384,
 		},
 		Cache: CacheConfig{
-			Provider:       CacheProviderInMemory,
-			ReserveShare:   0.1,
-			Window:         24 * time.Hour,
-			PreWriteWindow: time.Hour,
+			Provider:        CacheProviderInMemory,
+			ReserveShare:    0.1,
+			Window:          24 * time.Hour,
+			TimeBucketedSet: timebucketedset.Config{PreWriteWindow: time.Hour},
 		},
 		Classification: ClassificationConfig{
 			RefreshInterval: 15 * time.Minute,
@@ -139,8 +159,8 @@ func (c *Config) Validate() error {
 	if c.Cache.Window < time.Minute || (24*time.Hour)%c.Cache.Window != 0 {
 		errs = append(errs, errors.New("field_values.cache: window must be at least 1m and divide 24h"))
 	}
-	if c.Cache.PreWriteWindow < 0 || c.Cache.PreWriteWindow >= c.Cache.Window || (c.Cache.PreWriteWindow > 0 && c.Cache.PreWriteWindow < time.Second) {
-		errs = append(errs, errors.New("field_values.cache: pre_write_window must be 0, or at least 1s and shorter than window"))
+	if err := c.Cache.timeBucketedSet().Validate(c.Cache.Window); err != nil {
+		errs = append(errs, fmt.Errorf("field_values.cache: %w", err))
 	}
 	if c.AsyncInsertBusyTimeout < 0 {
 		errs = append(errs, errors.New("field_values: async_insert_busy_timeout must be at least 0"))

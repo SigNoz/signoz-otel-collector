@@ -217,8 +217,10 @@ func (b *batch) series(s *preparedSeries, labels []pair, res *metricResource, re
 	}
 	rh := b.lastResourceHash
 	sk := setKey(rh, s.id)
-	if !b.lookup(sk) {
+	if known, ahead := b.lookup(sk); !known {
 		b.newSeries(s, labels, rh, sk, seen)
+	} else if ahead {
+		b.emitAhead(sk, s.name, labels, rh, s.id, true)
 	}
 	lk := linkKey(s.nameHash, rh)
 	if lk == b.lastLink {
@@ -226,7 +228,7 @@ func (b *batch) series(s *preparedSeries, labels []pair, res *metricResource, re
 	}
 	b.lastLink = lk
 	link := stringPair(contextResource, linkField, s.name)
-	if !b.lookup(lk) {
+	if known, ahead := b.lookup(lk); !known {
 		if class, ok := b.classFor(); ok {
 			b.emit(lk, "", &link, rh, resourceAttrsHash, false, seen)
 			b.remember(lk, class)
@@ -234,6 +236,8 @@ func (b *batch) series(s *preparedSeries, labels []pair, res *metricResource, re
 			b.leaveOut(reasonCacheFull, 1)
 		}
 		b.resourceKeys(s, res, resourcePairs)
+	} else if ahead {
+		b.emitAhead(lk, "", []pair{link}, rh, resourceAttrsHash, false)
 	}
 }
 
@@ -266,8 +270,10 @@ func (b *batch) newSeries(s *preparedSeries, labels []pair, rh, sk, seen uint64)
 		ah += 2
 	}
 	ck := setKey(rh, ah)
-	if !b.lookup(ck) {
+	if known, ahead := b.lookup(ck); !known {
 		b.seriesSet(s, in, rh, ck, ah, seen)
+	} else if ahead {
+		b.emitAhead(ck, s.name, in, rh, ah, true)
 	}
 	for i := range samples {
 		b.emit(0, s.name, &samples[i], rh, ah, false, seen)
