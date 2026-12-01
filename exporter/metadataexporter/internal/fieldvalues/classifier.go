@@ -75,7 +75,7 @@ GROUP BY metric_name, field_context, field_name
 HAVING count() > if(field_context = 'resource', ?, ?)`
 
 const notFlagged = `
-      AND (metric_name, field_context, field_name) NOT IN ?`
+      AND (metric_name, field_context, field_name) NOT IN (?)`
 
 const knownFieldsQuery = `SELECT metric_name, field_context, field_name
 FROM signoz_metadata.distributed_field_values_sets

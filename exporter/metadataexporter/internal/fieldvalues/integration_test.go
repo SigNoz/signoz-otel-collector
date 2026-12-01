@@ -412,7 +412,7 @@ func TestIntegrationReadsCanUseTheProjection(t *testing.T) {
 (signal, source, metric_name, field_context, field_name, field_data_type, string_value, resource_hash, attrs_hash, in_hash, first_seen, last_seen, inserted_at)
 VALUES ('logs', '', '', 'attribute', 'http.method', 'string', 'GET', 1, 1, true, now(), now(), now()),
        ('metrics', '', 'http_requests', 'attribute', 'code', 'string', '200', 1, 1, true, now(), now(), now())`))
-	skip := []clickhouse.GroupSet{{Value: []any{"", "attribute", "user.id"}}}
+	skip := []clickhouse.GroupSet{{Value: []any{"", "attribute", "user.id"}}, {Value: []any{"", "attribute", "request.id"}}}
 	for _, tc := range []struct {
 		name   string
 		query  string
