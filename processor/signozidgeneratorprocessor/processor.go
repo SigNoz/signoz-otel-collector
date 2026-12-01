@@ -16,7 +16,7 @@ type logsProcessor struct {
 }
 
 func newLogsProcessor(cfg LogsConfig) *logsProcessor {
-	return &logsProcessor{attribute: cfg.Attribute, useObserved: cfg.Timestamp == TimestampObservedTimestamp}
+	return &logsProcessor{attribute: cfg.Attribute, useObserved: cfg.Timestamp == observedTimestampField}
 }
 
 func (p *logsProcessor) processLogs(_ context.Context, ld plog.Logs) (plog.Logs, error) {

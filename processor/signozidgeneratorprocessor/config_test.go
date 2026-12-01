@@ -33,7 +33,7 @@ func TestLoadConfig(t *testing.T) {
 			name: "ObservedTimestamp_CustomAttribute",
 			id:   component.NewIDWithName(factory.Type(), "logs_observed"),
 			expected: withDefaults(func(c *Config) {
-				c.Logs = LogsConfig{Timestamp: TimestampObservedTimestamp, Attribute: "log.record.uid"}
+				c.Logs = LogsConfig{Timestamp: observedTimestampField, Attribute: "log.record.uid"}
 			}),
 		},
 		{name: "InvalidTimestamp_Rejected", id: component.NewIDWithName(factory.Type(), "bad_timestamp"), expectErr: true},

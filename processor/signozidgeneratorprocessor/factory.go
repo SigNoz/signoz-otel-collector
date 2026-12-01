@@ -25,7 +25,7 @@ func NewFactory() processor.Factory {
 
 func createDefaultConfig() component.Config {
 	return &Config{
-		Logs: LogsConfig{Timestamp: TimestampTimestamp, Attribute: constants.LogIDAttributeKey},
+		Logs: LogsConfig{Timestamp: timestampField, Attribute: constants.LogIDAttributeKey},
 	}
 }
 
