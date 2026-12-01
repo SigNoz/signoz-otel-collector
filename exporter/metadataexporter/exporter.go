@@ -906,9 +906,11 @@ func (e *metadataExporter) PushLogs(ctx context.Context, ld plog.Logs) error {
 	if !e.cfg.Enabled {
 		return nil
 	}
-	g, gCtx := errgroup.WithContext(ctx)
+	// The group has no shared context, so a writer that fails does not
+	// cancel the other writers of the batch.
+	var g errgroup.Group
 	for _, proc := range e.logsMetadataWriters {
-		g.Go(func() error { return proc.Process(gCtx, ld) })
+		g.Go(func() error { return proc.Process(ctx, ld) })
 	}
 	if err := g.Wait(); err != nil {
 		e.set.Logger.Error("logs processor error", zap.Error(err))
