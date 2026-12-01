@@ -87,7 +87,10 @@ func SanitizeValue(v pcommon.Value) {
 	sanitizeValue(v, 0, 0)
 }
 
+const linearDuplicateScanLimit = 32
+
 func sanitizeMap(m pcommon.Map, depth int) {
+	removeDuplicateKeys(m)
 	m.RemoveIf(func(_ string, v pcommon.Value) bool {
 		if v.Type() == pcommon.ValueTypeDouble && !IsValidFloat(v.Double()) {
 			return true
@@ -95,6 +98,47 @@ func sanitizeMap(m pcommon.Map, depth int) {
 		sanitizeValue(v, depth+1, 0)
 		return false
 	})
+}
+
+func removeDuplicateKeys(m pcommon.Map) {
+	if !hasDuplicateKeys(m) {
+		return
+	}
+	last := make(map[string]int, m.Len())
+	i := 0
+	for k := range m.All() {
+		last[k] = i
+		i++
+	}
+	i = 0
+	m.RemoveIf(func(k string, _ pcommon.Value) bool {
+		remove := last[k] != i
+		i++
+		return remove
+	})
+}
+
+func hasDuplicateKeys(m pcommon.Map) bool {
+	n := m.Len()
+	if n < 2 {
+		return false
+	}
+	if n <= linearDuplicateScanLimit {
+		for k, v := range m.All() {
+			if first, _ := m.Get(k); first != v {
+				return true
+			}
+		}
+		return false
+	}
+	seen := make(map[string]struct{}, n)
+	for k := range m.All() {
+		if _, ok := seen[k]; ok {
+			return true
+		}
+		seen[k] = struct{}{}
+	}
+	return false
 }
 
 func sanitizeValue(v pcommon.Value, depth, arrayDepth int) {

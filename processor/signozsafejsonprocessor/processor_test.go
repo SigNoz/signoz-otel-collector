@@ -53,6 +53,47 @@ func TestProcessLogs(t *testing.T) {
 	}
 }
 
+func TestProcessLogs_DuplicateKeys(t *testing.T) {
+	testCases := []struct {
+		name          string
+		fields        []Field
+		expectedBody  map[string]any
+		expectedAttrs []string
+	}{
+		{
+			name:          "BodyAndAttributes_LastKept",
+			fields:        []Field{FieldBody, FieldAttributes},
+			expectedBody:  map[string]any{"msg": "new"},
+			expectedAttrs: []string{"code=500"},
+		},
+		{
+			name:          "BodyOnly_AttributesUntouched",
+			fields:        []Field{FieldBody},
+			expectedBody:  map[string]any{"msg": "new"},
+			expectedAttrs: []string{"code=400", "code=500"},
+		},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			ld, err := (&plog.JSONUnmarshaler{}).UnmarshalLogs([]byte(`{"resourceLogs":[{"scopeLogs":[{"logRecords":[{
+				"body":{"kvlistValue":{"values":[{"key":"msg","value":{"stringValue":"old"}},{"key":"msg","value":{"stringValue":"new"}}]}},
+				"attributes":[{"key":"code","value":{"intValue":"400"}},{"key":"code","value":{"intValue":"500"}}]}]}]}]}`))
+			require.NoError(t, err)
+			lr := ld.ResourceLogs().At(0).ScopeLogs().At(0).LogRecords().At(0)
+
+			_, err = newLogsProcessor(SignalConfig{Fields: testCase.fields}).processLogs(context.Background(), ld)
+			require.NoError(t, err)
+
+			assert.Equal(t, testCase.expectedBody, lr.Body().AsRaw())
+			actualAttrs := []string{}
+			for k, v := range lr.Attributes().All() {
+				actualAttrs = append(actualAttrs, k+"="+v.AsString())
+			}
+			assert.Equal(t, testCase.expectedAttrs, actualAttrs)
+		})
+	}
+}
+
 func TestProcessTraces(t *testing.T) {
 	testCases := []struct {
 		name          string

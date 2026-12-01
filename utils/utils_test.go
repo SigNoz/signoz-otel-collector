@@ -2,12 +2,15 @@ package utils
 
 import (
 	"math"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/goccy/go-json"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/collector/pdata/pcommon"
+	"go.opentelemetry.io/collector/pdata/plog"
 )
 
 func TestToLookUpMap_String(t *testing.T) {
@@ -144,6 +147,69 @@ func TestSanitizeMap(t *testing.T) {
 			SanitizeMap(m)
 
 			assert.Equal(t, testCase.expected, m.AsRaw())
+		})
+	}
+}
+
+func TestSanitizeMap_DuplicateKeys_LastWins(t *testing.T) {
+	manyKeys := make([]string, 0, 40)
+	manyExpected := make([]string, 0, 40)
+	for i := 0; i < 39; i++ {
+		k := "k" + strconv.Itoa(i)
+		manyKeys = append(manyKeys, `{"key":"`+k+`","value":{"intValue":"1"}}`)
+		manyExpected = append(manyExpected, k+"=1")
+	}
+	manyKeys = append([]string{`{"key":"k5","value":{"stringValue":"first"}}`}, manyKeys...)
+
+	testCases := []struct {
+		name     string
+		attrs    string
+		expected []string
+	}{
+		{
+			name:     "NoDuplicates_Unchanged",
+			attrs:    `{"key":"a","value":{"stringValue":"x"}},{"key":"b","value":{"intValue":"2"}}`,
+			expected: []string{"a=x", "b=2"},
+		},
+		{
+			name:     "TopLevel_LastKept",
+			attrs:    `{"key":"a","value":{"stringValue":"first"}},{"key":"b","value":{"boolValue":true}},{"key":"a","value":{"stringValue":"last"}}`,
+			expected: []string{"b=true", "a=last"},
+		},
+		{
+			name:     "TripleDuplicate_LastKept",
+			attrs:    `{"key":"a","value":{"intValue":"1"}},{"key":"a","value":{"intValue":"2"}},{"key":"a","value":{"intValue":"3"}}`,
+			expected: []string{"a=3"},
+		},
+		{
+			name:     "Nested_LastKept",
+			attrs:    `{"key":"m","value":{"kvlistValue":{"values":[{"key":"x","value":{"stringValue":"old"}},{"key":"x","value":{"stringValue":"new"}}]}}}`,
+			expected: []string{`m={"x":"new"}`},
+		},
+		{
+			name:     "DuplicateWithNaN_NaNLastRemoved",
+			attrs:    `{"key":"d","value":{"doubleValue":1.5}},{"key":"d","value":{"doubleValue":"NaN"}}`,
+			expected: []string{},
+		},
+		{
+			name:     "LargeMap_LastKept",
+			attrs:    strings.Join(manyKeys, ","),
+			expected: manyExpected,
+		},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			ld, err := (&plog.JSONUnmarshaler{}).UnmarshalLogs([]byte(`{"resourceLogs":[{"scopeLogs":[{"logRecords":[{"attributes":[` + testCase.attrs + `]}]}]}]}`))
+			require.NoError(t, err)
+			m := ld.ResourceLogs().At(0).ScopeLogs().At(0).LogRecords().At(0).Attributes()
+
+			SanitizeMap(m)
+
+			actual := []string{}
+			for k, v := range m.All() {
+				actual = append(actual, k+"="+v.AsString())
+			}
+			assert.Equal(t, testCase.expected, actual)
 		})
 	}
 }
