@@ -3,8 +3,8 @@ package signozmeterconnector
 import (
 	"sync"
 
-	"github.com/open-telemetry/opentelemetry-collector-contrib/pkg/pdatautil"
 	"go.opentelemetry.io/collector/pdata/pcommon"
+	"go.opentelemetry.io/collector/pdata/xpdata/xhash"
 )
 
 type meterMetric struct {
@@ -29,7 +29,7 @@ func newAggregatedMeterMetrics() *aggregatedMeterMetrics {
 }
 
 func (agm *aggregatedMeterMetrics) UpdateMetricDataPointsMeterMetrics(attrs pcommon.Map, count, size int) {
-	key := pdatautil.MapHash(attrs)
+	key := xhash.MapHash(attrs)
 	agm.Lock()
 	defer agm.Unlock()
 
@@ -43,7 +43,7 @@ func (agm *aggregatedMeterMetrics) UpdateMetricDataPointsMeterMetrics(attrs pcom
 }
 
 func (agm *aggregatedMeterMetrics) UpdateSpanMeterMetrics(attrs pcommon.Map, count, size int) {
-	key := pdatautil.MapHash(attrs)
+	key := xhash.MapHash(attrs)
 	agm.Lock()
 	defer agm.Unlock()
 
@@ -57,7 +57,7 @@ func (agm *aggregatedMeterMetrics) UpdateSpanMeterMetrics(attrs pcommon.Map, cou
 }
 
 func (agm *aggregatedMeterMetrics) UpdateLogMeterMetrics(attrs pcommon.Map, count, size int) {
-	key := pdatautil.MapHash(attrs)
+	key := xhash.MapHash(attrs)
 	agm.Lock()
 	defer agm.Unlock()
 
