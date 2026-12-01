@@ -1,15 +1,16 @@
-package utils
+package pdatajson
 
 import (
 	"testing"
 
+	"github.com/goccy/go-json"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/collector/pdata/pcommon"
 )
 
 func TestInvalidBodyType(t *testing.T) {
-	promoted := BuildPromotedPaths(nil, map[string]struct{}{})
-	assert.Nil(t, promoted)
+	assert.Equal(t, "{}", Encoder{}.MarshalPaths(pcommon.NewMap(), map[string]struct{}{}))
 }
 
 func TestPromotedPathSeparation(t *testing.T) {
@@ -93,15 +94,11 @@ func TestPromotedPathSeparation(t *testing.T) {
 				},
 			},
 		},
-		// This is likely not happen, but is covered for completeness
-		// ClickHouse will fail ingestion if there are multiple occurrences of the same path
-		// type_json_skip_duplicated_paths can be enabled during parsing JSON object into JSON type duplicated paths will be ignored and only the first one will be inserted instead of an exception
-		// https://clickhouse.com/docs/operations/settings/formats#type_json_skip_duplicated_paths
 		{
 			name: "ambiguous_dot_notation_literal_preference",
 			body: map[string]interface{}{
 				"message": "test log",
-				"a.b.c":   "literal_value", // use first occurrence of the path
+				"a.b.c":   "literal_value",
 				"a": map[string]interface{}{
 					"b": map[string]interface{}{
 						"c": "nested_value",
@@ -298,20 +295,22 @@ func TestPromotedPathSeparation(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			// Create pcommon.Value from test body
 			body := pcommon.NewValueMap()
 			err := body.Map().FromRaw(tc.body)
 			assert.NoError(t, err, "failed to convert map to pcommon.Map")
 
-			// Extract promoted paths
-			promoted := BuildPromotedPaths(body.Map().AsRaw(), tc.promotedPaths)
+			promoted := Encoder{}.MarshalPaths(body.Map(), tc.promotedPaths)
 
-			// Convert results back to interface{} for comparison
 			actualBody := body.Map().AsRaw()
 
-			// Assertions
 			assert.Equal(t, tc.body, actualBody, "Body should stay the same after extraction")
-			assert.Equal(t, tc.expectedPromoted, promoted, "Promoted should match expected")
+			expectedPromoted := "{}"
+			if tc.expectedPromoted != nil {
+				b, err := json.Marshal(tc.expectedPromoted)
+				require.NoError(t, err)
+				expectedPromoted = string(b)
+			}
+			assert.JSONEq(t, expectedPromoted, promoted, "Promoted should match expected")
 		})
 	}
 }
