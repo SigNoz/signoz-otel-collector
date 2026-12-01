@@ -225,7 +225,11 @@ exporters:
 
 Each writer (one signal of one exporter) has `max_bytes`, or an equal share of
 the automatic size. Three quarters go to the key cache: `pkg/timebucketedset`
-with two buckets, one per window. Each bucket has at least 32 MiB. The writer
+with two buckets, the window and the next one. Each bucket has at least
+32 MiB. `time_bucketed_set.max_buckets` changes the bucket count. A
+`time_bucketed_set.max_bucket_size` replaces the size from the memory: the
+key cache then has `max_buckets` buckets of that size, and the writer does
+not share its key cache with the other writers. The writer
 counts the keys of each window and stops at 80% of a bucket, before the
 bucket drops its oldest keys: new sets then go to the overflow set (from the
 reserve), and then pairs are left out until the next window.

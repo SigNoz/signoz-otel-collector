@@ -8,6 +8,7 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/to"
 	"github.com/SigNoz/signoz-otel-collector/exporter/metadataexporter/internal/fieldvalues"
 	"github.com/SigNoz/signoz-otel-collector/exporter/metadataexporter/internal/metadata"
+	"github.com/SigNoz/signoz-otel-collector/pkg/timebucketedset"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/collector/component"
@@ -115,6 +116,7 @@ func fieldValuesExpectedConfig() *Config {
 	cfg.FieldValues.Limits.MaxRecordFieldValues = 1000
 	cfg.FieldValues.Cache.Provider = fieldvalues.CacheProviderRedis
 	cfg.FieldValues.Cache.MaxBytes = 512 << 20
+	cfg.FieldValues.Cache.TimeBucketedSet = timebucketedset.Config{MaxBuckets: 3, MaxBucketSize: 64 << 20, PreWriteWindow: 30 * time.Minute}
 	cfg.FieldValues.Classification.RefreshInterval = 5 * time.Minute
 	cfg.FieldValues.AlwaysInclude = []string{"service.name"}
 	return cfg

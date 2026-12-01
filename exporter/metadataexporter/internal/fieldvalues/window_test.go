@@ -271,25 +271,29 @@ func TestSetHashIgnoresTheOrderOfPairs(t *testing.T) {
 }
 
 func TestWindowConfigIsValidated(t *testing.T) {
-	for _, tc := range []struct {
+	testCases := []struct {
+		name   string
 		window time.Duration
 		set    timebucketedset.Config
-		ok     bool
+		valid  bool
 	}{
-		{24 * time.Hour, timebucketedset.Config{PreWriteWindow: time.Hour}, true},
-		{time.Hour, timebucketedset.Config{PreWriteWindow: 5 * time.Minute}, true},
-		{time.Hour, timebucketedset.Config{}, true},
-		{7 * time.Hour, timebucketedset.Config{}, false},
-		{30 * time.Second, timebucketedset.Config{}, false},
-		{time.Hour, timebucketedset.Config{PreWriteWindow: time.Hour}, false},
-		{time.Hour, timebucketedset.Config{PreWriteWindow: -time.Second}, false},
-		{time.Hour, timebucketedset.Config{MaxBuckets: 3, MaxBucketSize: 64 << 20}, true},
-		{time.Hour, timebucketedset.Config{MaxBuckets: 1}, false},
-		{time.Hour, timebucketedset.Config{MaxBucketSize: 1 << 20}, false},
-	} {
-		cfg := DefaultConfig()
-		cfg.Cache.Window, cfg.Cache.TimeBucketedSet = tc.window, tc.set
-		assert.Equal(t, tc.ok, cfg.Validate() == nil, "window %s, set %+v", tc.window, tc.set)
+		{name: "DayWindow_PreWriteOneHour_Valid", window: 24 * time.Hour, set: timebucketedset.Config{PreWriteWindow: time.Hour}, valid: true},
+		{name: "HourWindow_PreWriteFiveMinutes_Valid", window: time.Hour, set: timebucketedset.Config{PreWriteWindow: 5 * time.Minute}, valid: true},
+		{name: "HourWindow_NoPreWrite_Valid", window: time.Hour, valid: true},
+		{name: "WindowDoesNotDivideDay_Invalid", window: 7 * time.Hour},
+		{name: "WindowUnderOneMinute_Invalid", window: 30 * time.Second},
+		{name: "PreWriteEqualToWindow_Invalid", window: time.Hour, set: timebucketedset.Config{PreWriteWindow: time.Hour}},
+		{name: "PreWriteNegative_Invalid", window: time.Hour, set: timebucketedset.Config{PreWriteWindow: -time.Second}},
+		{name: "ThreeBuckets_BucketSizeSet_Valid", window: time.Hour, set: timebucketedset.Config{MaxBuckets: 3, MaxBucketSize: 64 << 20}, valid: true},
+		{name: "OneBucket_Invalid", window: time.Hour, set: timebucketedset.Config{MaxBuckets: 1}},
+		{name: "BucketSizeUnderMinimum_Invalid", window: time.Hour, set: timebucketedset.Config{MaxBucketSize: 1 << 20}},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			cfg := DefaultConfig()
+			cfg.Cache.Window, cfg.Cache.TimeBucketedSet = testCase.window, testCase.set
+			assert.Equal(t, testCase.valid, cfg.Validate() == nil)
+		})
 	}
 }
 

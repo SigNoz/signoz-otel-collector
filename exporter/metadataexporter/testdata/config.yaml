@@ -32,6 +32,10 @@ metadataexporter/field_values:
     cache:
       provider: redis
       max_bytes: 536870912
+      time_bucketed_set:
+        pre_write_window: 30m
+        max_buckets: 3
+        max_bucket_size: 67108864
     classification:
       refresh_interval: 5m
     always_include:
