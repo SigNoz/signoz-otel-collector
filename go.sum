@@ -365,8 +365,8 @@ github.com/Shopify/toxiproxy/v2 v2.5.0 h1:i4LPT+qrSlKNtQf5QliVjdP08GyAH8+BUIc9gT
 github.com/Shopify/toxiproxy/v2 v2.5.0/go.mod h1:yhM2epWtAmel9CB8r2+L+PCmhH6yH2pITaPAo7jxJl0=
 github.com/Showmax/go-fqdn v1.0.0 h1:0rG5IbmVliNT5O19Mfuvna9LL7zlHyRfsSvBPZmF9tM=
 github.com/Showmax/go-fqdn v1.0.0/go.mod h1:SfrFBzmDCtCGrnHhoDjuvFnKsWjEQX/Q9ARZvOrJAko=
-github.com/SigNoz/clickhouse-go-mock v0.16.0 h1:HPesB09VPKqxSv/NviFWmW0wpzi57TwyBsP75eALT84=
-github.com/SigNoz/clickhouse-go-mock v0.16.0/go.mod h1:H9nIypcFk+BE4lzK5+IbVWFHZKnB/45iIUl0taRbA90=
+github.com/SigNoz/clickhouse-go-mock v0.17.0 h1:vaGemrKLTTXySxI/Ih2zwiqJlClWNsxsFDvK80McDXU=
+github.com/SigNoz/clickhouse-go-mock v0.17.0/go.mod h1:/mRePD7JW2vWqbXpm3Gtpc2yEFPedGDii076RVr6umw=
 github.com/VictoriaMetrics/fastcache v1.13.3 h1:rBabE0iIxcqKEMCwUmwHZ9dgEqXerg8FRbRDUvC7OVc=
 github.com/VictoriaMetrics/fastcache v1.13.3/go.mod h1:hHXhl4DA2fTL2HTZDJFXWgW0LNjo6B+4aj2Wmng3TjU=
 github.com/aerospike/aerospike-client-go/v8 v8.9.0 h1:SKcGzskEaq1ewOB8dX233hDVp/n7UXnfGG1353iez70=
