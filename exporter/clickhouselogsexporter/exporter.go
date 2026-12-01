@@ -681,7 +681,7 @@ producerIteration:
 					if len(resourcesMap.StringData) > 100 {
 						e.logger.Warn("resourcemap exceeded the limit of 100 keys")
 					}
-					attributesJSON := pdatajson.MarshalMap(record.Attributes(), constants.OriginalBodyAttributeKey)
+					attributesJSON := pdatajson.MarshalMap(record.Attributes(), constants.SignozInternalAttrPrefix)
 					promotedAttrPaths := e.promotedAttributePaths.Load().(map[string]struct{})
 					attributesJSONPromoted := pdatajson.MarshalPaths(record.Attributes(), promotedAttrPaths)
 

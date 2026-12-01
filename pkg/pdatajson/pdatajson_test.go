@@ -50,10 +50,10 @@ func TestAppendFloat(t *testing.T) {
 
 func TestMarshalMap(t *testing.T) {
 	testCases := []struct {
-		name        string
-		build       func(m pcommon.Map)
-		excludeKeys []string
-		expected    string
+		name            string
+		build           func(m pcommon.Map)
+		skipKeyPrefixes []string
+		expected        string
 	}{
 		{name: "Empty_EmptyObject", build: func(pcommon.Map) {}, expected: `{}`},
 		{
@@ -100,19 +100,30 @@ func TestMarshalMap(t *testing.T) {
 			expected: `{"z":{"y":2.5,"x":3},"a":[-1,1.0e+19,{},[]]}`,
 		},
 		{
-			name: "ExcludeKeys_TopLevelOnly",
+			name: "SkipKeyPrefix_TopLevelOnly",
 			build: func(m pcommon.Map) {
-				m.PutStr("drop", "x")
-				m.PutEmptyMap("keep").PutStr("drop", "y")
+				m.PutStr("internal.stash", "x")
+				m.PutStr("internal.flag", "y")
+				m.PutEmptyMap("keep").PutStr("internal.nested", "z")
 			},
-			excludeKeys: []string{"drop"},
-			expected:    `{"keep":{"drop":"y"}}`,
+			skipKeyPrefixes: []string{"internal."},
+			expected:        `{"keep":{"internal.nested":"z"}}`,
 		},
 		{
-			name:        "ExcludeKeys_AllExcluded_EmptyObject",
-			build:       func(m pcommon.Map) { m.PutStr("drop", "x") },
-			excludeKeys: []string{"drop"},
-			expected:    `{}`,
+			name: "SkipKeyPrefix_MultiplePrefixes",
+			build: func(m pcommon.Map) {
+				m.PutStr("tmp_a", "1")
+				m.PutStr("debug.b", "2")
+				m.PutStr("tmp", "3")
+			},
+			skipKeyPrefixes: []string{"tmp_", "debug."},
+			expected:        `{"tmp":"3"}`,
+		},
+		{
+			name:            "SkipKeyPrefix_AllSkipped_EmptyObject",
+			build:           func(m pcommon.Map) { m.PutStr("drop.me", "x") },
+			skipKeyPrefixes: []string{"drop."},
+			expected:        `{}`,
 		},
 		{
 			name:     "Strings_Escaped",
@@ -125,7 +136,7 @@ func TestMarshalMap(t *testing.T) {
 			m := pcommon.NewMap()
 			testCase.build(m)
 
-			assert.Equal(t, testCase.expected, MarshalMap(m, testCase.excludeKeys...))
+			assert.Equal(t, testCase.expected, MarshalMap(m, testCase.skipKeyPrefixes...))
 		})
 	}
 }
@@ -210,7 +221,7 @@ func TestAppend(t *testing.T) {
 		expected string
 	}{
 		{name: "Map_AppendedAfterPrefix", appendTo: func(dst []byte) []byte { return AppendMap(dst, m) }, expected: `x={"k":"v","d":3.0}`},
-		{name: "Map_ExcludeKeys", appendTo: func(dst []byte) []byte { return AppendMap(dst, m, "k") }, expected: `x={"d":3.0}`},
+		{name: "Map_SkipKeyPrefix", appendTo: func(dst []byte) []byte { return AppendMap(dst, m, "k") }, expected: `x={"d":3.0}`},
 		{name: "Value_AppendedAfterPrefix", appendTo: func(dst []byte) []byte { return AppendValue(dst, v) }, expected: `x=[7,false]`},
 	}
 	for _, testCase := range testCases {

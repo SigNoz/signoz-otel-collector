@@ -60,11 +60,11 @@ func AppendValue(dst []byte, v pcommon.Value) []byte {
 	}
 }
 
-func AppendMap(dst []byte, m pcommon.Map, excludeKeys ...string) []byte {
+func AppendMap(dst []byte, m pcommon.Map, skipKeyPrefixes ...string) []byte {
 	dst = append(dst, '{')
 	first := true
 	for k, v := range m.All() {
-		if slices.Contains(excludeKeys, k) {
+		if hasAnyPrefix(k, skipKeyPrefixes) {
 			continue
 		}
 		if !first {
@@ -78,13 +78,22 @@ func AppendMap(dst []byte, m pcommon.Map, excludeKeys ...string) []byte {
 	return append(dst, '}')
 }
 
-func MarshalMap(m pcommon.Map, excludeKeys ...string) string {
+func hasAnyPrefix(k string, prefixes []string) bool {
+	for _, prefix := range prefixes {
+		if strings.HasPrefix(k, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+func MarshalMap(m pcommon.Map, skipKeyPrefixes ...string) string {
 	if m.Len() == 0 {
 		return "{}"
 	}
 	b := getBuffer()
 	defer putBuffer(b)
-	*b = AppendMap(*b, m, excludeKeys...)
+	*b = AppendMap(*b, m, skipKeyPrefixes...)
 	return string(*b)
 }
 
