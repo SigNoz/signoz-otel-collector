@@ -124,7 +124,7 @@ func TestFieldValuesConfigValidate(t *testing.T) {
 	cfg := createDefaultConfig().(*Config)
 	cfg.FieldValues.Cache.Provider = "memcached"
 	cfg.FieldValues.Limits.MaxSetsPerResource = 1
-	err := xconfmap.Validate(cfg)
+	err := confmap.Validate(cfg)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "provider must be in_memory or redis")
 	assert.Contains(t, err.Error(), "max_sets_per_resource")
