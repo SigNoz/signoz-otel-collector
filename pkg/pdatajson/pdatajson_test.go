@@ -340,36 +340,3 @@ func fillRandomValue(rng *rand.Rand, v pcommon.Value, depth int) {
 func randomKey(rng *rand.Rand) string {
 	return []string{"a", "b", "c", "a.b", "msg", "é", "<k>"}[rng.IntN(7)]
 }
-
-func benchmarkBody() pcommon.Map {
-	m := pcommon.NewMap()
-	for _, k := range []string{"msg", "level", "logger", "thread", "trace", "user", "path", "method", "ip", "agent"} {
-		m.PutStr(k, "some value for "+k)
-	}
-	for _, k := range []string{"status", "bytes", "port", "retries"} {
-		m.PutInt(k, 200)
-	}
-	for _, k := range []string{"latency", "ratio", "cpu"} {
-		m.PutDouble(k, 12.5)
-	}
-	m.PutBool("ok", true)
-	req := m.PutEmptyMap("request")
-	req.PutStr("host", "api.example.com")
-	req.PutInt("size", 512)
-	req.PutEmptyMap("headers").PutStr("content-type", "application/json")
-	s := m.PutEmptySlice("tags")
-	for i := 0; i < 5; i++ {
-		s.AppendEmpty().SetStr("tag")
-	}
-	return m
-}
-
-func BenchmarkBodyJSON(b *testing.B) {
-	m := benchmarkBody()
-	paths := map[string]struct{}{"request.host": {}, "status": {}}
-	b.ReportAllocs()
-	for i := 0; i < b.N; i++ {
-		_ = MarshalMap(m)
-		_ = MarshalPaths(m, paths)
-	}
-}
