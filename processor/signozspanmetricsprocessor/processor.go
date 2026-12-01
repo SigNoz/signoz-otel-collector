@@ -36,18 +36,19 @@ import (
 	"go.opentelemetry.io/collector/pdata/pmetric"
 	"go.opentelemetry.io/collector/pdata/ptrace"
 	"go.opentelemetry.io/collector/pipeline"
-	conventions "go.opentelemetry.io/collector/semconv/v1.6.1"
+	semconv143 "go.opentelemetry.io/otel/semconv/v1.43.0"
+	conventions "go.opentelemetry.io/otel/semconv/v1.6.1"
 	"go.uber.org/zap"
 
 	"github.com/SigNoz/signoz-otel-collector/processor/signozspanmetricsprocessor/internal/cache"
 )
 
 const (
-	serviceNameKey          = conventions.AttributeServiceName
+	serviceNameKey          = string(conventions.ServiceNameKey)
 	operationKey            = "operation"   // OpenTelemetry non-standard constant.
 	spanKindKey             = "span.kind"   // OpenTelemetry non-standard constant.
 	statusCodeKey           = "status.code" // OpenTelemetry non-standard constant.
-	tagHTTPStatusCode       = conventions.AttributeHTTPStatusCode
+	tagHTTPStatusCode       = string(conventions.HTTPStatusCodeKey)
 	tagHTTPStatusCodeStable = "http.response.status_code"
 	metricKeySeparator      = string(byte(0))
 	traceIDKey              = "trace_id"
@@ -281,8 +282,8 @@ func newProcessor(logger *zap.Logger, instanceID string, config component.Config
 	callDimensions = append(callDimensions, pConfig.Dimensions...)
 
 	dbCallDimensions := []Dimension{
-		{Name: conventions.AttributeDBSystem},
-		{Name: conventions.AttributeDBName},
+		{Name: string(conventions.DBSystemKey)},
+		{Name: string(conventions.DBNameKey)},
 	}
 	dbCallDimensions = append(dbCallDimensions, pConfig.Dimensions...)
 
@@ -849,10 +850,10 @@ func getRemoteAddress(span ptrace.Span) (string, bool) {
 	getPeerAddress := func(attrs pcommon.Map) (string, bool) {
 		var addr string
 		// Since net.peer.name is readable, it is preferred over net.peer.ip.
-		peerName, ok := attrs.Get(conventions.AttributeNetPeerName)
+		peerName, ok := attrs.Get(string(conventions.NetPeerNameKey))
 		if ok {
 			addr = peerName.Str()
-			port, ok := attrs.Get(conventions.AttributeNetPeerPort)
+			port, ok := attrs.Get(string(conventions.NetPeerPortKey))
 			if ok {
 				addr += ":" + port.Str()
 			}
@@ -869,10 +870,10 @@ func getRemoteAddress(span ptrace.Span) (string, bool) {
 			return addr, true
 		}
 
-		peerIp, ok := attrs.Get(conventions.AttributeNetPeerIP)
+		peerIp, ok := attrs.Get(string(conventions.NetPeerIPKey))
 		if ok {
 			addr = peerIp.Str()
-			port, ok := attrs.Get(conventions.AttributeNetPeerPort)
+			port, ok := attrs.Get(string(conventions.NetPeerPortKey))
 			if ok {
 				addr += ":" + port.Str()
 			}
@@ -904,14 +905,14 @@ func getRemoteAddress(span ptrace.Span) (string, bool) {
 	}
 
 	attrs := span.Attributes()
-	_, isRPC := attrs.Get(conventions.AttributeRPCSystem)
+	_, isRPC := attrs.Get(string(conventions.RPCSystemKey))
 	// If the span is an RPC, the remote address is service/method.
 	if isRPC {
-		service, svcOK := attrs.Get(conventions.AttributeRPCService)
+		service, svcOK := attrs.Get(string(conventions.RPCServiceKey))
 		if svcOK {
 			addr = service.Str()
 		}
-		method, methodOK := attrs.Get(conventions.AttributeRPCMethod)
+		method, methodOK := attrs.Get(string(conventions.RPCMethodKey))
 		if methodOK {
 			addr += "/" + method.Str()
 		}
@@ -924,7 +925,7 @@ func getRemoteAddress(span ptrace.Span) (string, bool) {
 	}
 
 	// If HTTP host is set, use it.
-	host, ok := attrs.Get(conventions.AttributeHTTPHost)
+	host, ok := attrs.Get(string(conventions.HTTPHostKey))
 	if ok {
 		return host.Str(), true
 	}
@@ -932,7 +933,7 @@ func getRemoteAddress(span ptrace.Span) (string, bool) {
 	peerAddress, ok := getPeerAddress(attrs)
 	if ok {
 		// If the peer address is set and the transport is not unix domain socket, or pipe
-		transport, ok := attrs.Get(conventions.AttributeNetTransport)
+		transport, ok := attrs.Get(string(conventions.NetTransportKey))
 		if ok && transport.Str() == "unix" && transport.Str() == "pipe" {
 			return "", false
 		}
@@ -940,7 +941,7 @@ func getRemoteAddress(span ptrace.Span) (string, bool) {
 	}
 
 	// If none of the above is set, check for full URL.
-	httpURL, ok := attrs.Get(conventions.AttributeHTTPURL)
+	httpURL, ok := attrs.Get(string(conventions.HTTPURLKey))
 	if !ok {
 		// http.url is renamed to url.full
 		httpURL, ok = attrs.Get("url.full")
@@ -958,7 +959,11 @@ func getRemoteAddress(span ptrace.Span) (string, bool) {
 		return parsedURL.Host, true
 	}
 
-	peerService, ok := attrs.Get(conventions.AttributePeerService)
+	peerService, ok := attrs.Get(string(conventions.PeerServiceKey))
+	if !ok {
+		// peer.service is renamed to service.peer.name
+		peerService, ok = attrs.Get(string(semconv143.ServicePeerNameKey))
+	}
 	if ok {
 		return peerService.Str(), true
 	}
@@ -1033,7 +1038,7 @@ func (p *processorImp) aggregateMetrics(traces ptrace.Traces) {
 	for i := 0; i < traces.ResourceSpans().Len(); i++ {
 		rspans := traces.ResourceSpans().At(i)
 		resourceAttr := rspans.Resource().Attributes()
-		serviceAttr, ok := resourceAttr.Get(conventions.AttributeServiceName)
+		serviceAttr, ok := resourceAttr.Get(string(conventions.ServiceNameKey))
 		if !ok {
 			continue
 		}
