@@ -1,4 +1,4 @@
-type: signozjsonvaluenormalizer
+type: signozsafejson
 github_project: SigNoz/signoz-otel-collector
 
 status:

@@ -1,0 +1,21 @@
+signozsafejson:
+signozsafejson/logs_body_only:
+  logs:
+    fields: [body]
+signozsafejson/traces_scope_only:
+  traces:
+    fields: [scope]
+signozsafejson/none:
+  logs:
+    fields: []
+  traces:
+    fields: []
+signozsafejson/logs_scope:
+  logs:
+    fields: [scope]
+signozsafejson/traces_body:
+  traces:
+    fields: [body]
+signozsafejson/unknown:
+  logs:
+    unknown_key: true

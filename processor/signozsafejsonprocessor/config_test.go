@@ -1,4 +1,4 @@
-package signozjsonvaluenormalizerprocessor
+package signozsafejsonprocessor
 
 import (
 	"path/filepath"
