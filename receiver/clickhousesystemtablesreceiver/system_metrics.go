@@ -43,7 +43,7 @@ func scrapeViewRefreshesTable(
 			ifNull(last_success_duration_ms, 0) / 1000.0 as last_duration,
 			toUInt8(exception != '') as exception,
 			toInt64(retry) as retry,
-			progress
+			ifNull(progress, 0) as progress
 		from %s
 	`, systemTableExpr(clusterName, "system.view_refreshes"))
 
