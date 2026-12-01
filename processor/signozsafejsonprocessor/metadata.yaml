@@ -1,0 +1,7 @@
+type: signozsafejson
+github_project: SigNoz/signoz-otel-collector
+
+status:
+  class: processor
+  stability:
+    alpha: [logs, traces]
