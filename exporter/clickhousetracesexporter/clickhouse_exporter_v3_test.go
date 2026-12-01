@@ -861,7 +861,7 @@ func makeMap(fn func(m pcommon.Map)) pcommon.Map {
 	return m
 }
 
-func Test_getAttributesJSON(t *testing.T) {
+func Test_attributesJSON(t *testing.T) {
 	tests := []struct {
 		name  string
 		attrs pcommon.Map
@@ -1027,9 +1027,7 @@ func Test_getAttributesJSON(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			attrs := tt.attrs.AsRaw()
-			utils.SanitizeJSON(attrs)
-			gotJSON := getAttributesJSON(attrs, pcommon.TraceID{}, pcommon.SpanID{})
+			gotJSON := utils.MapJSON(tt.attrs)
 
 			var got map[string]any
 			require.NoError(t, json.Unmarshal([]byte(gotJSON), &got))

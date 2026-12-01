@@ -170,24 +170,6 @@ func populateEventsV3(events ptrace.SpanEventSlice, span *SpanV3, lowCardinalExc
 	}
 }
 
-// getAttributesJSON serializes span attributes, alternative is to typecast
-// each attribute since the slice of any can't be inserted.
-func getAttributesJSON(attrs map[string]any, traceID pcommon.TraceID, spanID pcommon.SpanID) string {
-	if len(attrs) == 0 {
-		return "{}"
-	}
-	b, err := json.Marshal(attrs)
-	if err != nil {
-		zap.S().Warn("failed to marshal span attributes to json, storing empty object",
-			zap.Error(err),
-			zap.String("event_trace_id", utils.TraceIDToHexOrEmptyString(traceID)),
-			zap.String("event_span_id", utils.SpanIDToHexOrEmptyString(spanID)),
-		)
-		return "{}"
-	}
-	return string(b)
-}
-
 type attributesData struct {
 	StringMap      map[string]string
 	NumberMap      map[string]float64
@@ -349,10 +331,7 @@ func newStructuredSpanV3(bucketStart uint64, fingerprint string, otelSpan ptrace
 
 	tenant := usage.GetTenantNameFromResource()
 
-	attrsRaw := otelSpan.Attributes().AsRaw()
-	// handling NaN/Inf double, which breaks encoding/json marshal, failing the whole map.
-	utils.SanitizeJSON(attrsRaw)
-	attributesJSON := getAttributesJSON(attrsRaw, otelSpan.TraceID(), otelSpan.SpanID())
+	attributesJSON := utils.MapJSON(otelSpan.Attributes())
 
 	billableNumberAttrs := billableNumberAttributes(attrMap.NumberMap)
 
@@ -384,7 +363,7 @@ func newStructuredSpanV3(bucketStart uint64, fingerprint string, otelSpan ptrace
 		BillableAttributesNumber: billableNumberAttrs,
 		AttributesBool:           attrMap.BoolMap,
 		Attributes:               attributesJSON,
-		AttributesPromoted:       getAttributesJSON(utils.BuildPromotedPaths(attrsRaw, promotedPaths), otelSpan.TraceID(), otelSpan.SpanID()),
+		AttributesPromoted:       utils.PromotedPathsJSON(otelSpan.Attributes(), promotedPaths),
 
 		ResourcesString:         resourceAttrs,
 		BillableResourcesString: billableResourceAttrs,

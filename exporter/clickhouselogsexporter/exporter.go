@@ -680,12 +680,9 @@ producerIteration:
 					if len(resourcesMap.StringData) > 100 {
 						e.logger.Warn("resourcemap exceeded the limit of 100 keys")
 					}
-					attrsRaw := record.Attributes().AsRaw()
-					delete(attrsRaw, constants.OriginalBodyAttributeKey)
-					utils.SanitizeJSON(attrsRaw)
-					attributesJSON := e.getAttributesJSON(attrsRaw, id.String())
+					attributesJSON := utils.MapJSON(record.Attributes(), constants.OriginalBodyAttributeKey)
 					promotedAttrPaths := e.promotedAttributePaths.Load().(map[string]struct{})
-					attributesJSONPromoted := e.getAttributesJSON(utils.BuildPromotedPaths(attrsRaw, promotedAttrPaths), id.String())
+					attributesJSONPromoted := utils.PromotedPathsJSON(record.Attributes(), promotedAttrPaths)
 
 					originalBody, hasOriginalBody := record.Attributes().Get(constants.OriginalBodyAttributeKey)
 					body, bodyJSON, promoted := e.processBody(groupCtx, record.Body(), originalBody, hasOriginalBody)
@@ -820,13 +817,11 @@ func (e *clickhouseLogsExporter) processBody(ctx context.Context, body pcommon.V
 		e.nonMapBodyCounter.Add(ctx, 1)
 	}
 
-	bodyRaw := bodyJSON.Map().AsRaw()
-	utils.SanitizeJSON(bodyRaw)
-	bodyJSONColumn := getJSONColumnBody(bodyRaw)
+	bodyJSONColumn := utils.MapJSON(bodyJSON.Map())
 
 	// promoted paths extraction using cached set
 	promotedSet := e.promotedPaths.Load().(map[string]struct{})
-	promoted := utils.BuildPromotedPaths(bodyRaw, promotedSet)
+	promoted := utils.PromotedPathsJSON(bodyJSON.Map(), promotedSet)
 
 	if e.cfg.BodyJSONEnabled {
 		// set body to empty string
@@ -835,18 +830,7 @@ func (e *clickhouseLogsExporter) processBody(ctx context.Context, body pcommon.V
 		body = originalBody
 	}
 
-	return getStringifiedBody(body), bodyJSONColumn, getJSONColumnBody(promoted)
-}
-
-func getJSONColumnBody(body map[string]any) string {
-	if len(body) == 0 {
-		return "{}"
-	}
-	b, err := json.Marshal(body)
-	if err != nil {
-		return "{}"
-	}
-	return string(b)
+	return getStringifiedBody(body), bodyJSONColumn, promoted
 }
 
 func send(statement driver.Batch, tableName string, durationCh chan<- statementSendDuration, chErr chan<- error, wg *sync.WaitGroup) {
@@ -869,21 +853,6 @@ func getStringifiedBody(body pcommon.Value) string {
 		strBody = body.AsString()
 	}
 	return strBody
-}
-
-func (e *clickhouseLogsExporter) getAttributesJSON(raw map[string]any, logID string) string {
-	if len(raw) == 0 {
-		return "{}"
-	}
-	b, err := json.Marshal(raw)
-	if err != nil {
-		e.logger.Warn("failed to marshal log attributes to json, storing empty object",
-			zap.Error(err),
-			zap.String("log_id", logID),
-		)
-		return "{}"
-	}
-	return string(b)
 }
 
 func (e *clickhouseLogsExporter) addAttrsToAttributeKeysStatement(

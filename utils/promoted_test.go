@@ -3,13 +3,14 @@ package utils
 import (
 	"testing"
 
+	"github.com/goccy/go-json"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/collector/pdata/pcommon"
 )
 
 func TestInvalidBodyType(t *testing.T) {
-	promoted := BuildPromotedPaths(nil, map[string]struct{}{})
-	assert.Nil(t, promoted)
+	assert.Equal(t, "{}", PromotedPathsJSON(pcommon.NewMap(), map[string]struct{}{}))
 }
 
 func TestPromotedPathSeparation(t *testing.T) {
@@ -304,14 +305,20 @@ func TestPromotedPathSeparation(t *testing.T) {
 			assert.NoError(t, err, "failed to convert map to pcommon.Map")
 
 			// Extract promoted paths
-			promoted := BuildPromotedPaths(body.Map().AsRaw(), tc.promotedPaths)
+			promoted := PromotedPathsJSON(body.Map(), tc.promotedPaths)
 
 			// Convert results back to interface{} for comparison
 			actualBody := body.Map().AsRaw()
 
 			// Assertions
 			assert.Equal(t, tc.body, actualBody, "Body should stay the same after extraction")
-			assert.Equal(t, tc.expectedPromoted, promoted, "Promoted should match expected")
+			expectedPromoted := "{}"
+			if tc.expectedPromoted != nil {
+				b, err := json.Marshal(tc.expectedPromoted)
+				require.NoError(t, err)
+				expectedPromoted = string(b)
+			}
+			assert.JSONEq(t, expectedPromoted, promoted, "Promoted should match expected")
 		})
 	}
 }
