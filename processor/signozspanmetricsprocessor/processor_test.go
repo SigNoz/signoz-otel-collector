@@ -40,7 +40,7 @@ import (
 	"go.opentelemetry.io/collector/pdata/ptrace"
 	"go.opentelemetry.io/collector/pipeline"
 	"go.opentelemetry.io/collector/processor/processortest"
-	conventions "go.opentelemetry.io/collector/semconv/v1.6.1"
+	conventions "go.opentelemetry.io/otel/semconv/v1.6.1"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zaptest"
 	"go.uber.org/zap/zaptest/observer"
@@ -460,17 +460,17 @@ func newProcessorImp(mexp *mocks.MetricsExporter, tcon *mocks.TracesConsumer, de
 
 	defaultCallDimensions := append([]dimension{
 		{
-			name:  conventions.AttributeHTTPStatusCode,
+			name:  string(conventions.HTTPStatusCodeKey),
 			value: nil,
 		},
 	}, defaultDimensions...)
 	dbCallDimensions := append([]dimension{
 		{
-			name:  conventions.AttributeDBSystem,
+			name:  string(conventions.DBSystemKey),
 			value: nil,
 		},
 		{
-			name:  conventions.AttributeDBName,
+			name:  string(conventions.DBNameKey),
 			value: nil,
 		},
 	}, defaultDimensions...)
@@ -731,7 +731,7 @@ func buildSampleTrace() ptrace.Traces {
 
 func initServiceSpans(serviceSpans serviceSpans, spans ptrace.ResourceSpans) {
 	if serviceSpans.serviceName != "" {
-		spans.Resource().Attributes().PutStr(conventions.AttributeServiceName, serviceSpans.serviceName)
+		spans.Resource().Attributes().PutStr(string(conventions.ServiceNameKey), serviceSpans.serviceName)
 	}
 
 	spans.Resource().Attributes().PutStr(regionResourceAttrName, sampleRegion)
@@ -1666,4 +1666,38 @@ func TestSkipSpansOlderThan(t *testing.T) {
 		require.NotEqual(t, 0, len(p.histograms))
 		require.NotEqual(t, 0, len(p.callHistograms))
 	})
+}
+
+func TestGetRemoteAddressPeerService(t *testing.T) {
+	testCases := []struct {
+		name  string
+		attrs map[string]any
+		want  string
+	}{
+		{
+			name:  "PeerService",
+			attrs: map[string]any{"peer.service": "redis"},
+			want:  "redis",
+		},
+		{
+			name:  "ServicePeerName",
+			attrs: map[string]any{"service.peer.name": "cassandra"},
+			want:  "cassandra",
+		},
+		{
+			name:  "PeerServiceAndServicePeerName_PeerServiceWins",
+			attrs: map[string]any{"peer.service": "postgres", "service.peer.name": "mysql"},
+			want:  "postgres",
+		},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			span := ptrace.NewSpan()
+			require.NoError(t, span.Attributes().FromRaw(testCase.attrs))
+
+			got, ok := getRemoteAddress(span)
+			assert.True(t, ok)
+			assert.Equal(t, testCase.want, got)
+		})
+	}
 }

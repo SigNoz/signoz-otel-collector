@@ -3,8 +3,6 @@
 package copy
 
 import (
-	"fmt"
-
 	"go.opentelemetry.io/collector/component"
 
 	signozstanzaentry "github.com/SigNoz/signoz-otel-collector/processor/signozlogspipelineprocessor/stanza/entry"
@@ -44,14 +42,6 @@ func (c Config) Build(set component.TelemetrySettings) (operator.Operator, error
 	transformerOperator, err := c.TransformerConfig.Build(set)
 	if err != nil {
 		return nil, err
-	}
-
-	if c.From == (signozstanzaentry.Field{FieldInterface: entry.NewNilField()}) {
-		return nil, fmt.Errorf("copy: missing from field")
-	}
-
-	if c.To == entry.NewNilField() {
-		return nil, fmt.Errorf("copy: missing to field")
 	}
 
 	return &Transformer{

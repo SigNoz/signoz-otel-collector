@@ -2,8 +2,10 @@ package signozclickhousemetrics
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
+	"iter"
 	"math"
 	"math/rand/v2"
 	"strconv"
@@ -21,18 +23,18 @@ import (
 
 	"github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
-	"github.com/jellydator/ttlcache/v3"
 	"go.opentelemetry.io/collector/component"
 	"go.opentelemetry.io/collector/exporter"
 	"go.opentelemetry.io/collector/pdata/pcommon"
 	"go.opentelemetry.io/collector/pdata/pmetric"
-	semconv "go.opentelemetry.io/collector/semconv/v1.5.0"
 	"go.opentelemetry.io/otel/attribute"
 	metricapi "go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/metric/noop"
+	semconv "go.opentelemetry.io/otel/semconv/v1.5.0"
 	"go.uber.org/zap"
 
 	pkgfingerprint "github.com/SigNoz/signoz-otel-collector/internal/common/fingerprint"
+	"github.com/SigNoz/signoz-otel-collector/pkg/timebucketedset"
 )
 
 var (
@@ -53,15 +55,17 @@ var (
 
 const NanDetectedErrMsg = "NaN detected in data point, skipping entire data point"
 
+// timeSeriesBucket is the width unix_milli is floored to in the time series table.
+const timeSeriesBucket = time.Hour
+
 type clickhouseMetricsExporter struct {
-	cfg           *Config
-	logger        *zap.Logger
-	meter         metricapi.Meter
-	cache         *ttlcache.Cache[string, bool]
-	cacheRunning  bool
-	conn          clickhouse.Conn
-	wg            sync.WaitGroup
-	enableExpHist bool
+	cfg                       *Config
+	logger                    *zap.Logger
+	meter                     metricapi.Meter
+	timeSeriesTimeBucketedSet *timebucketedset.Set
+	conn                      clickhouse.Conn
+	wg                        sync.WaitGroup
+	enableExpHist             bool
 
 	samplesSQL    string
 	timeSeriesSQL string
@@ -114,10 +118,33 @@ type ts struct {
 	reducedFingerprint uint64
 	isReduced          bool
 	unixMilli          int64
+	bucketStart        int64
+	writeCurrent       bool
+	writeNext          bool
 	labels             string
 	attrs              map[string]string
 	scopeAttrs         map[string]string
 	resourceAttrs      map[string]string
+}
+
+// timeSeriesID packs a fingerprint and its reduced flag into key. A series whose
+// rule drops nothing is its own reduction, so raw and reduced rows need
+// distinct ids. The id is 9 bytes for a series with no rule and for a reduced
+// row. A raw row under a rule gets its reduced fingerprint appended, 17 bytes:
+// the buffer views and the sharding key route on it, so a rule change must
+// give the row a new id.
+func timeSeriesID(key *[17]byte, fingerprint, reducedFingerprint uint64, reduced bool) []byte {
+	binary.LittleEndian.PutUint64(key[:8], fingerprint)
+	if reduced {
+		key[8] = 1
+		return key[:9]
+	}
+	key[8] = 0
+	if reducedFingerprint == 0 {
+		return key[:9]
+	}
+	binary.LittleEndian.PutUint64(key[9:], reducedFingerprint)
+	return key[:]
 }
 
 // metadata maps to the metadata schema.
@@ -167,13 +194,6 @@ func WithEnableExpHist(enableExpHist bool) ExporterOption {
 	}
 }
 
-func WithCache(cache *ttlcache.Cache[string, bool]) ExporterOption {
-	return func(e *clickhouseMetricsExporter) error {
-		e.cache = cache
-		return nil
-	}
-}
-
 func WithConn(conn clickhouse.Conn) ExporterOption {
 	return func(e *clickhouseMetricsExporter) error {
 		e.conn = conn
@@ -210,16 +230,11 @@ func WithExporterID(exporterID uuid.UUID) ExporterOption {
 }
 
 func defaultOptions() []ExporterOption {
-	cache := ttlcache.New(
-		ttlcache.WithTTL[string, bool](45*time.Minute),
-		ttlcache.WithDisableTouchOnHit[string, bool](),
-	)
-
 	return []ExporterOption{
-		WithCache(cache),
 		WithLogger(zap.NewNop()),
 		WithEnableExpHist(false),
 		WithMeter(noop.NewMeterProvider().Meter(internalmetadata.ScopeName)),
+		WithSettings(exporter.Settings{TelemetrySettings: component.TelemetrySettings{MeterProvider: noop.NewMeterProvider()}}),
 	}
 }
 
@@ -282,12 +297,24 @@ func NewClickHouseExporter(opts ...ExporterOption) (*clickhouseMetricsExporter, 
 		return nil, err
 	}
 
+	chExporter.timeSeriesTimeBucketedSet, err = timebucketedset.New(
+		timeSeriesBucket,
+		chExporter.cfg.TimeBucketedSet,
+		chExporter.settings.TelemetrySettings,
+		attribute.String("exporter", chExporter.settings.ID.String()),
+	)
+	if err != nil {
+		return nil, err
+	}
+
 	if chExporter.usageCollector != nil {
 		err = chExporter.usageCollector.Start()
 		if err != nil {
+			chExporter.timeSeriesTimeBucketedSet.Shutdown()
 			return nil, err
 		}
 		if err := view.Register(MetricPointsCountView, MetricPointsBytesView); err != nil {
+			chExporter.timeSeriesTimeBucketedSet.Shutdown()
 			return nil, err
 		}
 	}
@@ -297,8 +324,6 @@ func NewClickHouseExporter(opts ...ExporterOption) (*clickhouseMetricsExporter, 
 }
 
 func (c *clickhouseMetricsExporter) Start(ctx context.Context, host component.Host) error {
-	go c.cache.Start()
-	c.cacheRunning = true
 	if c.cfg.Reduction.Enabled {
 		// fail open: with no rules loaded everything is written unreduced, which is always correct
 		pollCtx, cancel := context.WithTimeout(ctx, rulesPollTimeout)
@@ -310,9 +335,7 @@ func (c *clickhouseMetricsExporter) Start(ctx context.Context, host component.Ho
 }
 
 func (c *clickhouseMetricsExporter) Shutdown(ctx context.Context) error {
-	if c.cacheRunning {
-		c.cache.Stop()
-	}
+	c.timeSeriesTimeBucketedSet.Shutdown()
 	if c.usageCollector != nil {
 		err := c.usageCollector.Stop()
 		if err != nil {
@@ -365,7 +388,6 @@ func (c *clickhouseMetricsExporter) processGauge(batch *batch, metric pmetric.Me
 		fingerprint := pkgfingerprint.NewFingerprint(pkgfingerprint.PointFingerprintType, scopeFingerprint.Hash(), dp.Attributes(), map[string]string{
 			"__temporality__": temporality.String(),
 		})
-		fingerprintMap := fingerprint.AttributesAsMap()
 		reduced := reducer.reduce(fingerprint, name, unixMilli)
 		batch.addSample(&sample{
 			env:                env,
@@ -379,7 +401,7 @@ func (c *clickhouseMetricsExporter) processGauge(batch *batch, metric pmetric.Me
 			flags:              uint32(dp.Flags()),
 		})
 		batch.addMetadata(name, desc, unit, typ, temporality, isMonotonic, fingerprint, unixMilli, unixMilli)
-		rawTs := &ts{
+		batch.planTimeSeries(ts{
 			env:                env,
 			temporality:        temporality,
 			metricName:         name,
@@ -390,16 +412,7 @@ func (c *clickhouseMetricsExporter) processGauge(batch *batch, metric pmetric.Me
 			fingerprint:        fingerprint.HashWithName(name),
 			reducedFingerprint: reduced.fingerprintOrZero(),
 			unixMilli:          unixMilli,
-			labels:             pkgfingerprint.NewLabelsAsJSONString(name, fingerprintMap, scopeFingerprintMap, resourceFingerprintMap),
-			attrs:              fingerprintMap,
-			scopeAttrs:         scopeFingerprintMap,
-			resourceAttrs:      resourceFingerprintMap,
-		}
-		batch.addTs(rawTs)
-		if reduced != nil && reducer.firstSeen(reduced.fingerprint) {
-			reducedTs := reducedTsFrom(rawTs, reduced)
-			batch.addTs(&reducedTs)
-		}
+		}, fingerprint, scopeFingerprintMap, resourceFingerprintMap, reduced)
 	}
 
 	// Add resource/scope metadata AFTER loop with tracked timestamps
@@ -447,7 +460,6 @@ func (c *clickhouseMetricsExporter) processSum(batch *batch, metric pmetric.Metr
 		fingerprint := pkgfingerprint.NewFingerprint(pkgfingerprint.PointFingerprintType, scopeFingerprint.Hash(), dp.Attributes(), map[string]string{
 			"__temporality__": temporality.String(),
 		})
-		fingerprintMap := fingerprint.AttributesAsMap()
 		reduced := reducer.reduce(fingerprint, name, unixMilli)
 		batch.addSample(&sample{
 			env:                env,
@@ -461,7 +473,7 @@ func (c *clickhouseMetricsExporter) processSum(batch *batch, metric pmetric.Metr
 			flags:              uint32(dp.Flags()),
 		})
 		batch.addMetadata(name, desc, unit, typ, temporality, isMonotonic, fingerprint, unixMilli, unixMilli)
-		rawTs := &ts{
+		batch.planTimeSeries(ts{
 			env:                env,
 			temporality:        temporality,
 			metricName:         name,
@@ -472,16 +484,7 @@ func (c *clickhouseMetricsExporter) processSum(batch *batch, metric pmetric.Metr
 			fingerprint:        fingerprint.HashWithName(name),
 			reducedFingerprint: reduced.fingerprintOrZero(),
 			unixMilli:          unixMilli,
-			labels:             pkgfingerprint.NewLabelsAsJSONString(name, fingerprintMap, scopeFingerprintMap, resourceFingerprintMap),
-			attrs:              fingerprintMap,
-			scopeAttrs:         scopeFingerprintMap,
-			resourceAttrs:      resourceFingerprintMap,
-		}
-		batch.addTs(rawTs)
-		if reduced != nil && reducer.firstSeen(reduced.fingerprint) {
-			reducedTs := reducedTsFrom(rawTs, reduced)
-			batch.addTs(&reducedTs)
-		}
+		}, fingerprint, scopeFingerprintMap, resourceFingerprintMap, reduced)
 	}
 
 	// Add resource/scope metadata AFTER loop with tracked timestamps
@@ -538,7 +541,6 @@ func (c *clickhouseMetricsExporter) processHistogram(b *batch, metric pmetric.Me
 		fingerprint := pkgfingerprint.NewFingerprint(pkgfingerprint.PointFingerprintType, scopeFingerprint.Hash(), dp.Attributes(), map[string]string{
 			"__temporality__": sampleTemporality.String(),
 		})
-		fingerprintMap := fingerprint.AttributesAsMap()
 		reduced := reducer.reduce(fingerprint, name+suffix, unixMilli)
 		batch.addSample(&sample{
 			env:                env,
@@ -553,7 +555,7 @@ func (c *clickhouseMetricsExporter) processHistogram(b *batch, metric pmetric.Me
 		})
 		batch.addMetadata(name+suffix, desc, sampleUnit, sampleTyp, sampleTemporality, sampleIsMonotonic, fingerprint, unixMilli, unixMilli)
 
-		rawTs := &ts{
+		batch.planTimeSeries(ts{
 			env:                env,
 			temporality:        sampleTemporality,
 			metricName:         name + suffix,
@@ -564,16 +566,7 @@ func (c *clickhouseMetricsExporter) processHistogram(b *batch, metric pmetric.Me
 			fingerprint:        fingerprint.HashWithName(name + suffix),
 			reducedFingerprint: reduced.fingerprintOrZero(),
 			unixMilli:          unixMilli,
-			labels:             pkgfingerprint.NewLabelsAsJSONString(name+suffix, fingerprintMap, scopeFingerprintMap, resourceFingerprintMap),
-			attrs:              fingerprintMap,
-			scopeAttrs:         scopeFingerprintMap,
-			resourceAttrs:      resourceFingerprintMap,
-		}
-		batch.addTs(rawTs)
-		if reduced != nil && reducer.firstSeen(reduced.fingerprint) {
-			reducedTs := reducedTsFrom(rawTs, reduced)
-			batch.addTs(&reducedTs)
-		}
+		}, fingerprint, scopeFingerprintMap, resourceFingerprintMap, reduced)
 	}
 
 	addBucketSample := func(batch *batch, dp pmetric.HistogramDataPoint, suffix string, reducer *reducer) {
@@ -590,7 +583,6 @@ func (c *clickhouseMetricsExporter) processHistogram(b *batch, metric pmetric.Me
 				"le":              boundStr,
 				"__temporality__": temporality.String(),
 			})
-			fingerprintMap := fingerprint.AttributesAsMap()
 			reduced := reducer.reduce(fingerprint, name+suffix, unixMilli)
 
 			batch.addSample(&sample{
@@ -606,7 +598,7 @@ func (c *clickhouseMetricsExporter) processHistogram(b *batch, metric pmetric.Me
 			})
 			batch.addMetadata(name+suffix, desc, unit, typ, temporality, isMonotonic, fingerprint, unixMilli, unixMilli)
 
-			rawTs := &ts{
+			batch.planTimeSeries(ts{
 				env:                env,
 				temporality:        temporality,
 				metricName:         name + suffix,
@@ -617,16 +609,7 @@ func (c *clickhouseMetricsExporter) processHistogram(b *batch, metric pmetric.Me
 				fingerprint:        fingerprint.HashWithName(name + suffix),
 				reducedFingerprint: reduced.fingerprintOrZero(),
 				unixMilli:          unixMilli,
-				labels:             pkgfingerprint.NewLabelsAsJSONString(name+suffix, fingerprintMap, scopeFingerprintMap, resourceFingerprintMap),
-				attrs:              fingerprintMap,
-				scopeAttrs:         scopeFingerprintMap,
-				resourceAttrs:      resourceFingerprintMap,
-			}
-			batch.addTs(rawTs)
-			if reduced != nil && reducer.firstSeen(reduced.fingerprint) {
-				reducedTs := reducedTsFrom(rawTs, reduced)
-				batch.addTs(&reducedTs)
-			}
+			}, fingerprint, scopeFingerprintMap, resourceFingerprintMap, reduced)
 		}
 
 		// add le=+Inf sample
@@ -634,7 +617,6 @@ func (c *clickhouseMetricsExporter) processHistogram(b *batch, metric pmetric.Me
 			"le":              "+Inf",
 			"__temporality__": temporality.String(),
 		})
-		fingerprintMap := fingerprint.AttributesAsMap()
 		reduced := reducer.reduce(fingerprint, name+suffix, unixMilli)
 		batch.addSample(&sample{
 			env:                env,
@@ -648,7 +630,7 @@ func (c *clickhouseMetricsExporter) processHistogram(b *batch, metric pmetric.Me
 			flags:              uint32(dp.Flags()),
 		})
 		batch.addMetadata(name+suffix, desc, unit, typ, temporality, isMonotonic, fingerprint, unixMilli, unixMilli)
-		rawTs := &ts{
+		batch.planTimeSeries(ts{
 			env:                env,
 			temporality:        temporality,
 			metricName:         name + suffix,
@@ -659,16 +641,7 @@ func (c *clickhouseMetricsExporter) processHistogram(b *batch, metric pmetric.Me
 			fingerprint:        fingerprint.HashWithName(name + suffix),
 			reducedFingerprint: reduced.fingerprintOrZero(),
 			unixMilli:          unixMilli,
-			labels:             pkgfingerprint.NewLabelsAsJSONString(name+suffix, fingerprintMap, scopeFingerprintMap, resourceFingerprintMap),
-			attrs:              fingerprintMap,
-			scopeAttrs:         scopeFingerprintMap,
-			resourceAttrs:      resourceFingerprintMap,
-		}
-		batch.addTs(rawTs)
-		if reduced != nil && reducer.firstSeen(reduced.fingerprint) {
-			reducedTs := reducedTsFrom(rawTs, reduced)
-			batch.addTs(&reducedTs)
-		}
+		}, fingerprint, scopeFingerprintMap, resourceFingerprintMap, reduced)
 	}
 
 	firstSeenUnixMilli := int64(math.MaxInt64)
@@ -757,7 +730,6 @@ func (c *clickhouseMetricsExporter) processSummary(b *batch, metric pmetric.Metr
 		fingerprint := pkgfingerprint.NewFingerprint(pkgfingerprint.PointFingerprintType, scopeFingerprint.Hash(), dp.Attributes(), map[string]string{
 			"__temporality__": temporality.String(),
 		})
-		fingerprintMap := fingerprint.AttributesAsMap()
 		reduced := reducer.reduce(fingerprint, name+suffix, unixMilli)
 		batch.addSample(&sample{
 			env:                env,
@@ -772,7 +744,7 @@ func (c *clickhouseMetricsExporter) processSummary(b *batch, metric pmetric.Metr
 		})
 		batch.addMetadata(name+suffix, desc, sampleUnit, sampleTyp, temporality, isMonotonic, fingerprint, unixMilli, unixMilli)
 
-		rawTs := &ts{
+		batch.planTimeSeries(ts{
 			env:                env,
 			temporality:        temporality,
 			metricName:         name + suffix,
@@ -783,16 +755,7 @@ func (c *clickhouseMetricsExporter) processSummary(b *batch, metric pmetric.Metr
 			fingerprint:        fingerprint.HashWithName(name + suffix),
 			reducedFingerprint: reduced.fingerprintOrZero(),
 			unixMilli:          unixMilli,
-			labels:             pkgfingerprint.NewLabelsAsJSONString(name+suffix, fingerprintMap, scopeFingerprintMap, resourceFingerprintMap),
-			attrs:              fingerprintMap,
-			scopeAttrs:         scopeFingerprintMap,
-			resourceAttrs:      resourceFingerprintMap,
-		}
-		batch.addTs(rawTs)
-		if reduced != nil && reducer.firstSeen(reduced.fingerprint) {
-			reducedTs := reducedTsFrom(rawTs, reduced)
-			batch.addTs(&reducedTs)
-		}
+		}, fingerprint, scopeFingerprintMap, resourceFingerprintMap, reduced)
 	}
 
 	addQuantileSample := func(batch *batch, dp pmetric.SummaryDataPoint, suffix string, reducer *reducer) {
@@ -809,7 +772,6 @@ func (c *clickhouseMetricsExporter) processSummary(b *batch, metric pmetric.Metr
 				"quantile":        quantileStr,
 				"__temporality__": quantileTemporality.String(),
 			})
-			fingerprintMap := fingerprint.AttributesAsMap()
 			reduced := reducer.reduce(fingerprint, name+suffix, unixMilli)
 			batch.addSample(&sample{
 				env:                env,
@@ -823,7 +785,7 @@ func (c *clickhouseMetricsExporter) processSummary(b *batch, metric pmetric.Metr
 				flags:              uint32(dp.Flags()),
 			})
 			batch.addMetadata(name+suffix, desc, unit, typ, quantileTemporality, quantileIsMonotonic, fingerprint, unixMilli, unixMilli)
-			rawTs := &ts{
+			batch.planTimeSeries(ts{
 				env:                env,
 				temporality:        quantileTemporality,
 				metricName:         name + suffix,
@@ -834,16 +796,7 @@ func (c *clickhouseMetricsExporter) processSummary(b *batch, metric pmetric.Metr
 				fingerprint:        fingerprint.HashWithName(name + suffix),
 				reducedFingerprint: reduced.fingerprintOrZero(),
 				unixMilli:          unixMilli,
-				labels:             pkgfingerprint.NewLabelsAsJSONString(name+suffix, fingerprintMap, scopeFingerprintMap, resourceFingerprintMap),
-				attrs:              fingerprintMap,
-				scopeAttrs:         scopeFingerprintMap,
-				resourceAttrs:      resourceFingerprintMap,
-			}
-			batch.addTs(rawTs)
-			if reduced != nil && reducer.firstSeen(reduced.fingerprint) {
-				reducedTs := reducedTsFrom(rawTs, reduced)
-				batch.addTs(&reducedTs)
-			}
+			}, fingerprint, scopeFingerprintMap, resourceFingerprintMap, reduced)
 		}
 	}
 
@@ -947,7 +900,6 @@ func (c *clickhouseMetricsExporter) processExponentialHistogram(b *batch, metric
 		fingerprint := pkgfingerprint.NewFingerprint(pkgfingerprint.PointFingerprintType, scopeFingerprint.Hash(), dp.Attributes(), map[string]string{
 			"__temporality__": sampleTemporality.String(),
 		})
-		fingerprintMap := fingerprint.AttributesAsMap()
 		// exp histograms are excluded from reduction: sketches aren't reduced in v1
 		batch.addSample(&sample{
 			env:         env,
@@ -961,21 +913,17 @@ func (c *clickhouseMetricsExporter) processExponentialHistogram(b *batch, metric
 		})
 		batch.addMetadata(name+suffix, desc, sampleUnit, sampleTyp, sampleTemporality, sampleIsMonotonic, fingerprint, unixMilli, unixMilli)
 
-		batch.addTs(&ts{
-			env:           env,
-			temporality:   sampleTemporality,
-			metricName:    name + suffix,
-			description:   desc,
-			unit:          sampleUnit,
-			typ:           sampleTyp,
-			isMonotonic:   sampleIsMonotonic,
-			fingerprint:   fingerprint.HashWithName(name + suffix),
-			unixMilli:     unixMilli,
-			labels:        pkgfingerprint.NewLabelsAsJSONString(name+suffix, fingerprintMap, scopeFingerprintMap, resourceFingerprintMap),
-			attrs:         fingerprintMap,
-			scopeAttrs:    scopeFingerprintMap,
-			resourceAttrs: resourceFingerprintMap,
-		})
+		batch.planTimeSeries(ts{
+			env:         env,
+			temporality: sampleTemporality,
+			metricName:  name + suffix,
+			description: desc,
+			unit:        sampleUnit,
+			typ:         sampleTyp,
+			isMonotonic: sampleIsMonotonic,
+			fingerprint: fingerprint.HashWithName(name + suffix),
+			unixMilli:   unixMilli,
+		}, fingerprint, scopeFingerprintMap, resourceFingerprintMap, nil)
 	}
 
 	firstSeenUnixMilli := int64(math.MaxInt64)
@@ -1026,17 +974,18 @@ func (c *clickhouseMetricsExporter) processExponentialHistogram(b *batch, metric
 }
 
 func (c *clickhouseMetricsExporter) prepareBatch(ctx context.Context, md pmetric.Metrics) *batch {
-	batch := newBatch(c.logger,
+	batch := newBatch(c.logger, c.timeSeriesTimeBucketedSet,
 		int(float64(c.lastSamplesLen.Load())*1.5),
 		int(float64(c.lastTsLen.Load())*1.5),
 		int(float64(c.lastMetadataLen.Load())*1.5))
 	start := time.Now()
+	batch.nowMilli = start.UnixMilli()
 	for i := 0; i < md.ResourceMetrics().Len(); i++ {
 		rm := md.ResourceMetrics().At(i)
 		resourceFingerprint := pkgfingerprint.NewFingerprint(pkgfingerprint.ResourceFingerprintType, pkgfingerprint.InitialOffset, rm.Resource().Attributes(), map[string]string{})
 
 		env := ""
-		if de, ok := rm.Resource().Attributes().Get(semconv.AttributeDeploymentEnvironment); ok {
+		if de, ok := rm.Resource().Attributes().Get(string(semconv.DeploymentEnvironmentKey)); ok {
 			env = de.AsString()
 		}
 
@@ -1120,62 +1069,22 @@ func (c *clickhouseMetricsExporter) writeBatch(ctx context.Context, batch *batch
 
 		for i := range timeSeries {
 			ts := &timeSeries[i]
-			roundedUnixMilli := ts.unixMilli / 3600000 * 3600000
-			cacheKey := makeCacheKey(ts.fingerprint, uint64(roundedUnixMilli))
-			if ts.isReduced {
-				// a series whose rule drops nothing is its own reduction: keep raw+reduced rows distinct
-				cacheKey += ":reduced"
-			}
-			if item := c.cache.Get(cacheKey); item != nil {
-				if value := item.Value(); value {
-					continue
+			if ts.writeCurrent {
+				if err := c.appendTimeSeriesRow(statement, ts, ts.bucketStart); err != nil {
+					return err
 				}
 			}
-			if c.cfg.Reduction.Enabled {
-				err = statement.Append(
-					ts.env,
-					ts.temporality.String(),
-					ts.metricName,
-					ts.description,
-					ts.unit,
-					ts.typ.String(),
-					ts.isMonotonic,
-					ts.fingerprint,
-					ts.reducedFingerprint,
-					ts.isReduced,
-					roundedUnixMilli,
-					ts.labels,
-					ts.attrs,
-					ts.scopeAttrs,
-					ts.resourceAttrs,
-					false,
-					time.Now().UnixMilli(),
-				)
-			} else {
-				err = statement.Append(
-					ts.env,
-					ts.temporality.String(),
-					ts.metricName,
-					ts.description,
-					ts.unit,
-					ts.typ.String(),
-					ts.isMonotonic,
-					ts.fingerprint,
-					roundedUnixMilli,
-					ts.labels,
-					ts.attrs,
-					ts.scopeAttrs,
-					ts.resourceAttrs,
-					false,
-					time.Now().UnixMilli(),
-				)
+			if ts.writeNext {
+				if err := c.appendTimeSeriesRow(statement, ts, ts.bucketStart+timeSeriesBucket.Milliseconds()); err != nil {
+					return err
+				}
 			}
-			if err != nil {
-				return err
-			}
-			c.cache.Set(cacheKey, true, ttlcache.DefaultTTL)
 		}
-		return statement.Send()
+		if err := statement.Send(); err != nil {
+			return err
+		}
+		c.timeSeriesTimeBucketedSet.Apply(writtenTimeSeriesIDs(timeSeries))
+		return nil
 	}
 
 	writeSamples := func(ctx context.Context, samples []sample) error {
@@ -1329,6 +1238,66 @@ func (c *clickhouseMetricsExporter) writeBatch(ctx context.Context, batch *batch
 	return errors.Join(errs...)
 }
 
+// writtenTimeSeriesIDs yields the id and bucket of every row written from
+// timeSeries, reusing one key buffer across yields.
+func writtenTimeSeriesIDs(timeSeries []ts) iter.Seq2[[]byte, int64] {
+	return func(yield func([]byte, int64) bool) {
+		var key [17]byte
+		for i := range timeSeries {
+			row := &timeSeries[i]
+			id := timeSeriesID(&key, row.fingerprint, row.reducedFingerprint, row.isReduced)
+			if row.writeCurrent && !yield(id, row.bucketStart) {
+				return
+			}
+			if row.writeNext && !yield(id, row.bucketStart+timeSeriesBucket.Milliseconds()) {
+				return
+			}
+		}
+	}
+}
+
+func (c *clickhouseMetricsExporter) appendTimeSeriesRow(statement driver.Batch, row *ts, unixMilli int64) error {
+	insertedAt := time.Now().UnixMilli()
+	if c.cfg.Reduction.Enabled {
+		return statement.Append(
+			row.env,
+			row.temporality.String(),
+			row.metricName,
+			row.description,
+			row.unit,
+			row.typ.String(),
+			row.isMonotonic,
+			row.fingerprint,
+			row.reducedFingerprint,
+			row.isReduced,
+			unixMilli,
+			row.labels,
+			row.attrs,
+			row.scopeAttrs,
+			row.resourceAttrs,
+			false,
+			insertedAt,
+		)
+	}
+	return statement.Append(
+		row.env,
+		row.temporality.String(),
+		row.metricName,
+		row.description,
+		row.unit,
+		row.typ.String(),
+		row.isMonotonic,
+		row.fingerprint,
+		unixMilli,
+		row.labels,
+		row.attrs,
+		row.scopeAttrs,
+		row.resourceAttrs,
+		false,
+		insertedAt,
+	)
+}
+
 func (c *clickhouseMetricsExporter) collectUsageForSample(s *sample) bool {
 	if strings.HasPrefix(s.metricName, "signoz") || strings.HasPrefix(s.metricName, "otelcol") {
 		return false
@@ -1337,20 +1306,4 @@ func (c *clickhouseMetricsExporter) collectUsageForSample(s *sample) bool {
 		return false
 	}
 	return true
-}
-
-func makeCacheKey(a, b uint64) string {
-	var builder strings.Builder
-	builder.Grow(40) // Max length: 20 digits for each uint64 + 1 for the colon
-
-	// Convert and write the first uint64
-	builder.WriteString(strconv.FormatUint(a, 10))
-
-	// Write the separator
-	builder.WriteByte(':')
-
-	// Convert and write the second uint64
-	builder.WriteString(strconv.FormatUint(b, 10))
-
-	return builder.String()
 }
