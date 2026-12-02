@@ -1,17 +1,15 @@
-package signoztemplateminerprocessor
+package signoztemplateminerexporter
 
 import (
 	"context"
 	"errors"
 	"fmt"
 	"os"
-	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/SigNoz/baseplate.go/drain3miner"
-	"github.com/segmentio/ksuid"
 	"go.opentelemetry.io/collector/component"
 	"go.opentelemetry.io/collector/pdata/pcommon"
 	"go.opentelemetry.io/collector/pdata/plog"
@@ -21,8 +19,6 @@ import (
 )
 
 const (
-	attrPatternID   = "signoz.pattern.id"
-	attrProvisional = "signoz.pattern.provisional"
 	bucketSeconds   = 1800
 	kindCanonical   = "canonical"
 	kindProvisional = "provisional"
@@ -48,7 +44,7 @@ type heldLine struct {
 	provID uint64
 }
 
-// processLogs runs concurrently; every other method runs on the sync loop.
+// consumeLogs runs concurrently; every other method runs on the sync loop.
 type reconciler struct {
 	cfg       *Config
 	logger    *zap.Logger
@@ -62,6 +58,7 @@ type reconciler struct {
 	mu      sync.Mutex
 	pending []record
 	held    []heldLine
+	ready   []mapRow
 	seq     uint64
 
 	bootstrapped bool
@@ -118,51 +115,59 @@ func (r *reconciler) newMiner() (drain3miner.Miner, error) {
 	return drain3miner.New(r.cfg.minerConfig())
 }
 
-func (r *reconciler) processLogs(_ context.Context, ld plog.Logs) (plog.Logs, error) {
+// consumeLogs never fails: pattern rows are written by the sync loop, so an
+// error here would only make the pipeline redeliver logs already exported.
+func (r *reconciler) consumeLogs(_ context.Context, ld plog.Logs) error {
 	m := r.miners.Load()
 	now := time.Now()
+	var ready []mapRow
 	rls := ld.ResourceLogs()
 	for i := 0; i < rls.Len(); i++ {
 		sls := rls.At(i).ScopeLogs()
 		for j := 0; j < sls.Len(); j++ {
 			lrs := sls.At(j).LogRecords()
 			for k := 0; k < lrs.Len(); k++ {
-				r.processRecord(m, lrs.At(k), now)
+				if row, ok := r.consumeRecord(m, lrs.At(k), now); ok {
+					ready = append(ready, row)
+				}
 			}
 		}
 	}
-	return ld, nil
+	if len(ready) > 0 {
+		r.mu.Lock()
+		r.ready = append(r.ready, ready...)
+		r.mu.Unlock()
+	}
+	return nil
 }
 
-func (r *reconciler) processRecord(m *miners, lr plog.LogRecord, now time.Time) {
+// consumeRecord returns the line's map row when its pattern is known now.
+// A held line gets its row when its window closes; a line without a log ID
+// is mined but gets no row.
+func (r *reconciler) consumeRecord(m *miners, lr plog.LogRecord, now time.Time) (mapRow, bool) {
 	msg := message(lr.Body())
+	ts := recordTime(lr, now)
+	id := logID(lr)
 	if p, ok := m.canon.Match(msg); ok {
-		lr.Attributes().PutStr(attrPatternID, formatID(p.ID))
-		return
+		return mapRow{bucket: bucket(ts.Unix()), logID: id, patternID: p.ID}, id != ""
 	}
 	p, change := m.local.Process(msg)
-	ts := recordTime(lr, now)
-	if r.hold(lr, msg, p.ID, change != nil, ts) {
-		return
+	if r.hold(id, msg, p.ID, change != nil, ts) {
+		return mapRow{}, false
 	}
-	lr.Attributes().PutStr(attrPatternID, formatID(p.ID))
-	lr.Attributes().PutBool(attrProvisional, true)
+	return mapRow{bucket: bucket(ts.Unix()), logID: id, patternID: p.ID}, id != ""
 }
 
-func (r *reconciler) hold(lr plog.LogRecord, msg string, provID uint64, changed bool, ts time.Time) bool {
+func (r *reconciler) hold(logID, msg string, provID uint64, changed bool, ts time.Time) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if changed {
 		r.pending = append(r.pending, record{ts: ts.UnixNano(), line: msg, provID: provID})
 	}
-	if len(r.held) >= r.cfg.MaxHeld {
+	if logID == "" || len(r.held) >= r.cfg.MaxHeld {
 		return false
 	}
-	id, err := logID(lr, ts)
-	if err != nil {
-		return false
-	}
-	r.held = append(r.held, heldLine{logID: id, line: msg, bucket: bucket(ts.Unix()), seq: r.seq, provID: provID})
+	r.held = append(r.held, heldLine{logID: logID, line: msg, bucket: bucket(ts.Unix()), seq: r.seq, provID: provID})
 	return true
 }
 
@@ -211,16 +216,15 @@ func (r *reconciler) shutdown(ctx context.Context) error {
 	return r.store.close()
 }
 
-// flushOnShutdown inserts pending records and maps the held lines to their
-// provisional patterns, resolved as far as the known changes allow.
+// flushOnShutdown inserts pending records and rows, and maps the held lines
+// to their provisional patterns, resolved as far as the known changes allow.
 func (r *reconciler) flushOnShutdown(ctx context.Context) error {
 	r.mu.Lock()
-	recs, held := r.pending, r.held
-	r.pending, r.held = nil, nil
+	recs, held, rows := r.pending, r.held, r.ready
+	r.pending, r.held, r.ready = nil, nil, nil
 	r.mu.Unlock()
-	rows := make([]mapRow, len(held))
-	for i, h := range held {
-		rows[i] = mapRow{bucket: h.bucket, logID: h.logID, patternID: r.resolve(h.provID)}
+	for _, h := range held {
+		rows = append(rows, mapRow{bucket: h.bucket, logID: h.logID, patternID: r.resolve(h.provID)})
 	}
 	return errors.Join(
 		r.store.insertRecords(ctx, r.instance, recs),
@@ -237,6 +241,9 @@ func (r *reconciler) step(ctx context.Context) error {
 	}
 	now, err := r.flush(ctx)
 	if err != nil {
+		return err
+	}
+	if err := r.writeReady(ctx); err != nil {
 		return err
 	}
 	closable, ok := r.closable(now)
@@ -286,6 +293,20 @@ func (r *reconciler) flush(ctx context.Context) (time.Time, error) {
 	}
 	r.unbound = r.unbound[:0]
 	return now, nil
+}
+
+func (r *reconciler) writeReady(ctx context.Context) error {
+	r.mu.Lock()
+	rows := r.ready
+	r.ready = nil
+	r.mu.Unlock()
+	if err := r.store.insertMap(ctx, rows); err != nil {
+		r.mu.Lock()
+		r.ready = append(rows, r.ready...)
+		r.mu.Unlock()
+		return err
+	}
+	return nil
 }
 
 // closable returns the last window whose end plus grace has passed.
@@ -573,21 +594,11 @@ func bucket(unixSeconds int64) uint64 {
 	return uint64(unixSeconds / bucketSeconds * bucketSeconds)
 }
 
-func formatID(id uint64) string {
-	return strconv.FormatUint(id, 10)
-}
-
-func logID(lr plog.LogRecord, ts time.Time) (string, error) {
-	attrs := lr.Attributes()
-	if v, ok := attrs.Get(constants.LogIDAttributeKey); ok && v.Str() != "" {
-		return v.Str(), nil
+func logID(lr plog.LogRecord) string {
+	if v, ok := lr.Attributes().Get(constants.LogIDAttributeKey); ok {
+		return v.Str()
 	}
-	id, err := ksuid.NewRandomWithTime(ts)
-	if err != nil {
-		return "", err
-	}
-	attrs.PutStr(constants.LogIDAttributeKey, id.String())
-	return id.String(), nil
+	return ""
 }
 
 func recordTime(lr plog.LogRecord, now time.Time) time.Time {

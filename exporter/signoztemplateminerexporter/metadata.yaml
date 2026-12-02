@@ -2,6 +2,6 @@ type: signoztemplateminer
 github_project: SigNoz/signoz-otel-collector
 
 status:
-  class: processor
+  class: exporter
   stability:
     development: [logs]

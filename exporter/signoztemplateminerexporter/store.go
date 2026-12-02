@@ -1,4 +1,4 @@
-package signoztemplateminerprocessor
+package signoztemplateminerexporter
 
 import (
 	"context"

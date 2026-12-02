@@ -1,10 +1,12 @@
-package signoztemplateminerprocessor
+package signoztemplateminerexporter
 
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -201,48 +203,27 @@ func newTestReconciler(t *testing.T, st store, instance string, mutate func(*Con
 	return r
 }
 
-func logsOf(ts time.Time, bodies ...string) plog.Logs {
+var nextLogID atomic.Int64
+
+func logsOf(ts time.Time, bodies ...string) (plog.Logs, []string) {
 	ld := plog.NewLogs()
 	lrs := ld.ResourceLogs().AppendEmpty().ScopeLogs().AppendEmpty().LogRecords()
+	ids := make([]string, len(bodies))
 	for i, b := range bodies {
 		lr := lrs.AppendEmpty()
 		lr.SetTimestamp(pcommon.NewTimestampFromTime(ts.Add(time.Duration(i) * time.Millisecond)))
 		lr.Body().SetStr(b)
+		ids[i] = fmt.Sprintf("log-%d", nextLogID.Add(1))
+		lr.Attributes().PutStr(constants.LogIDAttributeKey, ids[i])
 	}
-	return ld
+	return ld, ids
 }
 
-type outcome struct {
-	patternID   string
-	provisional bool
-	logID       string
-}
-
-func outcomes(ld plog.Logs) []outcome {
-	var out []outcome
-	lrs := ld.ResourceLogs().At(0).ScopeLogs().At(0).LogRecords()
-	for i := 0; i < lrs.Len(); i++ {
-		attrs := lrs.At(i).Attributes()
-		var o outcome
-		if v, ok := attrs.Get(attrPatternID); ok {
-			o.patternID = v.Str()
-		}
-		if v, ok := attrs.Get(attrProvisional); ok {
-			o.provisional = v.Bool()
-		}
-		if v, ok := attrs.Get(constants.LogIDAttributeKey); ok {
-			o.logID = v.Str()
-		}
-		out = append(out, o)
-	}
-	return out
-}
-
-func process(t *testing.T, r *reconciler, ts time.Time, bodies ...string) []outcome {
+func process(t *testing.T, r *reconciler, ts time.Time, bodies ...string) []string {
 	t.Helper()
-	ld, err := r.processLogs(context.Background(), logsOf(ts, bodies...))
-	require.NoError(t, err)
-	return outcomes(ld)
+	ld, ids := logsOf(ts, bodies...)
+	require.NoError(t, r.consumeLogs(context.Background(), ld))
+	return ids
 }
 
 func steps(t *testing.T, st *memStore, n int, rs ...*reconciler) {
@@ -271,40 +252,50 @@ func TestReconcile_TwoInstances_AgreeOnCanonicalPatterns(t *testing.T) {
 	steps(t, st, 1, a, b)
 	heldA := process(t, a, ts, "user 42 logged in from 10.0.0.1")
 	heldB := process(t, b, ts.Add(time.Second), "user 7 logged in from 10.0.0.2")
-	require.Len(t, heldA, 1)
-	require.Len(t, heldB, 1)
-	assert.Empty(t, heldA[0].patternID)
-	assert.Empty(t, heldB[0].patternID)
-	require.NotEmpty(t, heldA[0].logID)
-	require.NotEmpty(t, heldB[0].logID)
+	steps(t, st, 1, a, b)
+	assert.NotContains(t, st.mapped, heldA[0])
+	assert.NotContains(t, st.mapped, heldB[0])
 
-	steps(t, st, 6, a, b)
+	steps(t, st, 5, a, b)
 
 	assert.Equal(t, canonState(t, a), canonState(t, b))
-	idA, okA := st.mapped[heldA[0].logID]
-	idB, okB := st.mapped[heldB[0].logID]
+	idA, okA := st.mapped[heldA[0]]
+	idB, okB := st.mapped[heldB[0]]
 	require.True(t, okA)
 	require.True(t, okB)
 	assert.Equal(t, idA, idB)
 
 	later := process(t, b, ts.Add(time.Minute), "user 9 logged in from 10.0.0.3")
-	require.Len(t, later, 1)
-	assert.Equal(t, formatID(idA), later[0].patternID)
-	assert.False(t, later[0].provisional)
-	assert.Empty(t, later[0].logID)
+	steps(t, st, 1, b)
+	assert.Equal(t, idA, st.mapped[later[0]])
 }
 
-func TestReconcile_HeldLinesOverMaxHeld_KeepProvisionalID(t *testing.T) {
+func TestReconcile_HeldLinesOverMaxHeld_MapProvisionalIDAtNextFlush(t *testing.T) {
 	st := newMemStore(1_800_000_000)
 	r := newTestReconciler(t, st, "a", func(c *Config) { c.MaxHeld = 1 })
 	ts := time.Unix(st.nowSec, 0)
 
 	got := process(t, r, ts, "disk sda full", "cache miss for key alpha beta")
-	require.Len(t, got, 2)
-	assert.Empty(t, got[0].patternID)
-	assert.NotEmpty(t, got[0].logID)
-	assert.NotEmpty(t, got[1].patternID)
-	assert.True(t, got[1].provisional)
+	steps(t, st, 1, r)
+	assert.NotContains(t, st.mapped, got[0])
+	assert.Contains(t, st.mapped, got[1])
+}
+
+func TestReconcile_LineWithoutLogID_GetsNoRow(t *testing.T) {
+	st := newMemStore(1_800_000_000)
+	r := newTestReconciler(t, st, "a", nil)
+	ts := time.Unix(st.nowSec, 0)
+
+	ld := plog.NewLogs()
+	lr := ld.ResourceLogs().AppendEmpty().ScopeLogs().AppendEmpty().LogRecords().AppendEmpty()
+	lr.SetTimestamp(pcommon.NewTimestampFromTime(ts))
+	lr.Body().SetStr("no id here")
+	require.NoError(t, r.consumeLogs(context.Background(), ld))
+	steps(t, st, 6, r)
+
+	assert.Empty(t, st.mapped)
+	assert.Equal(t, 0, lr.Attributes().Len())
+	assert.NotEmpty(t, r.canon.Patterns())
 }
 
 func TestReconcile_Restart_LoadsSameCanonicalTree(t *testing.T) {
@@ -321,9 +312,8 @@ func TestReconcile_Restart_LoadsSameCanonicalTree(t *testing.T) {
 	assert.Equal(t, canonState(t, a), canonState(t, restarted))
 
 	got := process(t, restarted, ts.Add(time.Minute), "GET /api/v1/items 200")
-	require.Len(t, got, 1)
-	assert.NotEmpty(t, got[0].patternID)
-	assert.False(t, got[0].provisional)
+	steps(t, st, 1, restarted)
+	assert.Contains(t, liveIDs(t, restarted), st.mapped[got[0]])
 }
 
 func TestReconcile_WidenedPattern_ChangesPointToLatest(t *testing.T) {
@@ -334,7 +324,7 @@ func TestReconcile_WidenedPattern_ChangesPointToLatest(t *testing.T) {
 	steps(t, st, 1, a)
 	first := process(t, a, ts, "job alpha done in 5 ms")
 	steps(t, st, 6, a)
-	before := st.mapped[first[0].logID]
+	before := st.mapped[first[0]]
 
 	process(t, a, ts.Add(time.Minute), "job beta done in 5 ms")
 	steps(t, st, 6, a)
@@ -343,8 +333,8 @@ func TestReconcile_WidenedPattern_ChangesPointToLatest(t *testing.T) {
 	assert.NotEqual(t, before, after)
 	assert.Equal(t, after, st.changes[before].to)
 	got := process(t, a, ts.Add(2*time.Minute), "job gamma done in 5 ms")
-	require.Len(t, got, 1)
-	assert.Equal(t, formatID(after), got[0].patternID)
+	steps(t, st, 1, a)
+	assert.Equal(t, after, st.mapped[got[0]])
 }
 
 func TestConfig_Validate(t *testing.T) {

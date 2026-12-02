@@ -1,4 +1,4 @@
-package signoztemplateminerprocessor
+package signoztemplateminerexporter
 
 import (
 	"context"
@@ -83,9 +83,9 @@ func TestClickhouseStore_TwoInstances(t *testing.T) {
 	}
 	require.NoError(t, rows.Err())
 	require.Len(t, ids, 7)
-	assert.Equal(t, ids[heldA[0].logID], ids[heldB[0].logID])
-	assert.Equal(t, ids[heldA[1].logID], ids[heldB[1].logID])
-	assert.NotEqual(t, ids[heldA[0].logID], ids[heldA[1].logID])
+	assert.Equal(t, ids[heldA[0]], ids[heldB[0]])
+	assert.Equal(t, ids[heldA[1]], ids[heldB[1]])
+	assert.NotEqual(t, ids[heldA[0]], ids[heldA[1]])
 
 	live := liveIDs(t, instances[0])
 	changes, err := instances[0].store.latestChanges(ctx)
