@@ -202,3 +202,75 @@ func sizeOfJSONString(s string, goccy bool) (int, bool) {
 	}
 	return size, true
 }
+
+// sizeOfFlatNumberStringBool returns the sizes of the three JSON objects that
+// hold the number, string and bool values of m, without the keys for which
+// skip returns true. It covers a map of strings, numbers and bools.
+func sizeOfFlatNumberStringBool(m pcommon.Map, skip func(string) bool) (numbers, strings, bools int, ok bool) {
+	if m.Len() > maxSizedMapKeys {
+		return 0, 0, 0, false
+	}
+	var (
+		keys  [maxSizedMapKeys]string
+		count int
+	)
+	numbers, strings, bools, ok = 2, 2, 2, true
+	m.Range(func(k string, v pcommon.Value) bool {
+		for i := 0; i < count; i++ {
+			if keys[i] == k {
+				ok = false
+				return false
+			}
+		}
+		keys[count] = k
+		count++
+		if skip(k) {
+			return true
+		}
+		keySize, sized := sizeOfJSONString(k, true)
+		if !sized {
+			ok = false
+			return false
+		}
+		switch v.Type() {
+		case pcommon.ValueTypeDouble:
+			if math.IsNaN(v.Double()) || math.IsInf(v.Double(), 0) {
+				return true
+			}
+			n, _ := sizeOfJSONFloat(v.Double(), true, false)
+			numbers += keySize + 1 + n + 1
+		case pcommon.ValueTypeInt:
+			n, _ := sizeOfJSONFloat(float64(v.Int()), true, false)
+			numbers += keySize + 1 + n + 1
+		case pcommon.ValueTypeBool:
+			bools += keySize + 1 + len("true") + 1
+			if !v.Bool() {
+				bools++
+			}
+		case pcommon.ValueTypeStr:
+			n, sized := sizeOfJSONString(v.Str(), true)
+			if !sized {
+				ok = false
+				return false
+			}
+			strings += keySize + 1 + n + 1
+		default:
+			ok = false
+			return false
+		}
+		return true
+	})
+	if !ok {
+		return 0, 0, 0, false
+	}
+	if numbers > 2 {
+		numbers--
+	}
+	if strings > 2 {
+		strings--
+	}
+	if bools > 2 {
+		bools--
+	}
+	return numbers, strings, bools, true
+}

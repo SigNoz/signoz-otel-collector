@@ -115,6 +115,13 @@ func (sizer *jsonSizer) SizeOfFlatPcommonMapInMapStringString(input pcommon.Map)
 }
 
 func (sizer *jsonSizer) SizeOfFlatPcommonMapInNumberStringBool(input pcommon.Map) (int, int, int) {
+	if numbers, strings, bools, ok := sizeOfFlatNumberStringBool(input, sizer.excluded); ok {
+		return numbers, strings, bools
+	}
+	return sizer.encodedSizeOfFlatPcommonMapInNumberStringBool(input)
+}
+
+func (sizer *jsonSizer) encodedSizeOfFlatPcommonMapInNumberStringBool(input pcommon.Map) (int, int, int) {
 	n := map[string]float64{}
 	s := map[string]string{}
 	b := map[string]bool{}

@@ -149,3 +149,39 @@ func TestSizeOfMapWithRepeatedKeyIsNotCovered(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, len(text), NewJSONSizer(zap.NewNop()).SizeOfSanitizedMap(attrs))
 }
+
+func TestSizeOfFlatNumberStringBoolEqualsEncodedLength(t *testing.T) {
+	rng := rand.New(rand.NewPCG(3, 4))
+	sizer := NewJSONSizer(zap.NewNop(), WithExcludePattern(ExcludeSigNozLLMPricingSpanAttrs)).(*jsonSizer)
+	covered := 0
+	const rounds = 200000
+	for i := 0; i < rounds; i++ {
+		m := pcommon.NewMap()
+		for n := rng.IntN(8); n > 0; n-- {
+			key := randomSizeString(rng)
+			if rng.IntN(8) == 0 {
+				key = "signoz.gen_ai." + key
+			}
+			v := m.PutEmpty(key)
+			switch rng.IntN(12) {
+			case 0, 1, 2, 3:
+				v.SetStr(randomSizeString(rng))
+			case 4, 5:
+				v.SetInt(rng.Int64() >> rng.IntN(64) * int64(1-2*rng.IntN(2)))
+			case 6, 7, 8:
+				v.SetDouble(randomSizeFloat(rng))
+			case 9, 10:
+				v.SetBool(rng.IntN(2) == 0)
+			default:
+				fillRandomSizeValue(rng, v, 3)
+			}
+		}
+		wantN, wantS, wantB := sizer.encodedSizeOfFlatPcommonMapInNumberStringBool(m)
+		gotN, gotS, gotB := sizer.SizeOfFlatPcommonMapInNumberStringBool(m)
+		require.Equal(t, [3]int{wantN, wantS, wantB}, [3]int{gotN, gotS, gotB}, "%v", m.AsRaw())
+		if _, _, _, ok := sizeOfFlatNumberStringBool(m, sizer.excluded); ok {
+			covered++
+		}
+	}
+	require.Greater(t, covered, rounds/4)
+}
