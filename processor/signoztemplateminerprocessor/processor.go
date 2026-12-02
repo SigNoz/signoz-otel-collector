@@ -1,0 +1,612 @@
+package signoztemplateminerprocessor
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"strconv"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/SigNoz/baseplate.go/drain3miner"
+	"github.com/segmentio/ksuid"
+	"go.opentelemetry.io/collector/component"
+	"go.opentelemetry.io/collector/pdata/pcommon"
+	"go.opentelemetry.io/collector/pdata/plog"
+	"go.uber.org/zap"
+
+	"github.com/SigNoz/signoz-otel-collector/constants"
+)
+
+const (
+	attrPatternID   = "signoz.pattern.id"
+	attrProvisional = "signoz.pattern.provisional"
+	bucketSeconds   = 1800
+	kindCanonical   = "canonical"
+	kindProvisional = "provisional"
+	stepTimeout     = time.Minute
+	maxReplay       = 360
+)
+
+type miners struct {
+	canon drain3miner.Miner
+	local drain3miner.Miner
+}
+
+type snapshotRow struct {
+	window uint64
+	state  []byte
+}
+
+type heldLine struct {
+	logID  string
+	line   string
+	bucket uint64
+	seq    uint64
+	provID uint64
+}
+
+// processLogs runs concurrently; every other method runs on the sync loop.
+type reconciler struct {
+	cfg       *Config
+	logger    *zap.Logger
+	store     store
+	instance  string
+	windowSec int64
+	graceSec  int64
+
+	miners atomic.Pointer[miners]
+
+	mu      sync.Mutex
+	pending []record
+	held    []heldLine
+	seq     uint64
+
+	bootstrapped bool
+	needPublish  bool
+	outPatterns  []patternRow
+	outChanges   map[uint64]changeRow
+	outSnapshot  *snapshotRow
+	tablesReady  bool
+	canon        drain3miner.Miner
+	canonWindow  uint64
+	canonIDs     map[uint64]struct{}
+	forward      map[uint64]uint64
+	reverse      map[uint64][]uint64
+	bounds       map[uint64]uint64
+	unbound      []uint64
+	lastBucket   uint64
+
+	cancel context.CancelFunc
+	done   chan struct{}
+}
+
+func newReconciler(cfg *Config, logger *zap.Logger, st store) (*reconciler, error) {
+	instance := cfg.Instance
+	if instance == "" {
+		host, err := os.Hostname()
+		if err != nil {
+			return nil, fmt.Errorf("read hostname: %w", err)
+		}
+		instance = host
+	}
+	r := &reconciler{
+		cfg:        cfg,
+		logger:     logger,
+		store:      st,
+		instance:   instance,
+		windowSec:  int64(cfg.Window / time.Second),
+		graceSec:   int64(cfg.Grace / time.Second),
+		bounds:     map[uint64]uint64{},
+		outChanges: map[uint64]changeRow{},
+	}
+	canon, err := r.newMiner()
+	if err != nil {
+		return nil, err
+	}
+	local, err := r.newMiner()
+	if err != nil {
+		return nil, err
+	}
+	r.miners.Store(&miners{canon: canon, local: local})
+	return r, nil
+}
+
+func (r *reconciler) newMiner() (drain3miner.Miner, error) {
+	return drain3miner.New(r.cfg.minerConfig())
+}
+
+func (r *reconciler) processLogs(_ context.Context, ld plog.Logs) (plog.Logs, error) {
+	m := r.miners.Load()
+	now := time.Now()
+	rls := ld.ResourceLogs()
+	for i := 0; i < rls.Len(); i++ {
+		sls := rls.At(i).ScopeLogs()
+		for j := 0; j < sls.Len(); j++ {
+			lrs := sls.At(j).LogRecords()
+			for k := 0; k < lrs.Len(); k++ {
+				r.processRecord(m, lrs.At(k), now)
+			}
+		}
+	}
+	return ld, nil
+}
+
+func (r *reconciler) processRecord(m *miners, lr plog.LogRecord, now time.Time) {
+	msg := message(lr.Body())
+	if p, ok := m.canon.Match(msg); ok {
+		lr.Attributes().PutStr(attrPatternID, formatID(p.ID))
+		return
+	}
+	p, change := m.local.Process(msg)
+	ts := recordTime(lr, now)
+	if r.hold(lr, msg, p.ID, change != nil, ts) {
+		return
+	}
+	lr.Attributes().PutStr(attrPatternID, formatID(p.ID))
+	lr.Attributes().PutBool(attrProvisional, true)
+}
+
+func (r *reconciler) hold(lr plog.LogRecord, msg string, provID uint64, changed bool, ts time.Time) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if changed {
+		r.pending = append(r.pending, record{ts: ts.UnixNano(), line: msg, provID: provID})
+	}
+	if len(r.held) >= r.cfg.MaxHeld {
+		return false
+	}
+	id, err := logID(lr, ts)
+	if err != nil {
+		return false
+	}
+	r.held = append(r.held, heldLine{logID: id, line: msg, bucket: bucket(ts.Unix()), seq: r.seq, provID: provID})
+	return true
+}
+
+func (r *reconciler) start(_ context.Context, _ component.Host) error {
+	if r.store == nil {
+		st, err := newClickhouseStore(r.cfg.DSN, r.cfg.Database, r.cfg.Window)
+		if err != nil {
+			return err
+		}
+		r.store = st
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	r.cancel = cancel
+	r.done = make(chan struct{})
+	go r.loop(ctx)
+	return nil
+}
+
+func (r *reconciler) loop(ctx context.Context) {
+	defer close(r.done)
+	ticker := time.NewTicker(r.cfg.Window)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			stepCtx, cancel := context.WithTimeout(ctx, max(r.cfg.Window, stepTimeout))
+			if err := r.step(stepCtx); err != nil {
+				r.logger.Warn("template miner sync failed", zap.Error(err))
+			}
+			cancel()
+		}
+	}
+}
+
+func (r *reconciler) shutdown(ctx context.Context) error {
+	if r.cancel == nil {
+		return nil
+	}
+	r.cancel()
+	<-r.done
+	if err := r.flushOnShutdown(ctx); err != nil {
+		r.logger.Warn("template miner final flush failed", zap.Error(err))
+	}
+	return r.store.close()
+}
+
+// flushOnShutdown inserts pending records and maps the held lines to their
+// provisional patterns, resolved as far as the known changes allow.
+func (r *reconciler) flushOnShutdown(ctx context.Context) error {
+	r.mu.Lock()
+	recs, held := r.pending, r.held
+	r.pending, r.held = nil, nil
+	r.mu.Unlock()
+	rows := make([]mapRow, len(held))
+	for i, h := range held {
+		rows[i] = mapRow{bucket: h.bucket, logID: h.logID, patternID: r.resolve(h.provID)}
+	}
+	return errors.Join(
+		r.store.insertRecords(ctx, r.instance, recs),
+		r.store.insertMap(ctx, rows),
+	)
+}
+
+func (r *reconciler) step(ctx context.Context) error {
+	if r.cfg.CreateTables && !r.tablesReady {
+		if err := r.store.createTables(ctx); err != nil {
+			return err
+		}
+		r.tablesReady = true
+	}
+	now, err := r.flush(ctx)
+	if err != nil {
+		return err
+	}
+	closable, ok := r.closable(now)
+	if !r.bootstrapped {
+		if err := r.bootstrap(ctx, closable, ok); err != nil {
+			return err
+		}
+	}
+	if ok && closable > r.canonWindow {
+		if err := r.replay(ctx, r.canonWindow+1, min(closable, r.canonWindow+maxReplay)); err != nil {
+			return err
+		}
+	}
+	if err := r.writeOutputs(ctx); err != nil {
+		return err
+	}
+	if err := r.release(ctx); err != nil {
+		return err
+	}
+	return r.writeBucketPatterns(ctx, now)
+}
+
+// flush inserts the pending records and returns the server time after the
+// insert. Every record of the flushed sequence is then in a window at or
+// before that time's window.
+func (r *reconciler) flush(ctx context.Context) (time.Time, error) {
+	r.mu.Lock()
+	recs := r.pending
+	r.pending = nil
+	seq := r.seq
+	r.seq++
+	r.mu.Unlock()
+	r.unbound = append(r.unbound, seq)
+	if err := r.store.insertRecords(ctx, r.instance, recs); err != nil {
+		r.mu.Lock()
+		r.pending = append(recs, r.pending...)
+		r.mu.Unlock()
+		return time.Time{}, err
+	}
+	now, err := r.store.now(ctx)
+	if err != nil {
+		return time.Time{}, err
+	}
+	bound := uint64(now.Unix() / r.windowSec)
+	for _, s := range r.unbound {
+		r.bounds[s] = bound
+	}
+	r.unbound = r.unbound[:0]
+	return now, nil
+}
+
+// closable returns the last window whose end plus grace has passed.
+func (r *reconciler) closable(now time.Time) (uint64, bool) {
+	t := now.Unix() - r.graceSec
+	if t < r.windowSec {
+		return 0, false
+	}
+	return uint64(t/r.windowSec) - 1, true
+}
+
+func (r *reconciler) bootstrap(ctx context.Context, closable uint64, ok bool) error {
+	canon, err := r.newMiner()
+	if err != nil {
+		return err
+	}
+	window := closable
+	if ok {
+		w, state, found, err := r.store.latestSnapshot(ctx, closable)
+		if err != nil {
+			return err
+		}
+		if found {
+			if err := canon.LoadState(state); err != nil {
+				return fmt.Errorf("load snapshot %d: %w", w, err)
+			}
+			window = w
+		} else {
+			first, hasRecords, err := r.store.firstWindow(ctx)
+			if err != nil {
+				return err
+			}
+			if hasRecords && first > 0 {
+				window = first - 1
+			}
+		}
+	}
+	changes, err := r.store.latestChanges(ctx)
+	if err != nil {
+		return err
+	}
+	r.canon = canon
+	r.canonWindow = window
+	r.canonIDs = map[uint64]struct{}{}
+	for _, p := range canon.Patterns() {
+		r.canonIDs[p.ID] = struct{}{}
+	}
+	r.forward = map[uint64]uint64{}
+	r.reverse = map[uint64][]uint64{}
+	for from, to := range changes {
+		if from != to {
+			r.setForward(from, to)
+		}
+	}
+	r.bootstrapped = true
+	r.needPublish = true
+	return nil
+}
+
+// replay applies the records of windows from..to to the canonical miner and
+// queues its rows for writeOutputs.
+func (r *reconciler) replay(ctx context.Context, from, to uint64) error {
+	recs, err := r.store.windowRecords(ctx, from, to)
+	if err != nil {
+		return err
+	}
+	for _, rec := range recs {
+		q, change := r.canon.Process(rec.line)
+		if change != nil {
+			r.outPatterns = append(r.outPatterns, patternRow{bucket: bucket(int64(rec.window) * r.windowSec), id: q.ID, template: q.Template})
+			r.goLive(q.ID)
+			if change.From != 0 {
+				delete(r.canonIDs, change.From)
+				r.link(change.From, q.ID, kindCanonical)
+			}
+		}
+		if _, live := r.canonIDs[rec.provID]; !live && rec.provID != q.ID {
+			r.link(rec.provID, q.ID, kindProvisional)
+		}
+	}
+	r.canonWindow = to
+	if len(recs) > 0 {
+		r.needPublish = true
+	}
+	every := uint64(r.cfg.SnapshotEvery)
+	if (from-1)/every != to/every {
+		state, err := r.canon.State()
+		if err != nil {
+			return err
+		}
+		r.outSnapshot = &snapshotRow{window: to, state: state}
+	}
+	return nil
+}
+
+// writeOutputs writes the queued rows, versioning change rows by the
+// canonical window, then publishes the canonical miner.
+func (r *reconciler) writeOutputs(ctx context.Context) error {
+	if err := r.store.insertPatterns(ctx, r.outPatterns); err != nil {
+		return err
+	}
+	r.outPatterns = nil
+	rows := make([]changeRow, 0, len(r.outChanges))
+	for _, c := range r.outChanges {
+		c.window = r.canonWindow
+		rows = append(rows, c)
+	}
+	if err := r.store.insertChanges(ctx, rows); err != nil {
+		return err
+	}
+	clear(r.outChanges)
+	if r.outSnapshot != nil {
+		if err := r.store.insertSnapshot(ctx, r.outSnapshot.window, r.outSnapshot.state); err != nil {
+			return err
+		}
+		r.outSnapshot = nil
+	}
+	if !r.needPublish {
+		return nil
+	}
+	if err := r.publish(ctx); err != nil {
+		return err
+	}
+	r.needPublish = false
+	return nil
+}
+
+// goLive makes id a canonical pattern of its own again when an earlier
+// change pointed it elsewhere.
+func (r *reconciler) goLive(id uint64) {
+	r.canonIDs[id] = struct{}{}
+	old, ok := r.forward[id]
+	if !ok {
+		return
+	}
+	r.removeReverse(old, id)
+	delete(r.forward, id)
+	r.outChanges[id] = changeRow{from: id, to: id, kind: kindCanonical}
+}
+
+// link points from, and every ID already pointing at from, to the pattern
+// to resolves to, so every chain stays one hop long.
+func (r *reconciler) link(from, to uint64, kind string) {
+	to = r.resolve(to)
+	if from == to {
+		return
+	}
+	r.setForward(from, to)
+	r.outChanges[from] = changeRow{from: from, to: to, kind: kind}
+	moved := r.reverse[from]
+	delete(r.reverse, from)
+	for _, k := range moved {
+		r.forward[k] = to
+		r.outChanges[k] = changeRow{from: k, to: to, kind: kindCanonical}
+	}
+	r.reverse[to] = append(r.reverse[to], moved...)
+}
+
+func (r *reconciler) setForward(from, to uint64) {
+	if old, ok := r.forward[from]; ok {
+		r.removeReverse(old, from)
+	}
+	r.forward[from] = to
+	r.reverse[to] = append(r.reverse[to], from)
+}
+
+func (r *reconciler) removeReverse(to, from uint64) {
+	ids := r.reverse[to]
+	for i, id := range ids {
+		if id == from {
+			ids[i] = ids[len(ids)-1]
+			ids = ids[:len(ids)-1]
+			break
+		}
+	}
+	if len(ids) == 0 {
+		delete(r.reverse, to)
+		return
+	}
+	r.reverse[to] = ids
+}
+
+func (r *reconciler) resolve(id uint64) uint64 {
+	if to, ok := r.forward[id]; ok {
+		return to
+	}
+	return id
+}
+
+// publish swaps in a copy of the canonical miner and a local miner made of
+// the canonical patterns plus this collector's records of open windows.
+func (r *reconciler) publish(ctx context.Context) error {
+	state, err := r.canon.State()
+	if err != nil {
+		return err
+	}
+	canon, err := r.newMiner()
+	if err != nil {
+		return err
+	}
+	if err := canon.LoadState(state); err != nil {
+		return err
+	}
+	local, err := r.newMiner()
+	if err != nil {
+		return err
+	}
+	if err := local.LoadState(state); err != nil {
+		return err
+	}
+	own, err := r.store.ownRecords(ctx, r.instance, r.canonWindow)
+	if err != nil {
+		return err
+	}
+	for _, line := range own {
+		local.Process(line)
+	}
+	r.mu.Lock()
+	for _, rec := range r.pending {
+		local.Process(rec.line)
+	}
+	r.miners.Store(&miners{canon: canon, local: local})
+	r.mu.Unlock()
+	return nil
+}
+
+// release maps the held lines whose records are all in closed windows to
+// the canonical pattern they match, or else to their resolved provisional
+// pattern.
+func (r *reconciler) release(ctx context.Context) error {
+	canon := r.miners.Load().canon
+	r.mu.Lock()
+	var out []heldLine
+	keep := r.held[:0]
+	for _, h := range r.held {
+		if b, ok := r.bounds[h.seq]; ok && b <= r.canonWindow {
+			out = append(out, h)
+		} else {
+			keep = append(keep, h)
+		}
+	}
+	r.held = keep
+	r.mu.Unlock()
+	rows := make([]mapRow, len(out))
+	for i, h := range out {
+		id := r.resolve(h.provID)
+		if p, ok := canon.Match(h.line); ok {
+			id = p.ID
+		}
+		rows[i] = mapRow{bucket: h.bucket, logID: h.logID, patternID: id}
+	}
+	if err := r.store.insertMap(ctx, rows); err != nil {
+		r.mu.Lock()
+		r.held = append(out, r.held...)
+		r.mu.Unlock()
+		return err
+	}
+	for seq, b := range r.bounds {
+		if b <= r.canonWindow {
+			delete(r.bounds, seq)
+		}
+	}
+	return nil
+}
+
+// writeBucketPatterns writes every canonical pattern once per 30-minute bucket.
+func (r *reconciler) writeBucketPatterns(ctx context.Context, now time.Time) error {
+	b := bucket(now.Unix())
+	if b == r.lastBucket {
+		return nil
+	}
+	patterns := r.miners.Load().canon.Patterns()
+	rows := make([]patternRow, len(patterns))
+	for i, p := range patterns {
+		rows[i] = patternRow{bucket: b, id: p.ID, template: p.Template}
+	}
+	if err := r.store.insertPatterns(ctx, rows); err != nil {
+		return err
+	}
+	r.lastBucket = b
+	return nil
+}
+
+func bucket(unixSeconds int64) uint64 {
+	return uint64(unixSeconds / bucketSeconds * bucketSeconds)
+}
+
+func formatID(id uint64) string {
+	return strconv.FormatUint(id, 10)
+}
+
+func logID(lr plog.LogRecord, ts time.Time) (string, error) {
+	attrs := lr.Attributes()
+	if v, ok := attrs.Get(constants.LogIDAttributeKey); ok && v.Str() != "" {
+		return v.Str(), nil
+	}
+	id, err := ksuid.NewRandomWithTime(ts)
+	if err != nil {
+		return "", err
+	}
+	attrs.PutStr(constants.LogIDAttributeKey, id.String())
+	return id.String(), nil
+}
+
+func recordTime(lr plog.LogRecord, now time.Time) time.Time {
+	for _, ts := range []pcommon.Timestamp{lr.Timestamp(), lr.ObservedTimestamp()} {
+		if ts != 0 {
+			return ts.AsTime()
+		}
+	}
+	return now
+}
+
+func message(body pcommon.Value) string {
+	switch body.Type() {
+	case pcommon.ValueTypeStr:
+		return body.Str()
+	case pcommon.ValueTypeMap:
+		if v, ok := body.Map().Get("message"); ok {
+			return v.AsString()
+		}
+	}
+	return body.AsString()
+}
