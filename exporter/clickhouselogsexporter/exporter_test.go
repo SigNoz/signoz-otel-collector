@@ -20,6 +20,7 @@ import (
 	"github.com/goccy/go-json"
 	"github.com/google/uuid"
 	"github.com/jellydator/ttlcache/v3"
+	"github.com/segmentio/ksuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opencensus.io/stats/view"
@@ -492,6 +493,53 @@ func TestAttributesToMapSkipsOriginalBodyAttribute(t *testing.T) {
 		_, exists := m.StringData[constants.OriginalBodyAttributeKey]
 		require.False(t, exists)
 		require.Equal(t, "value", m.StringData["regular"])
+	}
+}
+
+func TestAttributesToMapSkipsLogIDAttribute(t *testing.T) {
+	attrs := pcommon.NewMap()
+	attrs.PutStr("service", "api")
+	attrs.PutStr(constants.LogIDAttributeKey, "2hQnVYqTH8n0ixBGRIr8MGbGTDf")
+
+	for _, forceStringValues := range []bool{true, false} {
+		m := attributesToMap(attrs, forceStringValues)
+		_, exists := m.StringData[constants.LogIDAttributeKey]
+		assert.False(t, exists)
+		assert.Equal(t, "api", m.StringData["service"])
+	}
+}
+
+func TestLogID(t *testing.T) {
+	ts := time.Date(2026, 7, 8, 9, 10, 11, 0, time.UTC)
+
+	testCases := []struct {
+		name       string
+		existing   any
+		expectedID string
+	}{
+		{name: "ExistingID_Used", existing: "2hQnVYqTH8n0ixBGRIr8MGbGTDf", expectedID: "2hQnVYqTH8n0ixBGRIr8MGbGTDf"},
+		{name: "NoID_Generated"},
+		{name: "EmptyID_Generated", existing: ""},
+		{name: "NonStringID_Generated", existing: int64(12)},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			record := plog.NewLogRecord()
+			if testCase.existing != nil {
+				require.NoError(t, record.Attributes().PutEmpty(constants.LogIDAttributeKey).FromRaw(testCase.existing))
+			}
+
+			id, err := logID(record, uint64(ts.UnixNano()))
+			require.NoError(t, err)
+
+			if testCase.expectedID != "" {
+				assert.Equal(t, testCase.expectedID, id)
+				return
+			}
+			parsed, err := ksuid.Parse(id)
+			require.NoError(t, err)
+			assert.Equal(t, ts, parsed.Time().UTC())
+		})
 	}
 }
 
