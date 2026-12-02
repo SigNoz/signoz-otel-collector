@@ -22,6 +22,7 @@ type Meter[T ptrace.Traces | pmetric.Metrics | plog.Logs, V ptrace.ResourceSpans
 // Sizer is an interface that calculates the size of different of map[string]any
 type Sizer interface {
 	SizeOfMapStringAny(map[string]any) int
+	SizeOfSanitizedMap(pcommon.Map) int
 	SizeOfFlatPcommonMapInMapStringString(pcommon.Map) int
 	SizeOfInt(int) int
 	SizeOfFloat64(float64) int
