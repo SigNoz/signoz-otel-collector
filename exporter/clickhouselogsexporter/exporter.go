@@ -610,15 +610,19 @@ func (e *clickhouseLogsExporter) pushToClickhouse(ctx context.Context, ld plog.L
 					rec.severityNum,
 					rec.body,
 				}
+				attributesString, attributesNumber, attributesBool, resourcesString := rec.attrsMap.StringData, rec.attrsMap.NumberData, rec.attrsMap.BoolData, rec.resourceMap.StringData
+				if !e.cfg.MapColumnsEnabled {
+					attributesString, attributesNumber, attributesBool, resourcesString = nil, nil, nil, nil
+				}
 				args = append(args,
 					rec.bodyJSON,
 					rec.bodyJSONPromoted,
-					rec.attrsMap.StringData,
-					rec.attrsMap.NumberData,
-					rec.attrsMap.BoolData,
+					attributesString,
+					attributesNumber,
+					attributesBool,
 					rec.attributesJSON,
 					rec.attributesJSONPromoted,
-					rec.resourceMap.StringData,
+					resourcesString,
 					rec.resourceMap.StringData,
 					rec.scopeName,
 					rec.scopeVersion,
