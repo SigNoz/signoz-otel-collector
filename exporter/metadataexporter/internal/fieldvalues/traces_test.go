@@ -2,6 +2,7 @@ package fieldvalues
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -96,4 +97,45 @@ func TestTracesCalculatedFields(t *testing.T) {
 		"is_remote":            "is_remote=yes",
 		"has_error":            "has_error=false",
 	}, got, "the span fields that the traces exporter derives, with the same names")
+}
+
+func TestTracesResourceMapHasTheStoredNames(t *testing.T) {
+	e, w := newTestExporter(t, testConfig(), pipeline.SignalTraces)
+	td := spansOf(map[string]any{"exception.type": "Timeout"})
+	require.NoError(t, td.ResourceSpans().At(0).Resource().Attributes().FromRaw(map[string]any{
+		"service.name": "checkout",
+		"deployment": map[string]any{
+			"tier":     "canary",
+			"replicas": int64(1234567),
+			"canary":   true,
+			"zones":    []any{"a", "b"},
+			"owner":    map[string]any{"team": "payments"},
+		},
+	}))
+	require.NoError(t, e.WriteTraces(context.Background(), td))
+
+	assert.Equal(t, []string{
+		"deployment.canary=true",
+		"deployment.owner.team=payments",
+		"deployment.replicas=1.234567e+06",
+		"deployment.tier=canary",
+		"deployment.zones.0=a",
+		"deployment.zones.1=b",
+		"service.name=checkout",
+	}, resourceRows(w.take()))
+	var keys []string
+	for _, k := range w.takeKeys(e) {
+		if strings.HasPrefix(k, "resource ") {
+			keys = append(keys, k)
+		}
+	}
+	assert.Equal(t, []string{
+		"resource deployment.canary string",
+		"resource deployment.owner.team string",
+		"resource deployment.replicas string",
+		"resource deployment.tier string",
+		"resource deployment.zones.0 string",
+		"resource deployment.zones.1 string",
+		"resource service.name string",
+	}, keys)
 }
