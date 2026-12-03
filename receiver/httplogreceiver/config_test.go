@@ -1,10 +1,9 @@
 package httplogreceiver
 
 import (
-	"time"
-
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/SigNoz/signoz-otel-collector/receiver/httplogreceiver/internal/metadata"
 	"github.com/stretchr/testify/assert"
