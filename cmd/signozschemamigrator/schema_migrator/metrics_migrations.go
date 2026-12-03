@@ -2330,4 +2330,71 @@ var MetricsMigrations = []SchemaMigrationRecord{
 		},
 		DownItems: []Operation{},
 	},
+	{
+		MigrationID: 1013,
+		UpItems: []Operation{
+			AlterTableAddColumn{
+				Database: "signoz_metrics",
+				Table:    "samples_v4_buffer",
+				Column:   Column{Name: "__meter_fingerprint", Type: ColumnTypeUInt64, Codec: "ZSTD(1)", Default: "0"},
+			},
+			AlterTableAddColumn{
+				Database: "signoz_metrics",
+				Table:    "distributed_samples_v4_buffer",
+				Column:   Column{Name: "__meter_fingerprint", Type: ColumnTypeUInt64, Default: "0"},
+			},
+			AlterTableAddColumn{
+				Database: "signoz_metrics",
+				Table:    "time_series_v4_buffer",
+				Column:   Column{Name: "__meter_fingerprint", Type: ColumnTypeUInt64, Codec: "ZSTD(1)", Default: "0"},
+			},
+			AlterTableAddColumn{
+				Database: "signoz_metrics",
+				Table:    "time_series_v4_buffer",
+				Column:   Column{Name: "__meter_dimensions", Type: ColumnTypeString, Codec: "ZSTD(1)", Default: "''"},
+			},
+			AlterTableAddColumn{
+				Database: "signoz_metrics",
+				Table:    "distributed_time_series_v4_buffer",
+				Column:   Column{Name: "__meter_fingerprint", Type: ColumnTypeUInt64, Default: "0"},
+			},
+			AlterTableAddColumn{
+				Database: "signoz_metrics",
+				Table:    "distributed_time_series_v4_buffer",
+				Column:   Column{Name: "__meter_dimensions", Type: ColumnTypeString, Default: "''"},
+			},
+		},
+		DownItems: []Operation{
+			AlterTableDropColumn{
+				Database: "signoz_metrics",
+				Table:    "distributed_time_series_v4_buffer",
+				Column:   Column{Name: "__meter_dimensions"},
+			},
+			AlterTableDropColumn{
+				Database: "signoz_metrics",
+				Table:    "distributed_time_series_v4_buffer",
+				Column:   Column{Name: "__meter_fingerprint"},
+			},
+			AlterTableDropColumn{
+				Database: "signoz_metrics",
+				Table:    "time_series_v4_buffer",
+				Column:   Column{Name: "__meter_dimensions"},
+			},
+			AlterTableDropColumn{
+				Database: "signoz_metrics",
+				Table:    "time_series_v4_buffer",
+				Column:   Column{Name: "__meter_fingerprint"},
+			},
+			AlterTableDropColumn{
+				Database: "signoz_metrics",
+				Table:    "distributed_samples_v4_buffer",
+				Column:   Column{Name: "__meter_fingerprint"},
+			},
+			AlterTableDropColumn{
+				Database: "signoz_metrics",
+				Table:    "samples_v4_buffer",
+				Column:   Column{Name: "__meter_fingerprint"},
+			},
+		},
+	},
 }
