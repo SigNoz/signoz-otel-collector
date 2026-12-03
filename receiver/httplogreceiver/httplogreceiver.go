@@ -41,6 +41,8 @@ func NewFactory() receiver.Factory {
 func createDefaultConfig() component.Config {
 	serverConfig := confighttp.NewDefaultServerConfig()
 	serverConfig.NetAddr.Endpoint = defaultEndpoint
+	serverConfig.ReadHeaderTimeout = defaultServerTimeout
+	serverConfig.WriteTimeout = defaultServerTimeout
 	keepalive := confighttp.NewDefaultKeepaliveServerConfig()
 	keepalive.IdleTimeout = defaultIdleTimeout
 	serverConfig.Keepalive = configoptional.Some(keepalive)
@@ -144,11 +146,6 @@ func (r *httplogreceiver) Start(ctx context.Context, host component.Host) error 
 	if err != nil {
 		return err
 	}
-
-	// TODO: Evaluate what properties should be configurable, for now
-	//		set some hard-coded values.
-	r.server.ReadHeaderTimeout = defaultServerTimeout
-	r.server.WriteTimeout = defaultServerTimeout
 
 	r.shutdownWG.Add(1)
 	go func() {
