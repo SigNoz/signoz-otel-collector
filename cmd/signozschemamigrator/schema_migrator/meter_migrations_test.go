@@ -20,6 +20,7 @@ func TestMeterMigrationsExactNature(t *testing.T) {
 			MeterMigrations[2],
 			MeterMigrations[3],
 			MeterMigrations[4],
+			MeterMigrations[6],
 		},
 		[]SchemaMigrationRecord{
 			MeterMigrations[5],
