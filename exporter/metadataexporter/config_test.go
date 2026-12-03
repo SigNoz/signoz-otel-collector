@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/to"
+	"github.com/SigNoz/signoz-otel-collector/exporter/metadataexporter/internal/fieldvalues"
 	"github.com/SigNoz/signoz-otel-collector/exporter/metadataexporter/internal/metadata"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -80,6 +81,11 @@ func TestLoadConfig(t *testing.T) {
 					MaxArrayElementsAllowed: to.Ptr(defaultJSONMaxArrayElementsAllowed),
 					MaxKeysAtLevel:          to.Ptr(100),
 				},
+				FieldValues: fieldvalues.Config{
+					Enabled:                true,
+					Source:                 "audit",
+					AsyncInsertBusyTimeout: 2 * time.Second,
+				},
 			},
 		},
 	}
@@ -97,4 +103,10 @@ func TestLoadConfig(t *testing.T) {
 			assert.Equal(t, tt.expected, cfg)
 		})
 	}
+}
+
+func TestFieldValuesConfigValidate(t *testing.T) {
+	cfg := createDefaultConfig().(*Config)
+	cfg.FieldValues.AsyncInsertBusyTimeout = -time.Second
+	assert.ErrorContains(t, xconfmap.Validate(cfg), "async_insert_busy_timeout must be at least 0")
 }

@@ -18,3 +18,7 @@ metadataexporter:
   json:
     max_keys_at_level: 100
     enabled: true
+  field_values:
+    enabled: true
+    source: audit
+    async_insert_busy_timeout: 2s
