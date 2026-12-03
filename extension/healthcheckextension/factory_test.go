@@ -6,12 +6,14 @@ package healthcheckextension
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/collector/component/componenttest"
 	"go.opentelemetry.io/collector/config/confighttp"
 	"go.opentelemetry.io/collector/config/confignet"
+	"go.opentelemetry.io/collector/config/configoptional"
 	"go.opentelemetry.io/collector/extension/extensiontest"
 
 	"github.com/SigNoz/signoz-otel-collector/extension/healthcheckextension/internal/metadata"
@@ -26,6 +28,9 @@ func TestFactory_CreateDefaultConfig(t *testing.T) {
 				Endpoint:  "0.0.0.0:13133",
 				Transport: "tcp",
 			},
+			ReadHeaderTimeout: time.Minute,
+			WriteTimeout:      30 * time.Second,
+			Keepalive:         configoptional.Some(confighttp.NewDefaultKeepaliveServerConfig()),
 		},
 		CheckCollectorPipeline: defaultCheckCollectorPipelineSettings(),
 		Path:                   "/",

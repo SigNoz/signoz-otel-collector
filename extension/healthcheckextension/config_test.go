@@ -6,6 +6,7 @@ package healthcheckextension
 import (
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -40,6 +41,9 @@ func TestLoadConfig(t *testing.T) {
 						Endpoint:  "localhost:13",
 						Transport: "tcp",
 					},
+					ReadHeaderTimeout: time.Minute,
+					WriteTimeout:      30 * time.Second,
+					Keepalive:         configoptional.Some(confighttp.NewDefaultKeepaliveServerConfig()),
 					TLS: configoptional.Some(configtls.ServerConfig{
 						Config: configtls.Config{
 							CAFile:   "/path/to/ca",
