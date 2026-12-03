@@ -323,6 +323,60 @@ func (c CreateRefreshableMaterializedViewOperation) ToSQL() string {
 	return sql.String()
 }
 
+// CreateViewOperation represents a CREATE VIEW statement: a saved query that
+// runs on every read. The query may take parameters ({name:Type}).
+type CreateViewOperation struct {
+	cluster  string
+	Database string
+	ViewName string
+	Query    string
+}
+
+// OnCluster specifies the cluster on which the operation should be performed.
+func (c CreateViewOperation) OnCluster(cluster string) Operation {
+	c.cluster = cluster
+	return &c
+}
+
+func (c CreateViewOperation) WithReplication() Operation {
+	return &c
+}
+
+func (c CreateViewOperation) ShouldWaitForDistributionQueue() (bool, string, string) {
+	return false, c.Database, c.ViewName
+}
+
+func (c CreateViewOperation) IsMutation() bool {
+	return false
+}
+
+func (c CreateViewOperation) IsIdempotent() bool {
+	return true
+}
+
+func (c CreateViewOperation) IsLightweight() bool {
+	return true
+}
+
+func (c CreateViewOperation) ForceMigrate() bool {
+	return false
+}
+
+func (c CreateViewOperation) ToSQL() string {
+	var sql strings.Builder
+	sql.WriteString("CREATE VIEW IF NOT EXISTS ")
+	sql.WriteString(c.Database)
+	sql.WriteString(".")
+	sql.WriteString(c.ViewName)
+	if c.cluster != "" {
+		sql.WriteString(" ON CLUSTER ")
+		sql.WriteString(c.cluster)
+	}
+	sql.WriteString(" AS ")
+	sql.WriteString(c.Query)
+	return sql.String()
+}
+
 // ModifyQueryMaterializedViewOperation is used to represent the ALTER TABLE ... MODIFY QUERY statement in the SQL.
 type ModifyQueryMaterializedViewOperation struct {
 	cluster  string

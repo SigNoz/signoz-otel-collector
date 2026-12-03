@@ -255,6 +255,42 @@ func TestCreateMaterializedView(t *testing.T) {
 	}
 }
 
+func TestCreateView(t *testing.T) {
+	testCases := []struct {
+		name string
+		op   Operation
+		want string
+	}{
+		{
+			name: "create-view",
+			op: CreateViewOperation{
+				Database: "db",
+				ViewName: "view",
+				Query:    "SELECT id FROM db.table WHERE ts >= {start:Int64}",
+			},
+			want: "CREATE VIEW IF NOT EXISTS db.view AS SELECT id FROM db.table WHERE ts >= {start:Int64}",
+		},
+		{
+			name: "create-view-on-cluster",
+			op: CreateViewOperation{
+				Database: "db",
+				ViewName: "view",
+				Query:    "SELECT id FROM db.table",
+			}.OnCluster("cluster"),
+			want: "CREATE VIEW IF NOT EXISTS db.view ON CLUSTER cluster AS SELECT id FROM db.table",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.want, tc.op.ToSQL())
+			require.False(t, tc.op.IsMutation())
+			require.True(t, tc.op.IsIdempotent())
+			require.True(t, tc.op.IsLightweight())
+		})
+	}
+}
+
 func TestModifyQueryMaterializedView(t *testing.T) {
 	testCases := []struct {
 		name string
