@@ -311,3 +311,23 @@ func TestCreateTraceExporter(t *testing.T) {
 		})
 	}
 }
+
+func TestLogsExporterDeclaresItMutatesData(t *testing.T) {
+	f := NewFactory()
+	cfg := applyConfigOption(func(conf *Config) {
+		conf.Metadata.Full = false
+		conf.Brokers = []string{"invalid:9092"}
+		conf.ProtocolVersion = "2.0.0"
+	})
+
+	exp, err := f.CreateLogs(context.Background(), exportertest.NewNopSettings(metadata.Type), cfg)
+	assert.NoError(t, err)
+	t.Cleanup(func() {
+		assert.NoError(t, exp.Shutdown(context.Background()))
+	})
+
+	// logsDataPusher turns map and bytes bodies into strings in the logs it was
+	// given. Without this flag the fanout shares those logs with the other
+	// exporters of the pipeline.
+	assert.True(t, exp.Capabilities().MutatesData)
+}

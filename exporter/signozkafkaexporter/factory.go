@@ -201,7 +201,9 @@ func (f *kafkaExporterFactory) createLogsExporter(
 		set,
 		&oCfg,
 		exp.logsDataPusher,
-		exporterhelper.WithCapabilities(consumer.Capabilities{MutatesData: false}),
+		// logsDataPusher rewrites non string bodies in place, so the fanout
+		// has to hand this exporter its own copy of the logs.
+		exporterhelper.WithCapabilities(consumer.Capabilities{MutatesData: true}),
 		// Disable exporterhelper Timeout, because we cannot pass a Context to the Producer,
 		// and will rely on the sarama Producer Timeout logic.
 		exporterhelper.WithTimeout(exporterhelper.TimeoutConfig{Timeout: 0}),
