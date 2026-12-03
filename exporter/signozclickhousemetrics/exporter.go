@@ -50,8 +50,8 @@ var (
 	metadataSQLTmpl   = "INSERT INTO %s.%s (temporality, metric_name, description, unit, type, is_monotonic, attr_name, attr_type, attr_datatype, attr_string_value, first_reported_unix_milli, last_reported_unix_milli) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
 
 	// buffer table variants used when reduction is enabled
-	bufferSamplesSQLTmpl    = "INSERT INTO %s.%s (env, temporality, metric_name, fingerprint, reduced_fingerprint, is_monotonic, unix_milli, value, flags, inserted_at_unix_milli) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
-	bufferTimeSeriesSQLTmpl = "INSERT INTO %s.%s (env, temporality, metric_name, description, unit, type, is_monotonic, fingerprint, reduced_fingerprint, is_reduced, unix_milli, labels, attrs, scope_attrs, resource_attrs, __normalized, inserted_at_unix_milli) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+	bufferSamplesSQLTmpl    = "INSERT INTO %s.%s (env, temporality, metric_name, fingerprint, reduced_fingerprint, is_monotonic, unix_milli, value, flags, inserted_at_unix_milli, __meter_fingerprint) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+	bufferTimeSeriesSQLTmpl = "INSERT INTO %s.%s (env, temporality, metric_name, description, unit, type, is_monotonic, fingerprint, reduced_fingerprint, is_reduced, unix_milli, labels, attrs, scope_attrs, resource_attrs, __normalized, inserted_at_unix_milli, __meter_fingerprint, __meter_dimensions) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
 )
 
 const NanDetectedErrMsg = "NaN detected in data point, skipping entire data point"
@@ -71,6 +71,8 @@ type clickhouseMetricsExporter struct {
 	samplesSQL    string
 	timeSeriesSQL string
 	metadataSQL   string
+
+	meterDimensionNames []string
 
 	processMetricsDuration metricapi.Float64Histogram
 	exportMetricsDuration  metricapi.Float64Histogram
@@ -101,6 +103,8 @@ type sample struct {
 	unixMilli          int64
 	value              float64
 	flags              uint32
+	// meterFingerprint is set on samples of a reduced series; 0 otherwise.
+	meterFingerprint uint64
 }
 
 // ts maps to the time_series_v4 schema; reducedFingerprint and isReduced are
@@ -125,6 +129,9 @@ type ts struct {
 	attrs              map[string]string
 	scopeAttrs         map[string]string
 	resourceAttrs      map[string]string
+	// meterFingerprint and meterDimensions are set on the reduced series row only.
+	meterFingerprint uint64
+	meterDimensions  string
 }
 
 // timeSeriesID packs a fingerprint and its reduced flag into key. A series whose
@@ -256,6 +263,9 @@ func NewClickHouseExporter(opts ...ExporterOption) (*clickhouseMetricsExporter, 
 	chExporter.samplesSQL = fmt.Sprintf(samplesSQLTmpl, chExporter.cfg.Database, chExporter.cfg.SamplesTable)
 	chExporter.timeSeriesSQL = fmt.Sprintf(timeSeriesSQLTmpl, chExporter.cfg.Database, chExporter.cfg.TimeSeriesTable)
 	chExporter.metadataSQL = fmt.Sprintf(metadataSQLTmpl, chExporter.cfg.Database, chExporter.cfg.MetadataTable)
+	for _, dimension := range chExporter.cfg.MeterDimensions {
+		chExporter.meterDimensionNames = append(chExporter.meterDimensionNames, dimension.Name)
+	}
 
 	var err error
 	chExporter.processMetricsDuration, err = chExporter.meter.Float64Histogram(
@@ -380,6 +390,7 @@ func (c *clickhouseMetricsExporter) processGauge(batch *batch, metric pmetric.Me
 			metricName:         name,
 			fingerprint:        fingerprint.HashWithName(name),
 			reducedFingerprint: reduced.fingerprintOrZero(),
+			meterFingerprint:   reduced.meterFingerprintOrZero(),
 			isMonotonic:        isMonotonic,
 			unixMilli:          unixMilli,
 			value:              value,
@@ -452,6 +463,7 @@ func (c *clickhouseMetricsExporter) processSum(batch *batch, metric pmetric.Metr
 			metricName:         name,
 			fingerprint:        fingerprint.HashWithName(name),
 			reducedFingerprint: reduced.fingerprintOrZero(),
+			meterFingerprint:   reduced.meterFingerprintOrZero(),
 			isMonotonic:        isMonotonic,
 			unixMilli:          unixMilli,
 			value:              value,
@@ -533,6 +545,7 @@ func (c *clickhouseMetricsExporter) processHistogram(b *batch, metric pmetric.Me
 			metricName:         name + suffix,
 			fingerprint:        fingerprint.HashWithName(name + suffix),
 			reducedFingerprint: reduced.fingerprintOrZero(),
+			meterFingerprint:   reduced.meterFingerprintOrZero(),
 			isMonotonic:        sampleIsMonotonic,
 			unixMilli:          unixMilli,
 			value:              value,
@@ -576,6 +589,7 @@ func (c *clickhouseMetricsExporter) processHistogram(b *batch, metric pmetric.Me
 				metricName:         name + suffix,
 				fingerprint:        fingerprint.HashWithName(name + suffix),
 				reducedFingerprint: reduced.fingerprintOrZero(),
+				meterFingerprint:   reduced.meterFingerprintOrZero(),
 				isMonotonic:        isMonotonic,
 				unixMilli:          unixMilli,
 				value:              float64(cumulativeCount),
@@ -609,6 +623,7 @@ func (c *clickhouseMetricsExporter) processHistogram(b *batch, metric pmetric.Me
 			metricName:         name + suffix,
 			fingerprint:        fingerprint.HashWithName(name + suffix),
 			reducedFingerprint: reduced.fingerprintOrZero(),
+			meterFingerprint:   reduced.meterFingerprintOrZero(),
 			isMonotonic:        isMonotonic,
 			unixMilli:          unixMilli,
 			value:              float64(dp.Count()),
@@ -722,6 +737,7 @@ func (c *clickhouseMetricsExporter) processSummary(b *batch, metric pmetric.Metr
 			metricName:         name + suffix,
 			fingerprint:        fingerprint.HashWithName(name + suffix),
 			reducedFingerprint: reduced.fingerprintOrZero(),
+			meterFingerprint:   reduced.meterFingerprintOrZero(),
 			isMonotonic:        isMonotonic,
 			unixMilli:          unixMilli,
 			value:              value,
@@ -764,6 +780,7 @@ func (c *clickhouseMetricsExporter) processSummary(b *batch, metric pmetric.Metr
 				metricName:         name + suffix,
 				fingerprint:        fingerprint.HashWithName(name + suffix),
 				reducedFingerprint: reduced.fingerprintOrZero(),
+				meterFingerprint:   reduced.meterFingerprintOrZero(),
 				isMonotonic:        quantileIsMonotonic,
 				unixMilli:          unixMilli,
 				value:              quantileValue,
@@ -1110,6 +1127,7 @@ func (c *clickhouseMetricsExporter) writeBatch(ctx context.Context, batch *batch
 					sample.value,
 					sample.flags,
 					time.Now().UnixMilli(),
+					sample.meterFingerprint,
 				)
 			} else {
 				err = statement.Append(
@@ -1262,6 +1280,8 @@ func (c *clickhouseMetricsExporter) appendTimeSeriesRow(statement driver.Batch, 
 			row.resourceAttrs,
 			false,
 			insertedAt,
+			row.meterFingerprint,
+			row.meterDimensions,
 		)
 	}
 	return statement.Append(
