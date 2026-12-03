@@ -1,6 +1,8 @@
 package httplogreceiver
 
 import (
+	"time"
+
 	"path/filepath"
 	"testing"
 
@@ -38,9 +40,9 @@ func TestLoadConfig(t *testing.T) {
 						Endpoint:  "localhost:54321",
 						Transport: "tcp",
 					},
-					ReadHeaderTimeout: defaultServerTimeout,
-					WriteTimeout:      defaultServerTimeout,
-					Keepalive:         configoptional.Some(confighttp.KeepaliveServerConfig{IdleTimeout: defaultIdleTimeout}),
+					ReadHeaderTimeout: time.Minute,
+					WriteTimeout:      30 * time.Second,
+					Keepalive:         configoptional.Some(confighttp.NewDefaultKeepaliveServerConfig()),
 				},
 			},
 		},
@@ -52,9 +54,9 @@ func TestLoadConfig(t *testing.T) {
 						Endpoint:  ":54321",
 						Transport: "tcp",
 					},
-					ReadHeaderTimeout: defaultServerTimeout,
-					WriteTimeout:      defaultServerTimeout,
-					Keepalive:         configoptional.Some(confighttp.KeepaliveServerConfig{IdleTimeout: defaultIdleTimeout}),
+					ReadHeaderTimeout: time.Minute,
+					WriteTimeout:      30 * time.Second,
+					Keepalive:         configoptional.Some(confighttp.NewDefaultKeepaliveServerConfig()),
 					TLS: configoptional.Some(configtls.ServerConfig{
 						Config: configtls.Config{
 							CertFile: "/test.crt",
@@ -72,9 +74,9 @@ func TestLoadConfig(t *testing.T) {
 						Endpoint:  ":54321",
 						Transport: "tcp",
 					},
-					ReadHeaderTimeout: defaultServerTimeout,
-					WriteTimeout:      defaultServerTimeout,
-					Keepalive:         configoptional.Some(confighttp.KeepaliveServerConfig{IdleTimeout: defaultIdleTimeout}),
+					ReadHeaderTimeout: time.Minute,
+					WriteTimeout:      30 * time.Second,
+					Keepalive:         configoptional.Some(confighttp.NewDefaultKeepaliveServerConfig()),
 				},
 				Source: "heroku",
 			},
@@ -87,9 +89,9 @@ func TestLoadConfig(t *testing.T) {
 						Endpoint:  ":54321",
 						Transport: "tcp",
 					},
-					ReadHeaderTimeout: defaultServerTimeout,
-					WriteTimeout:      defaultServerTimeout,
-					Keepalive:         configoptional.Some(confighttp.KeepaliveServerConfig{IdleTimeout: defaultIdleTimeout}),
+					ReadHeaderTimeout: time.Minute,
+					WriteTimeout:      30 * time.Second,
+					Keepalive:         configoptional.Some(confighttp.NewDefaultKeepaliveServerConfig()),
 				},
 				Source: "google",
 			},
@@ -102,9 +104,9 @@ func TestLoadConfig(t *testing.T) {
 						Endpoint:  ":54321",
 						Transport: "tcp",
 					},
-					ReadHeaderTimeout: defaultServerTimeout,
-					WriteTimeout:      defaultServerTimeout,
-					Keepalive:         configoptional.Some(confighttp.KeepaliveServerConfig{IdleTimeout: defaultIdleTimeout}),
+					ReadHeaderTimeout: time.Minute,
+					WriteTimeout:      30 * time.Second,
+					Keepalive:         configoptional.Some(confighttp.NewDefaultKeepaliveServerConfig()),
 				},
 				Source: "json",
 			},

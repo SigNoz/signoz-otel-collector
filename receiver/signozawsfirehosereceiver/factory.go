@@ -7,11 +7,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"time"
 
 	"go.opentelemetry.io/collector/component"
 	"go.opentelemetry.io/collector/config/confighttp"
-	"go.opentelemetry.io/collector/config/configoptional"
 	"go.opentelemetry.io/collector/consumer"
 	"go.opentelemetry.io/collector/receiver"
 	"go.uber.org/zap"
@@ -26,10 +24,6 @@ import (
 const (
 	defaultEndpoint = "0.0.0.0:4433"
 	defaultPort     = 4433
-
-	// Outlasts load balancer keep-alives (GCP: 600s), so the server never closes
-	// a connection the load balancer is about to reuse.
-	defaultIdleTimeout = 620 * time.Second
 )
 
 var (
@@ -84,9 +78,6 @@ func defaultLogsUnmarshalers(logger *zap.Logger) map[string]unmarshaler.LogsUnma
 func createDefaultConfig() component.Config {
 	serverConfig := confighttp.NewDefaultServerConfig()
 	serverConfig.NetAddr.Endpoint = fmt.Sprintf("0.0.0.0:%d", defaultPort)
-	keepalive := confighttp.NewDefaultKeepaliveServerConfig()
-	keepalive.IdleTimeout = defaultIdleTimeout
-	serverConfig.Keepalive = configoptional.Some(keepalive)
 
 	return &Config{
 		ServerConfig: serverConfig,

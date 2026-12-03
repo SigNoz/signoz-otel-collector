@@ -52,7 +52,7 @@ func TestLoadConfig(t *testing.T) {
 						},
 						ReadHeaderTimeout: time.Minute,
 						WriteTimeout:      30 * time.Second,
-						Keepalive:         configoptional.Some(confighttp.KeepaliveServerConfig{IdleTimeout: defaultIdleTimeout}),
+						Keepalive:         configoptional.Some(confighttp.NewDefaultKeepaliveServerConfig()),
 						TLS: configoptional.Some(configtls.ServerConfig{
 							Config: configtls.Config{
 								CertFile: "server.crt",
