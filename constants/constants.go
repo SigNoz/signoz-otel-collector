@@ -9,6 +9,7 @@ const (
 
 	SignozInternalAttrPrefix = "signoz.__internal__."
 	OriginalBodyAttributeKey = SignozInternalAttrPrefix + "original_body"
+	LogIDAttributeKey        = SignozInternalAttrPrefix + "log_id"
 
 	SignozMetadataDB             = "signoz_metadata"
 	DistTableColumnEvolution     = SignozMetadataDB + ".distributed_column_evolution_metadata"

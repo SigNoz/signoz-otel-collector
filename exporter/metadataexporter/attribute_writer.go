@@ -68,7 +68,7 @@ func (w *attributeMetadataWriter) Process(ctx context.Context, ld plog.Logs) err
 				logRecordAttrs := make(map[string]any, logRecord.Attributes().Len())
 
 				logRecord.Attributes().Range(func(attrKey string, v pcommon.Value) bool {
-					if attrKey == constants.OriginalBodyAttributeKey {
+					if attrKey == constants.OriginalBodyAttributeKey || attrKey == constants.LogIDAttributeKey {
 						return true
 					}
 					if w.shouldSkipFromDB(ctx, attrKey, pipeline.SignalLogs.String()) {
