@@ -284,8 +284,13 @@ func (b *batch) decide(p *pair, resource bool, metricNameHash uint64, metricName
 		return modeSkip
 	}
 	limit := int(b.limits.MaxRecordFieldValues)
-	if resource {
+	switch {
+	case resource:
 		limit = int(b.limits.MaxResourceFieldValues)
+	case b.metrics:
+		limit = int(b.limits.MaxMetricLabelValues)
+	case p.ctx == contextSpan || p.ctx == contextLog:
+		limit = int(b.limits.MaxTopLevelFieldValues)
 	}
 
 	passing := false
@@ -323,7 +328,7 @@ func (b *batch) decide(p *pair, resource bool, metricNameHash uint64, metricName
 	if !st.spent && st.values.len() > limit {
 		b.flagOver(field, p, metricName)
 	}
-	return b.sample(st, p.vh, passing)
+	return b.sample(st, p.vh, passing, limit)
 }
 
 // flagOver records that this collector counted more values of the field than
@@ -336,7 +341,7 @@ func (b *batch) flagOver(field fieldID, p *pair, metricName string) {
 // the limit plus one values per day. The value that passes the limit is not
 // held back by the spread of the sample, so the classifiers of the other
 // collectors see the field over the limit at once.
-func (b *batch) sample(st *fieldState, vh uint64, passing bool) mode {
+func (b *batch) sample(st *fieldState, vh uint64, passing bool, limit int) mode {
 	tr := b.state.tracker
 	switch {
 	case st.spent:
@@ -344,11 +349,11 @@ func (b *batch) sample(st *fieldState, vh uint64, passing bool) mode {
 		return modeSkip
 	case st.values.has(vh):
 		return modeSkip
-	case st.values.len() > int(b.limits.MaxRecordFieldValues):
+	case st.values.len() > limit:
 		tr.spend(st)
 		b.leaveOut(reasonSampleBudget, 1)
 		return modeSkip
-	case !passing && !b.sampleDue(st):
+	case !passing && !b.sampleDue(st, limit):
 		return modeSkip
 	case !tr.add(st, vh):
 		b.leaveOut(reasonTrackerFull, 1)
@@ -361,13 +366,12 @@ func (b *batch) sample(st *fieldState, vh uint64, passing bool) mode {
 // sampleDue spreads the daily sample over the first preWriteMillis of the UTC
 // day: until then, the values a field holds may not pass the share of its
 // budget that the elapsed time of the day gives.
-func (b *batch) sampleDue(st *fieldState) bool {
+func (b *batch) sampleDue(st *fieldState, limit int) bool {
 	elapsed := b.nowMillis - b.dayStart
 	if b.preWriteMillis == 0 || elapsed >= b.preWriteMillis {
 		return true
 	}
-	budget := b.limits.MaxRecordFieldValues + 1
-	return uint64(st.values.len()+1)*b.preWriteMillis <= budget*elapsed
+	return uint64(st.values.len()+1)*b.preWriteMillis <= uint64(limit+1)*elapsed
 }
 
 // resource writes the rows of the resource of a log record or span, and

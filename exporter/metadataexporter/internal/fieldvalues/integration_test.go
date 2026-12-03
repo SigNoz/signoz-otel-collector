@@ -419,8 +419,8 @@ VALUES ('logs', '', '', 'attribute', 'http.method', 'string', 'GET', 1, 1, true,
 		args   []any
 		usable bool
 	}{
-		{"fields over the limit", fmt.Sprintf(overLimitQuery, ""), []any{"logs", "", testDate, 100000, 5000}, true},
-		{"fields over the limit, without the flagged fields", fmt.Sprintf(overLimitQuery, notFlagged), []any{"logs", "", testDate, skip, 100000, 5000}, true},
+		{"fields over the limit", fmt.Sprintf(overLimitQuery, ""), []any{"logs", "", testDate, 100000, 4096, 1024}, true},
+		{"fields over the limit, without the flagged fields", fmt.Sprintf(overLimitQuery, notFlagged), []any{"logs", "", testDate, skip, 100000, 4096, 1024}, true},
 		{"known fields", fmt.Sprintf(knownFieldsQuery, ""), []any{"logs", "", testDate, 100}, true},
 		{"known fields, without the flagged fields", fmt.Sprintf(knownFieldsQuery, notFlagged), []any{"logs", "", testDate, skip, 100}, true},
 		{"values of a field", `SELECT string_value, number_value FROM signoz_metadata.distributed_field_values_sets
@@ -516,7 +516,7 @@ func TestIntegrationClassifierLookback(t *testing.T) {
 func TestIntegrationClassifierFindsMetricLabelsOverTheLimit(t *testing.T) {
 	conn := integrationConn(t)
 	cfg := testConfig()
-	cfg.Limits.MaxRecordFieldValues = 3
+	cfg.Limits.MaxMetricLabelValues = 3
 	noon := time.Now().UTC().Truncate(24 * time.Hour).Add(12 * time.Hour)
 
 	md := pmetric.NewMetrics()

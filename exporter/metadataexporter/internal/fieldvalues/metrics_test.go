@@ -154,7 +154,7 @@ func TestMetricsResourceRowsOnceAcrossMetrics(t *testing.T) {
 // label keeps a daily sample, and the series are not cached.
 func TestMetricsLabelOverTheLimitLeavesTheSet(t *testing.T) {
 	cfg := testConfig()
-	cfg.Limits.MaxRecordFieldValues = 3
+	cfg.Limits.MaxMetricLabelValues = 3
 	e, w := newTestExporter(t, cfg, pipeline.SignalMetrics)
 	md := pmetric.NewMetrics()
 	rm := md.ResourceMetrics().AppendEmpty()
@@ -246,7 +246,7 @@ func TestMetricsResourceFieldOverTheLimitLeavesTheIdentity(t *testing.T) {
 // only. The same label of another metric keeps all of its values.
 func TestMetricLabelLimitIsForEachMetric(t *testing.T) {
 	cfg := testConfig()
-	cfg.Limits.MaxRecordFieldValues = 5
+	cfg.Limits.MaxMetricLabelValues = 5
 	e, w := newTestExporter(t, cfg, pipeline.SignalMetrics)
 	ctx := context.Background()
 	gauge := func(name string, values ...string) pmetric.Metrics {

@@ -132,12 +132,17 @@ func New(cfg Config, set Settings) (*Writer, error) {
 	}
 	rows := &clickhouseWriter{conn: set.Conn, signal: set.Signal.String(), source: cfg.Source, asyncTimeout: cfg.AsyncInsertBusyTimeout}
 	w := newWriter(cfg, set, rows, tel)
+	recordLimit := cfg.Limits.MaxRecordFieldValues
+	if set.Signal == pipeline.SignalMetrics {
+		recordLimit = cfg.Limits.MaxMetricLabelValues
+	}
 	w.classifier = &classifier{
 		conn:          set.Conn,
 		signal:        set.Signal.String(),
 		source:        cfg.Source,
 		lookbackDays:  cfg.Classification.LookbackDays,
-		recordLimit:   cfg.Limits.MaxRecordFieldValues,
+		recordLimit:   recordLimit,
+		topLevelLimit: cfg.Limits.MaxTopLevelFieldValues,
 		resourceLimit: cfg.Limits.MaxResourceFieldValues,
 		maxFields:     cfg.Limits.MaxFieldsPerSignal,
 		endedWindow:   cfg.Classification.RefreshInterval,

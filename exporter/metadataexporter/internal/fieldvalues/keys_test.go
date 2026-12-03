@@ -141,6 +141,8 @@ func TestKeyIsWrittenOncePerDayAfterAnInsertThatPassed(t *testing.T) {
 func TestKeysAreTheSameWithSmallAndLargeLimits(t *testing.T) {
 	small := testConfig()
 	small.Limits.MaxRecordFieldValues = 1
+	small.Limits.MaxTopLevelFieldValues = 1
+	small.Limits.MaxMetricLabelValues = 1
 	small.Limits.MaxResourceFieldValues = 1
 	small.Limits.MaxValueBytes = 1
 	small.Limits.MaxFieldsPerSignal = 1

@@ -46,7 +46,9 @@ exporters:
       enabled: true
       source: ""                # the space inside the signal, such as "meter"
       limits:
-        max_record_field_values: 5000
+        max_record_field_values: 1024
+        max_top_level_field_values: 4096
+        max_metric_label_values: 5000
         max_resource_field_values: 100000
         max_value_bytes: 256
         max_fields_per_signal: 4096
@@ -73,7 +75,8 @@ exporters:
 - **Sets.** Fields with few values make the hash of a set. A field with more
   than `max_record_field_values` values in a UTC day leaves the hash. Its
   values are still written, up to the limit plus one per collector per day
-  (the sample).
+  (the sample). The fields of the span and log field contexts, such as the
+  name of a span, have `max_top_level_field_values` as their limit.
 - **Types.** Resource and scope attributes are written as strings, whatever
   their type in the data, because the logs and traces exporters store them
   as strings. Record attributes keep their type.
@@ -112,7 +115,7 @@ exporters:
     example) are one series. Histograms and summaries write only their
     `.count` series. The labels of a new series follow the value rules of logs
     and traces, for each metric: a label with more than
-    `max_record_field_values` values on a metric leaves the sets of that
+    `max_metric_label_values` values on a metric leaves the sets of that
     metric, which are then the labels that stay, and keeps a daily sample.
     The same label of another metric is not changed. The states of these
     counts have no limit of places. They get half of the tracker memory at

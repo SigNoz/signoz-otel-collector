@@ -29,6 +29,8 @@ metadataexporter/field_values:
     source: meter
     limits:
       max_record_field_values: 1000
+      max_top_level_field_values: 2000
+      max_metric_label_values: 3000
     cache:
       provider: redis
       max_bytes: 536870912
