@@ -6,8 +6,11 @@ import (
 	"testing"
 
 	"github.com/SigNoz/signoz-otel-collector/constants"
+	"github.com/SigNoz/signoz-otel-collector/pkg/metering"
 	"github.com/SigNoz/signoz-otel-collector/pkg/pdatagen/plogsgen"
+	"github.com/SigNoz/signoz-otel-collector/utils"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/collector/pdata/pcommon"
 	"go.opentelemetry.io/collector/pdata/plog"
 	"go.uber.org/zap"
@@ -156,4 +159,57 @@ func BenchmarkLogsSize_100000_20(b *testing.B) {
 		// 20 bytes
 		plogsgen.WithResourceAttributeStringValue("Lorem ipsum euismod."),
 	)
+}
+
+// sizeByEncode is the size of a log record as the JSON encoders give it. The
+// meter must return the same number without the encode.
+func sizeByEncode(rl plog.ResourceLogs) int {
+	sizer := metering.NewJSONSizer(zap.NewNop(),
+		metering.WithExcludePattern(metering.ExcludeSigNozWorkspaceResourceAttrs),
+		metering.WithExcludePattern(metering.ExcludeSigNozInternalAttrPrefix),
+	)
+	total := 0
+	resourceSize := sizer.SizeOfMapStringAny(rl.Resource().Attributes().AsRaw())
+	for j := 0; j < rl.ScopeLogs().Len(); j++ {
+		records := rl.ScopeLogs().At(j).LogRecords()
+		for k := 0; k < records.Len(); k++ {
+			attrs := records.At(k).Attributes().AsRaw()
+			utils.SanitizeJSON(attrs)
+			total += resourceSize + sizer.SizeOfMapStringAny(attrs) + len([]byte(records.At(k).Body().AsString()))
+		}
+	}
+	return total
+}
+
+func TestLogsSizeEqualsEncodedSize(t *testing.T) {
+	bodies := []any{
+		"plain text <b>&</b> \"quoted\" \\ end",
+		"",
+		int64(-42),
+		3.5,
+		true,
+		[]byte{1, 2, 3, 4, 5},
+		map[string]any{"message": "user <a&b> \"x\"\n\tdone", "http": map[string]any{"status": int64(200), "latency": 1.5e-9, "ok": true, "tags": []any{"a", int64(1), 2.5, nil}}},
+		map[string]any{"big": 1e30, "nan": math.NaN(), "bytes": []byte{}, "control": "\x01", "broken": "\xff"},
+		[]any{"x", map[string]any{"y": "é日本😀"}},
+		map[string]any{},
+	}
+	attributes := []map[string]any{
+		{},
+		{"http.method": "GET", "http.status_code": int64(200), "ratio": 0.25, "ok": false, "url": "/a?b=1&c=<2>"},
+		{"nan": math.NaN(), "inf": math.Inf(1), "huge": 1e300, "small": 1.5e-9, "signoz.workspace.key": "skip"},
+		{"list": []any{"a", int64(1)}, "map": map[string]any{"k": "v"}, "raw": []byte("abc"), "line": "a\nb", "bell": "\a"},
+	}
+	ld := plog.NewLogs()
+	rl := ld.ResourceLogs().AppendEmpty()
+	require.NoError(t, rl.Resource().Attributes().FromRaw(map[string]any{"service.name": "svc", "signoz.workspace.id": "x"}))
+	records := rl.ScopeLogs().AppendEmpty().LogRecords()
+	for _, body := range bodies {
+		for _, attrs := range attributes {
+			record := records.AppendEmpty()
+			require.NoError(t, record.Body().FromRaw(body))
+			require.NoError(t, record.Attributes().FromRaw(attrs))
+		}
+	}
+	require.Equal(t, sizeByEncode(rl), NewLogs(zap.NewNop()).SizePerResource(rl))
 }

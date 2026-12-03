@@ -18,6 +18,9 @@ import (
 type jsonSizer struct {
 	Logger          *zap.Logger
 	ExcludePatterns []*regexp.Regexp
+	// excludePrefixes has the literal text that a key must start with to
+	// match the pattern at the same index.
+	excludePrefixes []string
 }
 
 type jsonSizerOptions struct {
@@ -38,10 +41,26 @@ func NewJSONSizer(logger *zap.Logger, options ...jsonSizerOption) Sizer {
 	for _, opt := range options {
 		opt(opts)
 	}
+	prefixes := make([]string, len(opts.ExcludePatterns))
+	for i, pattern := range opts.ExcludePatterns {
+		prefixes[i], _ = pattern.LiteralPrefix()
+	}
 	return &jsonSizer{
 		Logger:          logger,
 		ExcludePatterns: opts.ExcludePatterns,
+		excludePrefixes: prefixes,
 	}
+}
+
+// SizeOfSanitizedMap returns SizeOfMapStringAny of the raw form of input after
+// utils.SanitizeJSON.
+func (sizer *jsonSizer) SizeOfSanitizedMap(input pcommon.Map) int {
+	if size, ok := sizeOfJSONMap(input, true, true, 0, sizer.excluded); ok {
+		return size
+	}
+	raw := input.AsRaw()
+	utils.SanitizeJSON(raw)
+	return sizer.SizeOfMapStringAny(raw)
 }
 func (sizer *jsonSizer) SizeOfMapStringAny(input map[string]any) int {
 	output := map[string]any{}
@@ -96,6 +115,13 @@ func (sizer *jsonSizer) SizeOfFlatPcommonMapInMapStringString(input pcommon.Map)
 }
 
 func (sizer *jsonSizer) SizeOfFlatPcommonMapInNumberStringBool(input pcommon.Map) (int, int, int) {
+	if numbers, strings, bools, ok := sizeOfFlatNumberStringBool(input, sizer.excluded); ok {
+		return numbers, strings, bools
+	}
+	return sizer.encodedSizeOfFlatPcommonMapInNumberStringBool(input)
+}
+
+func (sizer *jsonSizer) encodedSizeOfFlatPcommonMapInNumberStringBool(input pcommon.Map) (int, int, int) {
 	n := map[string]float64{}
 	s := map[string]string{}
 	b := map[string]bool{}
@@ -221,8 +247,8 @@ func (size *jsonSizer) TotalSizeIfKeyExistsAndValueIsMapOrSlice(key int, value i
 }
 
 func (sizer *jsonSizer) excluded(key string) bool {
-	for _, pattern := range sizer.ExcludePatterns {
-		if pattern.MatchString(key) {
+	for i, pattern := range sizer.ExcludePatterns {
+		if strings.HasPrefix(key, sizer.excludePrefixes[i]) && pattern.MatchString(key) {
 			return true
 		}
 	}

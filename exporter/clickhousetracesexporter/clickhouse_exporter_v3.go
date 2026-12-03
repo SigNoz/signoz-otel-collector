@@ -21,6 +21,7 @@ import (
 	"go.opentelemetry.io/collector/pdata/ptrace"
 	conventions "go.opentelemetry.io/otel/semconv/v1.27.0"
 	"go.uber.org/zap"
+	"golang.org/x/sync/errgroup"
 )
 
 func makeJaegerProtoReferences(
@@ -360,6 +361,9 @@ func newStructuredSpanV3(bucketStart uint64, fingerprint string, otelSpan ptrace
 
 // traceDataPusher implements OTEL exporterhelper.traceDataPusher
 
+// minSpansPerBuildWorker keeps a small batch on one goroutine.
+const minSpansPerBuildWorker = 512
+
 func tsBucket(ts int64, bucketSize int64) int64 {
 	return (int64(ts) / int64(bucketSize)) * int64(bucketSize)
 }
@@ -375,18 +379,26 @@ func (s *clickhouseTracesExporter) pushTraceDataV3(ctx context.Context, td ptrac
 		return errors.New("shutdown has been called")
 	default:
 		rss := td.ResourceSpans()
-		var batchOfSpans []*SpanV3
 		promotedPaths := s.Writer.promotedAttributePaths.Load().(map[string]struct{})
 
-		count := 0
-		size := 0
+		// spanInput is what the build of one row needs. The resource
+		// fingerprints are set here, in one goroutine, because the spans of a
+		// batch share them.
+		type spanInput struct {
+			span        ptrace.Span
+			resource    pcommon.Resource
+			scope       pcommon.InstrumentationScope
+			serviceName string
+			bucketStart uint64
+			fingerprint string
+		}
+		inputs := make([]spanInput, 0, td.SpanCount())
 		metrics := map[string]usage.Metric{}
 		for i := 0; i < rss.Len(); i++ {
 			rs := rss.At(i)
 
 			serviceName := ServiceNameForResource(rs.Resource())
 
-			// convert this to a string
 			stringMap := make(map[string]string, len(rs.Resource().Attributes().AsRaw()))
 			rs.Resource().Attributes().Range(func(k string, v pcommon.Value) bool {
 				stringMap[k] = v.AsString()
@@ -415,21 +427,52 @@ func (s *clickhouseTracesExporter) pushTraceDataV3(ctx context.Context, td ptrac
 						fp = fingerprint.CalculateFingerprint(rs.Resource().Attributes().AsRaw(), fingerprint.ResourceHierarchy())
 						resourcesSeen[int64(lBucketStart)][resourceJson] = fp
 					}
+					inputs = append(inputs, spanInput{
+						span:        span,
+						resource:    rs.Resource(),
+						scope:       scope,
+						serviceName: serviceName,
+						bucketStart: uint64(lBucketStart),
+						fingerprint: fp,
+					})
+				}
+			}
+		}
 
-					structuredSpan, err := newStructuredSpanV3(uint64(lBucketStart), fp, span, serviceName, rs.Resource(), scope, s.config, promotedPaths)
+		// The rows are built by several goroutines, each for one range of the
+		// spans, because the build of a row and the encode for its size use
+		// more time than all other steps of the exporter. The order of the
+		// rows stays the order of the spans.
+		batchOfSpans := make([]*SpanV3, len(inputs))
+		workers := min(utils.Concurrency(), len(inputs)/minSpansPerBuildWorker+1)
+		sizes := make([]int, workers)
+		group := errgroup.Group{}
+		for worker := 0; worker < workers; worker++ {
+			lo, hi := len(inputs)*worker/workers, len(inputs)*(worker+1)/workers
+			group.Go(func() error {
+				for i := lo; i < hi; i++ {
+					in := &inputs[i]
+					structuredSpan, err := newStructuredSpanV3(in.bucketStart, in.fingerprint, in.span, in.serviceName, in.resource, in.scope, s.config, promotedPaths)
 					if err != nil {
 						return fmt.Errorf("failed to create newStructuredSpanV3: %w", err)
 					}
-					batchOfSpans = append(batchOfSpans, structuredSpan)
+					batchOfSpans[i] = structuredSpan
 
 					serializedStructuredSpan, err := json.Marshal(structuredSpan)
 					if err != nil {
 						return fmt.Errorf("failed to marshal structured span: %w", err)
 					}
-					size += len(serializedStructuredSpan)
-					count += 1
+					sizes[worker] += len(serializedStructuredSpan)
 				}
-			}
+				return nil
+			})
+		}
+		if err := group.Wait(); err != nil {
+			return err
+		}
+		count, size := len(inputs), 0
+		for _, workerSize := range sizes {
+			size += workerSize
 		}
 
 		usage.AddMetric(metrics, "default", int64(count), int64(size))

@@ -49,6 +49,11 @@ type Config struct {
 	AttributesLimits          AttributesLimits `mapstructure:"attributes_limits"`
 	PromotedPathsSyncInterval *time.Duration   `mapstructure:"promoted_paths_sync_interval"`
 	BodyJSONEnabled           bool             `mapstructure:"body_json_enabled"`
+	// MapColumnsEnabled writes the attributes and the resource to the Map
+	// columns (attributes_string, attributes_number, attributes_bool,
+	// resources_string) in addition to the JSON columns. Set it to false only
+	// when all readers of the table use the JSON columns.
+	MapColumnsEnabled bool `mapstructure:"map_columns_enabled"`
 	// Deprecated: ignored. Drop old logs with the filter processor instead.
 	MaxAllowedDataAgeDays *int `mapstructure:"max_allowed_data_age_days"`
 }

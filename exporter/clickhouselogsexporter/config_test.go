@@ -79,6 +79,7 @@ func TestLoadConfig(t *testing.T) {
 		},
 		LogLevelConcurrency:       utils.ToPointer(7),
 		BodyJSONEnabled:           true,
+		MapColumnsEnabled:         true,
 		PromotedPathsSyncInterval: utils.ToPointer(10 * time.Second),
 		MaxAllowedDataAgeDays:     utils.ToPointer(15),
 	}

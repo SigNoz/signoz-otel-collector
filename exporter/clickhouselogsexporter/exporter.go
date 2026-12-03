@@ -31,6 +31,7 @@ import (
 	"github.com/SigNoz/signoz-otel-collector/constants"
 	"github.com/SigNoz/signoz-otel-collector/internal/common"
 	"github.com/SigNoz/signoz-otel-collector/pkg/keycheck"
+	"github.com/SigNoz/signoz-otel-collector/pkg/metering"
 	"github.com/SigNoz/signoz-otel-collector/pkg/tagdedup"
 	"github.com/SigNoz/signoz-otel-collector/usage"
 	"github.com/SigNoz/signoz-otel-collector/utils"
@@ -532,6 +533,9 @@ func (e *clickhouseLogsExporter) pushToClickhouse(ctx context.Context, ld plog.L
 
 	// records channel and limiter
 	recordStream := make(chan *Record, cap(e.limiter))
+	// The tag rows of a record are appended by a second consumer, so that the
+	// append of the log rows does not wait for them.
+	tagStream := make(chan *Record, cap(e.limiter))
 
 	// ensure recordStream is closed in all scenarios (producer completes or errgroup cancels)
 	// Case 1: Producer completes successfully; consumer will not exit until channel is closed
@@ -542,7 +546,7 @@ func (e *clickhouseLogsExporter) pushToClickhouse(ctx context.Context, ld plog.L
 	// Case 3: Error occurred in producer loop, outside the errgroup, defer closeRecordStream() will be called
 	//  for closing the channel
 	var closeOnce sync.Once
-	closeRecordStream := func() { closeOnce.Do(func() { close(recordStream) }) }
+	closeRecordStream := func() { closeOnce.Do(func() { close(recordStream); close(tagStream) }) }
 	defer closeRecordStream()
 	// wait for all producer goroutines to finish sending before closing channel
 	// if Channel closed before all producers finish, we will get a panic of send on closed channel
@@ -552,13 +556,13 @@ func (e *clickhouseLogsExporter) pushToClickhouse(ctx context.Context, ld plog.L
 	// because we want to limit the number of producers but the Consumer is also part of same errgroup
 	group, groupCtx := errgroup.WithContext(ctx)
 
-	// consumer: Append to batches and aggregate metrics
+	// consumer: Append the tag rows and aggregate metrics
 	group.Go(func() error {
 		for {
 			select {
 			case <-groupCtx.Done(): // process cancelled by producer error
 				return nil
-			case rec, open := <-recordStream:
+			case rec, open := <-tagStream:
 				if !open {
 					return nil
 				}
@@ -575,6 +579,23 @@ func (e *clickhouseLogsExporter) pushToClickhouse(ctx context.Context, ld plog.L
 				// log fields
 				_ = e.addAttrsToTagStatement(tagStatementV2, attributeKeysStmt, resourceKeysStmt, utils.TagTypeLogField, rec.logFields, shouldSkipKeys, deduper)
 
+				// aggregate metrics
+				tenant := usage.GetTenantNameFromResource()
+				usage.AddMetric(metrics, tenant, 1, rec.recordSize)
+			}
+		}
+	})
+
+	// consumer: Append the log rows
+	group.Go(func() error {
+		for {
+			select {
+			case <-groupCtx.Done(): // process cancelled by producer error
+				return nil
+			case rec, open := <-recordStream:
+				if !open {
+					return nil
+				}
 				// append main log row
 				args := []any{
 					rec.tsBucketStart,
@@ -589,15 +610,19 @@ func (e *clickhouseLogsExporter) pushToClickhouse(ctx context.Context, ld plog.L
 					rec.severityNum,
 					rec.body,
 				}
+				attributesString, attributesNumber, attributesBool, resourcesString := rec.attrsMap.StringData, rec.attrsMap.NumberData, rec.attrsMap.BoolData, rec.resourceMap.StringData
+				if !e.cfg.MapColumnsEnabled {
+					attributesString, attributesNumber, attributesBool, resourcesString = nil, nil, nil, nil
+				}
 				args = append(args,
 					rec.bodyJSON,
 					rec.bodyJSONPromoted,
-					rec.attrsMap.StringData,
-					rec.attrsMap.NumberData,
-					rec.attrsMap.BoolData,
+					attributesString,
+					attributesNumber,
+					attributesBool,
 					rec.attributesJSON,
 					rec.attributesJSONPromoted,
-					rec.resourceMap.StringData,
+					resourcesString,
 					rec.resourceMap.StringData,
 					rec.scopeName,
 					rec.scopeVersion,
@@ -608,10 +633,6 @@ func (e *clickhouseLogsExporter) pushToClickhouse(ctx context.Context, ld plog.L
 				if err := insertLogsStmtV2.Append(args...); err != nil {
 					return fmt.Errorf("StatementAppendLogsV2:%w", err)
 				}
-
-				// aggregate metrics
-				tenant := usage.GetTenantNameFromResource()
-				usage.AddMetric(metrics, tenant, 1, rec.recordSize)
 			}
 		}
 	})
@@ -689,7 +710,7 @@ producerIteration:
 
 					originalBody, hasOriginalBody := record.Attributes().Get(constants.OriginalBodyAttributeKey)
 					body, bodyJSON, promoted := e.processBody(groupCtx, record.Body(), originalBody, hasOriginalBody)
-					recordStream <- &Record{
+					rec := &Record{
 						tsBucketStart:          uint64(lBucketStart),
 						resourceFP:             fp,
 						ts:                     ts,
@@ -712,7 +733,16 @@ producerIteration:
 						scopeMap:               scopeMap,
 						attrsMap:               attrsMap,
 						logFields:              attributeMap{StringData: map[string]string{"severity_text": record.SeverityText()}, NumberData: map[string]float64{"severity_number": float64(record.SeverityNumber())}},
-						recordSize:             int64(len([]byte(record.Body().AsString())) + len(attributesJSON) + len(resBytes)),
+						recordSize:             int64(metering.SizeOfValueAsString(record.Body()) + len(attributesJSON) + len(resBytes)),
+					}
+					// A consumer that stopped on an error does not read its
+					// stream, so the send must also end on groupCtx.
+					for _, stream := range []chan *Record{recordStream, tagStream} {
+						select {
+						case stream <- rec:
+						case <-groupCtx.Done():
+							return nil
+						}
 					}
 					return nil
 				})

@@ -5,7 +5,9 @@ import (
 	"testing"
 
 	"github.com/SigNoz/signoz-otel-collector/pkg/pdatagen/ptracesgen"
+	schema "github.com/SigNoz/signoz-otel-collector/pkg/schema/traces"
 	"github.com/stretchr/testify/assert"
+	"go.opentelemetry.io/collector/pdata/pcommon"
 	"go.opentelemetry.io/collector/pdata/ptrace"
 	"go.uber.org/zap"
 )
@@ -136,4 +138,22 @@ func TestTracesSizeWithBoolAttributes(t *testing.T) {
 	size := meter.Size(traces)
 
 	assert.Equal(t, 451, size)
+}
+
+// The meter keeps the size of the references of a span with no links and of
+// the events of a span with no events. They must equal the sizes that the
+// encode gives for real IDs.
+func TestTracesSizesKeptForSpansWithNoLinksAndNoEvents(t *testing.T) {
+	meter := NewTraces(zap.NewNop()).(*traces)
+	traceID := pcommon.TraceID([16]byte{0xde, 0xad, 0xbe, 0xef, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12})
+	spanID := pcommon.SpanID([8]byte{0xca, 0xfe, 1, 2, 3, 4, 5, 6})
+	for _, parent := range []pcommon.SpanID{{}, spanID} {
+		for _, trace := range []pcommon.TraceID{{}, traceID} {
+			refs, err := schema.NewOtelSpanRefs(ptrace.NewSpanLinkSlice(), parent, trace)
+			assert.NoError(t, err)
+			assert.Equal(t, meter.Sizer.SizeOfOtelSpanRefs(refs), meter.sizeOfRefsWithNoLinks[refsIndex(parent, trace)])
+		}
+	}
+	events, _ := schema.NewEventsAndErrorEvents(ptrace.NewSpanEventSlice(), "service", false)
+	assert.Equal(t, meter.Sizer.SizeOfEvents(events), meter.sizeOfNoEvents)
 }
