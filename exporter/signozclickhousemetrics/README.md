@@ -57,6 +57,11 @@ Optional:
 - `reduction`: cardinality control (see below).
   - `buffer_samples_table` (default `distributed_samples_v4_buffer`)
   - `buffer_time_series_table` (default `distributed_time_series_v4_buffer`)
+- `meter_dimensions` (default `service.name`, `deployment.environment`,
+  `host.name`): resource attributes, as `- name: <attribute>`, hashed into
+  `__meter_fingerprint` for each reduced series and written with it as
+  `__meter_dimensions`. Set it from the same value as the `signozmeter`
+  connector's `dimensions`, so condensed rows are split like the other meters.
 
 Always run a batch processor in front of this exporter.
 

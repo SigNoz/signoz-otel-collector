@@ -9,6 +9,7 @@ import (
 	"go.opentelemetry.io/collector/component"
 	"go.opentelemetry.io/collector/confmap"
 
+	"github.com/SigNoz/signoz-otel-collector/pkg/metering"
 	"github.com/SigNoz/signoz-otel-collector/pkg/metricreductionrule"
 	"github.com/SigNoz/signoz-otel-collector/pkg/timebucketedset"
 )
@@ -118,4 +119,13 @@ func TestConfig_Validate_ReductionBufferTables(t *testing.T) {
 			assert.NoError(t, err)
 		})
 	}
+}
+
+func TestConfig_Validate_MeterDimensions(t *testing.T) {
+	cfg := &Config{
+		DSN:                      "tcp://localhost:9000?database=default",
+		MetadataWriteSampleRatio: 1.0,
+		MeterDimensions:          []metering.Dimension{{Name: "host.name"}, {Name: "host.name"}},
+	}
+	assert.EqualError(t, cfg.Validate(), "meter_dimensions: duplicate dimension name host.name")
 }

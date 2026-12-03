@@ -23,6 +23,7 @@ import (
 
 	internalmetadata "github.com/SigNoz/signoz-otel-collector/exporter/signozclickhousemetrics/internal/metadata"
 	pkgfingerprint "github.com/SigNoz/signoz-otel-collector/internal/common/fingerprint"
+	"github.com/SigNoz/signoz-otel-collector/pkg/metering"
 	v1 "github.com/SigNoz/signoz-otel-collector/pkg/metering/v1"
 	"github.com/SigNoz/signoz-otel-collector/pkg/metricreductionrule"
 	"github.com/SigNoz/signoz-otel-collector/pkg/pdatagen/pmetricsgen"
@@ -36,6 +37,7 @@ func reductionTestConfig() *Config {
 			BufferSamplesTable:    "distributed_samples_v4_buffer",
 			BufferTimeSeriesTable: "distributed_time_series_v4_buffer",
 		},
+		MeterDimensions: []metering.Dimension{{Name: "resource.attr_0"}, {Name: "host.name"}},
 	}
 }
 
@@ -190,6 +192,144 @@ func Test_reductionGauge(t *testing.T) {
 	assert.Equal(t, s.reducedFingerprint, reducedPoint.HashWithName("system.memory.usage0"))
 }
 
+func Test_reductionMeterFingerprint(t *testing.T) {
+	reducedWith := func(t *testing.T, drop ...string) (sample, ts, ts) {
+		t.Helper()
+		exp := newReductionExporter(t, metricreductionrule.RuleSet{
+			"system.memory.usage0": metricreductionrule.NewReductionRule(labelSet(drop...), false, 0),
+		})
+		batch := exp.prepareBatch(context.Background(), pmetricsgen.GenerateGaugeMetrics(1, 1, 1, 1, 1, 0, 0))
+		require.Len(t, batch.samples, 1)
+		require.Len(t, batch.ts, 2)
+		require.True(t, batch.ts[1].isReduced)
+		return batch.samples[0], batch.ts[0], batch.ts[1]
+	}
+
+	keptSample, keptRaw, keptReduced := reducedWith(t, "gauge.attr_0")
+	assert.Equal(t, `{"resource.attr_0":"value0"}`, keptReduced.meterDimensions)
+	assert.Equal(t, meterFingerprint(keptReduced.meterDimensions), keptSample.meterFingerprint)
+	assert.Equal(t, keptSample.meterFingerprint, keptReduced.meterFingerprint)
+	assert.Zero(t, keptRaw.meterFingerprint)
+	assert.Empty(t, keptRaw.meterDimensions)
+
+	droppedSample, _, droppedReduced := reducedWith(t, "resource.attr_0")
+	assert.Equal(t, `{}`, droppedReduced.meterDimensions)
+	assert.Equal(t, droppedSample.meterFingerprint, droppedReduced.meterFingerprint)
+	assert.NotEqual(t, keptSample.meterFingerprint, droppedSample.meterFingerprint)
+}
+
+func Test_reductionMeterFingerprintFlattenedMetrics(t *testing.T) {
+	testCases := []struct {
+		name    string
+		metrics pmetric.Metrics
+		rules   []string
+	}{
+		{
+			name:    "Histogram",
+			metrics: pmetricsgen.GenerateHistogramMetrics(1, 1, 1, 1, 1, 2, 2, 0, 0),
+			rules:   []string{"http.server.duration0.bucket", "http.server.duration0.count", "http.server.duration0.sum", "http.server.duration0.min", "http.server.duration0.max"},
+		},
+		{
+			name:    "Summary",
+			metrics: pmetricsgen.GenerateSummaryMetrics(1, 1, 1, 1, 1, 2, 0, 0),
+			rules:   []string{"zk.duration0.count", "zk.duration0.sum", "zk.duration0.quantile"},
+		},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			rules := metricreductionrule.RuleSet{}
+			for _, name := range testCase.rules {
+				rules[name] = metricreductionrule.NewReductionRule(labelSet("resource.attr_0"), false, 0)
+			}
+			batch := newReductionExporter(t, rules).prepareBatch(context.Background(), testCase.metrics)
+
+			meterFingerprintByReduced := map[uint64]uint64{}
+			for _, row := range batch.ts {
+				if row.isReduced {
+					meterFingerprintByReduced[row.reducedFingerprint] = row.meterFingerprint
+				}
+			}
+			require.NotEmpty(t, batch.samples)
+			for _, s := range batch.samples {
+				require.NotZero(t, s.reducedFingerprint, "%s should be reduced", s.metricName)
+				assert.NotZero(t, s.meterFingerprint, "%s", s.metricName)
+				assert.Equal(t, meterFingerprintByReduced[s.reducedFingerprint], s.meterFingerprint, "%s", s.metricName)
+			}
+		})
+	}
+}
+
+func Test_reductionMeterFingerprintWithoutRule(t *testing.T) {
+	exp := newReductionExporter(t, metricreductionrule.RuleSet{
+		"other.metric": metricreductionrule.NewReductionRule(labelSet("gauge.attr_0"), false, 0),
+	})
+	batch := exp.prepareBatch(context.Background(), pmetricsgen.GenerateGaugeMetrics(1, 1, 1, 1, 1, 0, 0))
+
+	require.Len(t, batch.samples, 1)
+	require.Len(t, batch.ts, 1)
+	assert.Zero(t, batch.samples[0].meterFingerprint)
+	assert.Zero(t, batch.ts[0].meterFingerprint)
+	assert.Empty(t, batch.ts[0].meterDimensions)
+}
+
+func Test_meterFingerprint(t *testing.T) {
+	testCases := []struct {
+		name      string
+		leftDims  []string
+		left      map[string]string
+		rightDims []string
+		right     map[string]string
+		wantEqual bool
+	}{
+		{
+			name:      "OtherAttributes_Ignored",
+			leftDims:  []string{"service.name", "host.name"},
+			left:      map[string]string{"service.name": "checkout", "host.name": "host-a"},
+			rightDims: []string{"service.name", "host.name"},
+			right:     map[string]string{"service.name": "checkout", "host.name": "host-a", "pod": "p1"},
+			wantEqual: true,
+		},
+		{
+			name:      "DimensionOrder_Ignored",
+			leftDims:  []string{"service.name", "host.name"},
+			left:      map[string]string{"service.name": "checkout", "host.name": "host-a"},
+			rightDims: []string{"host.name", "service.name"},
+			right:     map[string]string{"service.name": "checkout", "host.name": "host-a"},
+			wantEqual: true,
+		},
+		{
+			name:      "DuplicateDimension_Ignored",
+			leftDims:  []string{"service.name", "host.name"},
+			left:      map[string]string{"service.name": "checkout", "host.name": "host-a"},
+			rightDims: []string{"service.name", "host.name", "host.name"},
+			right:     map[string]string{"service.name": "checkout", "host.name": "host-a"},
+			wantEqual: true,
+		},
+		{
+			name:      "DifferentValue_Differs",
+			leftDims:  []string{"service.name", "host.name"},
+			left:      map[string]string{"service.name": "checkout", "host.name": "host-a"},
+			rightDims: []string{"service.name", "host.name"},
+			right:     map[string]string{"service.name": "checkout", "host.name": "host-b"},
+		},
+		{
+			name:      "EmptyAndMissing_Differ",
+			leftDims:  []string{"service.name", "host.name"},
+			left:      map[string]string{"service.name": "checkout", "host.name": ""},
+			rightDims: []string{"service.name", "host.name"},
+			right:     map[string]string{"service.name": "checkout"},
+		},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			leftJSON := meterDimensionsJSON(testCase.leftDims, testCase.left)
+			rightJSON := meterDimensionsJSON(testCase.rightDims, testCase.right)
+			assert.Equal(t, testCase.wantEqual, leftJSON == rightJSON)
+			assert.Equal(t, testCase.wantEqual, meterFingerprint(leftJSON) == meterFingerprint(rightJSON))
+		})
+	}
+}
+
 func Test_reductionEffectiveFromFuture(t *testing.T) {
 	// datapoints stamped at 1727286182000; a rule effective after that must not apply
 	exp := newReductionExporter(t, metricreductionrule.RuleSet{
@@ -200,9 +340,11 @@ func Test_reductionEffectiveFromFuture(t *testing.T) {
 
 	require.Equal(t, 1, len(batch.samples))
 	assert.Zero(t, batch.samples[0].reducedFingerprint)
+	assert.Zero(t, batch.samples[0].meterFingerprint)
 	require.Equal(t, 1, len(batch.ts))
 	assert.False(t, batch.ts[0].isReduced)
 	assert.Zero(t, batch.ts[0].reducedFingerprint)
+	assert.Zero(t, batch.ts[0].meterFingerprint)
 }
 
 func Test_reductionNoRuleOrDisabled(t *testing.T) {
@@ -443,8 +585,8 @@ func Test_writeBatchReductionEnabled(t *testing.T) {
 	conn, err := cmock.NewClickHouseNative(nil)
 	require.NoError(t, err)
 	conn.MatchExpectationsInOrder(false)
-	conn.ExpectPrepareBatch("INSERT INTO . (env, temporality, metric_name, fingerprint, reduced_fingerprint, is_monotonic, unix_milli, value, flags, inserted_at_unix_milli) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-	conn.ExpectPrepareBatch("INSERT INTO . (env, temporality, metric_name, description, unit, type, is_monotonic, fingerprint, reduced_fingerprint, is_reduced, unix_milli, labels, attrs, scope_attrs, resource_attrs, __normalized, inserted_at_unix_milli) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+	conn.ExpectPrepareBatch("INSERT INTO . (env, temporality, metric_name, fingerprint, reduced_fingerprint, is_monotonic, unix_milli, value, flags, inserted_at_unix_milli, __meter_fingerprint) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+	conn.ExpectPrepareBatch("INSERT INTO . (env, temporality, metric_name, description, unit, type, is_monotonic, fingerprint, reduced_fingerprint, is_reduced, unix_milli, labels, attrs, scope_attrs, resource_attrs, __normalized, inserted_at_unix_milli, __meter_fingerprint, __meter_dimensions) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
 	conn.ExpectPrepareBatch("INSERT INTO . (temporality, metric_name, description, unit, type, is_monotonic, attr_name, attr_type, attr_datatype, attr_string_value, first_reported_unix_milli, last_reported_unix_milli) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
 	conn.ExpectClose()
 

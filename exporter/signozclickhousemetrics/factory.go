@@ -7,6 +7,7 @@ import (
 
 	"github.com/ClickHouse/clickhouse-go/v2"
 	internalmetadata "github.com/SigNoz/signoz-otel-collector/exporter/signozclickhousemetrics/internal/metadata"
+	"github.com/SigNoz/signoz-otel-collector/pkg/metering"
 	"github.com/SigNoz/signoz-otel-collector/pkg/timebucketedset"
 	"github.com/SigNoz/signoz-otel-collector/usage"
 	"github.com/google/uuid"
@@ -107,6 +108,7 @@ func createDefaultConfig() component.Config {
 		TimeSeriesTable:  "distributed_time_series_v4",
 		ExpHistTable:     "distributed_exp_hist",
 		MetadataTable:    "distributed_metadata",
+		MeterDimensions:  metering.DefaultDimensions(),
 		Reduction: ReductionConfig{
 			BufferSamplesTable:    "distributed_samples_v4_buffer",
 			BufferTimeSeriesTable: "distributed_time_series_v4_buffer",
