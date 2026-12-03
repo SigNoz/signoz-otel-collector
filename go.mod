@@ -4,13 +4,12 @@ go 1.27.0
 
 require (
 	github.com/Azure/azure-sdk-for-go/sdk/azcore v1.24.0
-	github.com/ClickHouse/clickhouse-go/v2 v2.49.0
+	github.com/ClickHouse/clickhouse-go/v2 v2.51.0
 	github.com/DATA-DOG/go-sqlmock v1.5.2
 	github.com/IBM/sarama v1.46.3
 	github.com/Shopify/sarama v1.38.1
-	github.com/SigNoz/clickhouse-go-mock v0.16.0
+	github.com/SigNoz/clickhouse-go-mock v0.17.0
 	github.com/VictoriaMetrics/fastcache v1.13.3
-	github.com/antonmedv/expr v1.15.3
 	github.com/apache/thrift v0.25.0
 	github.com/aws/aws-sdk-go v1.55.8
 	github.com/bytedance/sonic v1.15.5
@@ -70,25 +69,20 @@ require (
 	github.com/open-telemetry/opentelemetry-collector-contrib/extension/oauth2clientauthextension v0.166.0
 	github.com/open-telemetry/opentelemetry-collector-contrib/extension/observer/dockerobserver v0.166.0
 	github.com/open-telemetry/opentelemetry-collector-contrib/extension/observer/ecsobserver v0.166.0
-	github.com/open-telemetry/opentelemetry-collector-contrib/extension/observer/ecstaskobserver v0.139.0
 	github.com/open-telemetry/opentelemetry-collector-contrib/extension/observer/hostobserver v0.166.0
 	github.com/open-telemetry/opentelemetry-collector-contrib/extension/observer/k8sobserver v0.166.0
 	github.com/open-telemetry/opentelemetry-collector-contrib/extension/oidcauthextension v0.166.0
 	github.com/open-telemetry/opentelemetry-collector-contrib/extension/pprofextension v0.166.0
 	github.com/open-telemetry/opentelemetry-collector-contrib/extension/storage/filestorage v0.166.0
-	github.com/open-telemetry/opentelemetry-collector-contrib/pkg/ottl v1.5.0
 	github.com/open-telemetry/opentelemetry-collector-contrib/pkg/pdatatest v0.166.0
-	github.com/open-telemetry/opentelemetry-collector-contrib/pkg/pdatautil v0.161.0
 	github.com/open-telemetry/opentelemetry-collector-contrib/pkg/stanza v0.166.0
 	github.com/open-telemetry/opentelemetry-collector-contrib/pkg/translator/jaeger v0.166.0
 	github.com/open-telemetry/opentelemetry-collector-contrib/pkg/translator/zipkin v0.166.0
 	github.com/open-telemetry/opentelemetry-collector-contrib/processor/attributesprocessor v0.166.0
 	github.com/open-telemetry/opentelemetry-collector-contrib/processor/coralogixprocessor v0.166.0
 	github.com/open-telemetry/opentelemetry-collector-contrib/processor/cumulativetodeltaprocessor v0.166.0
-	github.com/open-telemetry/opentelemetry-collector-contrib/processor/datadogsemanticsprocessor v0.147.0
 	github.com/open-telemetry/opentelemetry-collector-contrib/processor/deltatocumulativeprocessor v0.166.0
 	github.com/open-telemetry/opentelemetry-collector-contrib/processor/deltatorateprocessor v0.166.0
-	github.com/open-telemetry/opentelemetry-collector-contrib/processor/dnslookupprocessor v0.150.0
 	github.com/open-telemetry/opentelemetry-collector-contrib/processor/filterprocessor v0.166.0
 	github.com/open-telemetry/opentelemetry-collector-contrib/processor/geoipprocessor v0.166.0
 	github.com/open-telemetry/opentelemetry-collector-contrib/processor/groupbyattrsprocessor v0.166.0
@@ -116,7 +110,6 @@ require (
 	github.com/open-telemetry/opentelemetry-collector-contrib/receiver/aerospikereceiver v0.166.0
 	github.com/open-telemetry/opentelemetry-collector-contrib/receiver/apachereceiver v0.166.0
 	github.com/open-telemetry/opentelemetry-collector-contrib/receiver/apachesparkreceiver v0.166.0
-	github.com/open-telemetry/opentelemetry-collector-contrib/receiver/awscloudwatchmetricsreceiver v0.133.0
 	github.com/open-telemetry/opentelemetry-collector-contrib/receiver/awscloudwatchreceiver v0.166.0
 	github.com/open-telemetry/opentelemetry-collector-contrib/receiver/awscontainerinsightreceiver v0.166.0
 	github.com/open-telemetry/opentelemetry-collector-contrib/receiver/awsecscontainermetricsreceiver v0.166.0
@@ -126,7 +119,6 @@ require (
 	github.com/open-telemetry/opentelemetry-collector-contrib/receiver/azureblobreceiver v0.166.0
 	github.com/open-telemetry/opentelemetry-collector-contrib/receiver/azureeventhubreceiver v0.166.0
 	github.com/open-telemetry/opentelemetry-collector-contrib/receiver/azuremonitorreceiver v0.166.0
-	github.com/open-telemetry/opentelemetry-collector-contrib/receiver/bigipreceiver v0.146.0
 	github.com/open-telemetry/opentelemetry-collector-contrib/receiver/carbonreceiver v0.161.0
 	github.com/open-telemetry/opentelemetry-collector-contrib/receiver/chronyreceiver v0.166.0
 	github.com/open-telemetry/opentelemetry-collector-contrib/receiver/ciscoosreceiver v0.166.0
@@ -158,11 +150,9 @@ require (
 	github.com/open-telemetry/opentelemetry-collector-contrib/receiver/iisreceiver v0.166.0
 	github.com/open-telemetry/opentelemetry-collector-contrib/receiver/influxdbreceiver v0.166.0
 	github.com/open-telemetry/opentelemetry-collector-contrib/receiver/jaegerreceiver v0.166.0
-	github.com/open-telemetry/opentelemetry-collector-contrib/receiver/jmxreceiver v0.156.0
 	github.com/open-telemetry/opentelemetry-collector-contrib/receiver/journaldreceiver v0.166.0
 	github.com/open-telemetry/opentelemetry-collector-contrib/receiver/k8sclusterreceiver v0.166.0
 	github.com/open-telemetry/opentelemetry-collector-contrib/receiver/k8seventsreceiver v0.166.0
-	github.com/open-telemetry/opentelemetry-collector-contrib/receiver/k8slogreceiver v0.147.0
 	github.com/open-telemetry/opentelemetry-collector-contrib/receiver/k8sobjectsreceiver v0.166.0
 	github.com/open-telemetry/opentelemetry-collector-contrib/receiver/kafkametricsreceiver v0.166.0
 	github.com/open-telemetry/opentelemetry-collector-contrib/receiver/kafkareceiver v0.166.0
@@ -197,7 +187,6 @@ require (
 	github.com/open-telemetry/opentelemetry-collector-contrib/receiver/redisreceiver v0.166.0
 	github.com/open-telemetry/opentelemetry-collector-contrib/receiver/riakreceiver v0.166.0
 	github.com/open-telemetry/opentelemetry-collector-contrib/receiver/saphanareceiver v0.166.0
-	github.com/open-telemetry/opentelemetry-collector-contrib/receiver/signalfxreceiver v0.164.1
 	github.com/open-telemetry/opentelemetry-collector-contrib/receiver/simpleprometheusreceiver v0.166.0
 	github.com/open-telemetry/opentelemetry-collector-contrib/receiver/skywalkingreceiver v0.166.0
 	github.com/open-telemetry/opentelemetry-collector-contrib/receiver/snmpreceiver v0.166.0
@@ -217,7 +206,6 @@ require (
 	github.com/open-telemetry/opentelemetry-collector-contrib/receiver/tlscheckreceiver v0.166.0
 	github.com/open-telemetry/opentelemetry-collector-contrib/receiver/udplogreceiver v0.166.0
 	github.com/open-telemetry/opentelemetry-collector-contrib/receiver/vcenterreceiver v0.166.0
-	github.com/open-telemetry/opentelemetry-collector-contrib/receiver/wavefrontreceiver v0.161.0
 	github.com/open-telemetry/opentelemetry-collector-contrib/receiver/webhookeventreceiver v0.166.0
 	github.com/open-telemetry/opentelemetry-collector-contrib/receiver/windowseventlogreceiver v0.166.0
 	github.com/open-telemetry/opentelemetry-collector-contrib/receiver/windowsperfcountersreceiver v0.166.0
@@ -276,6 +264,7 @@ require (
 	go.opentelemetry.io/collector/otelcol v0.166.0
 	go.opentelemetry.io/collector/otelcol/otelcoltest v0.166.0
 	go.opentelemetry.io/collector/pdata v1.72.0
+	go.opentelemetry.io/collector/pdata/xpdata v0.166.0
 	go.opentelemetry.io/collector/pipeline v1.72.0
 	go.opentelemetry.io/collector/processor v1.72.0
 	go.opentelemetry.io/collector/processor/batchprocessor v0.166.0
@@ -287,7 +276,6 @@ require (
 	go.opentelemetry.io/collector/receiver/otlpreceiver v0.166.0
 	go.opentelemetry.io/collector/receiver/receiverhelper v0.166.0
 	go.opentelemetry.io/collector/receiver/receivertest v0.166.0
-	go.opentelemetry.io/collector/semconv v0.128.1-0.20250610090210-188191247685
 	go.opentelemetry.io/collector/service v0.166.0
 	go.opentelemetry.io/otel v1.47.1-0.20261112115731-9f099277e0af
 	go.opentelemetry.io/otel/metric v1.47.1-0.20261112115731-9f099277e0af
@@ -338,7 +326,7 @@ require (
 	github.com/Azure/go-ntlmssp v0.1.1 // indirect
 	github.com/AzureAD/microsoft-authentication-library-for-go v1.10.1 // indirect
 	github.com/BurntSushi/toml v1.6.0 // indirect
-	github.com/ClickHouse/ch-go v0.74.0 // indirect
+	github.com/ClickHouse/ch-go v0.76.0 // indirect
 	github.com/Code-Hex/go-generics-cache v1.5.1 // indirect
 	github.com/DataDog/agent-payload/v5 v5.0.215 // indirect
 	github.com/DataDog/datadog-agent/comp/core/tagger/origindetection v0.85.0 // indirect
@@ -486,7 +474,7 @@ require (
 	github.com/gabriel-vasile/mimetype v1.4.7 // indirect
 	github.com/go-asn1-ber/asn1-ber v1.5.8 // indirect
 	github.com/go-faster/city v1.0.1 // indirect
-	github.com/go-faster/errors v0.7.1 // indirect
+	github.com/go-faster/errors v0.8.0 // indirect
 	github.com/go-jose/go-jose/v4 v4.1.9 // indirect
 	github.com/go-kit/log v0.2.1 // indirect
 	github.com/go-ldap/ldap/v3 v3.4.15 // indirect
@@ -527,7 +515,6 @@ require (
 	github.com/golang-jwt/jwt/v5 v5.3.1 // indirect
 	github.com/golang-sql/civil v0.0.0-20220223132316-b832511892a9 // indirect
 	github.com/golang-sql/sqlexp v0.1.0 // indirect
-	github.com/golang/protobuf v1.5.4 // indirect
 	github.com/golang/snappy v1.0.0 // indirect
 	github.com/google/cadvisor v0.61.1 // indirect
 	github.com/google/cadvisor/lib v0.61.0 // indirect
@@ -680,8 +667,10 @@ require (
 	github.com/open-telemetry/opentelemetry-collector-contrib/pkg/expohisto v0.166.0 // indirect
 	github.com/open-telemetry/opentelemetry-collector-contrib/pkg/kafka/configkafka v0.166.0 // indirect
 	github.com/open-telemetry/opentelemetry-collector-contrib/pkg/kafka/topic v0.166.0 // indirect
+	github.com/open-telemetry/opentelemetry-collector-contrib/pkg/ottl v1.5.0 // indirect
 	github.com/open-telemetry/opentelemetry-collector-contrib/pkg/ottl/contexts/xprofile v0.166.0 // indirect
 	github.com/open-telemetry/opentelemetry-collector-contrib/pkg/ottl/xottl v0.166.0 // indirect
+	github.com/open-telemetry/opentelemetry-collector-contrib/pkg/pdatautil v0.161.0 // indirect
 	github.com/open-telemetry/opentelemetry-collector-contrib/pkg/resourcetotelemetry v0.166.0 // indirect
 	github.com/open-telemetry/opentelemetry-collector-contrib/pkg/sampling v0.166.0 // indirect
 	github.com/open-telemetry/opentelemetry-collector-contrib/pkg/status v0.166.0 // indirect
@@ -692,7 +681,6 @@ require (
 	github.com/open-telemetry/opentelemetry-collector-contrib/pkg/translator/pprof v0.166.0 // indirect
 	github.com/open-telemetry/opentelemetry-collector-contrib/pkg/translator/prometheus v0.166.0 // indirect
 	github.com/open-telemetry/opentelemetry-collector-contrib/pkg/translator/prometheusremotewrite v0.166.0 // indirect
-	github.com/open-telemetry/opentelemetry-collector-contrib/pkg/translator/signalfx v0.164.1 // indirect
 	github.com/open-telemetry/opentelemetry-collector-contrib/pkg/translator/skywalking v0.166.0 // indirect
 	github.com/open-telemetry/opentelemetry-collector-contrib/pkg/translator/splunk v0.166.0 // indirect
 	github.com/open-telemetry/opentelemetry-collector-contrib/pkg/winperfcounters v0.166.0 // indirect
@@ -715,7 +703,7 @@ require (
 	github.com/ovh/go-ovh v1.9.0 // indirect
 	github.com/pandatix/go-abnf v0.5.5 // indirect
 	github.com/patrickmn/go-cache v2.1.0+incompatible // indirect
-	github.com/paulmach/orb v0.13.0 // indirect
+	github.com/paulmach/orb v0.14.0 // indirect
 	github.com/pavlo-v-chernykh/keystore-go/v4 v4.5.0 // indirect
 	github.com/pb33f/go-yaml v0.1.1 // indirect
 	github.com/pb33f/jsonpath v0.8.4 // indirect
@@ -752,9 +740,8 @@ require (
 	github.com/secure-systems-lab/go-securesystemslib v0.11.1 // indirect
 	github.com/segmentio/asm v1.2.1 // indirect
 	github.com/shirou/gopsutil/v4 v4.26.10 // indirect
-	github.com/shopspring/decimal v1.4.0 // indirect
+	github.com/shopspring/decimal v1.6.0 // indirect
 	github.com/shurcooL/httpfs v0.0.0-20230704072500-f1e31cf0ba5c // indirect
-	github.com/signalfx/com_signalfx_metrics_protobuf v0.0.3 // indirect
 	github.com/sijms/go-ora/v2 v2.9.0 // indirect
 	github.com/sirupsen/logrus v1.10.2 // indirect
 	github.com/snowflakedb/gosnowflake/v2 v2.3.0 // indirect
@@ -831,9 +818,9 @@ require (
 	go.opentelemetry.io/collector/internal/sharedcomponent v0.166.0 // indirect
 	go.opentelemetry.io/collector/internal/statusutil v0.166.0 // indirect
 	go.opentelemetry.io/collector/internal/telemetry v0.166.0 // indirect
+	go.opentelemetry.io/collector/internal/testutil v0.166.0 // indirect
 	go.opentelemetry.io/collector/pdata/pprofile v0.166.0 // indirect
 	go.opentelemetry.io/collector/pdata/testdata v0.166.0 // indirect
-	go.opentelemetry.io/collector/pdata/xpdata v0.166.0 // indirect
 	go.opentelemetry.io/collector/pipeline/xpipeline v0.166.0 // indirect
 	go.opentelemetry.io/collector/processor/processorhelper/xprocessorhelper v0.166.0 // indirect
 	go.opentelemetry.io/collector/processor/xprocessor v0.166.0 // indirect
@@ -843,6 +830,7 @@ require (
 	go.opentelemetry.io/collector/scraper/scraperhelper v0.166.0 // indirect
 	go.opentelemetry.io/collector/scraper/scraperhelper/xscraperhelper v0.166.0 // indirect
 	go.opentelemetry.io/collector/scraper/xscraper v0.166.0 // indirect
+	go.opentelemetry.io/collector/semconv v0.128.1-0.20250610090210-188191247685 // indirect
 	go.opentelemetry.io/collector/service/hostcapabilities v0.166.0 // indirect
 	go.opentelemetry.io/contrib/bridges/otelzap v0.21.0 // indirect
 	go.opentelemetry.io/contrib/detectors/akamai v0.0.0-20261106092722-ca27f49bc143 // indirect
