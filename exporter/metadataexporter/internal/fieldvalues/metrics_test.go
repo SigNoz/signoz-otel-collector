@@ -6,6 +6,7 @@ import (
 	"maps"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -323,4 +324,76 @@ func TestMetricLabelWithNoStateFollowsTheClassifier(t *testing.T) {
 		"system.disk.io attribute device string",
 		"system.network.io attribute device string",
 	}, "and it is a key of both metrics")
+}
+
+func TestMetricsEmptyValueIsAKeyWithNoRow(t *testing.T) {
+	e, w := newTestExporter(t, testConfig(), pipeline.SignalMetrics)
+	ctx := context.Background()
+	md := pmetric.NewMetrics()
+	rm := md.ResourceMetrics().AppendEmpty()
+	rm.Resource().Attributes().PutStr("service.name", "checkout")
+	rm.Resource().Attributes().PutStr("cloud.zone", "")
+	sm := rm.ScopeMetrics().AppendEmpty()
+	sm.Scope().Attributes().PutStr("library.tier", "")
+	gauge := sm.Metrics().AppendEmpty()
+	gauge.SetName("queue_depth")
+	dp := gauge.SetEmptyGauge().DataPoints().AppendEmpty()
+	dp.SetTimestamp(at("10:00"))
+	dp.Attributes().PutStr("queue", "orders")
+	dp.Attributes().PutStr("region", "")
+	noEmptyValue := func(rows []row) {
+		t.Helper()
+		require.NotEmpty(t, rows)
+		for _, r := range rows {
+			assert.NotEmpty(t, r.p.str, r.p.name)
+		}
+	}
+
+	require.NoError(t, e.WriteMetrics(ctx, md))
+	assert.Equal(t, []string{
+		"queue_depth attribute queue string",
+		"queue_depth attribute region string",
+		"queue_depth resource cloud.zone string",
+		"queue_depth resource service.name string",
+		"queue_depth scope library.tier string",
+		"resource cloud.zone string",
+		"resource service.name string",
+	}, w.takeKeys(e))
+	noEmptyValue(w.take())
+
+	require.NoError(t, e.WriteMetrics(ctx, md))
+	assert.Empty(t, w.take(), "an empty label does not stop the cache of the series")
+
+	setNow(e, midnight.Add(-time.Second))
+	require.NoError(t, e.WriteMetrics(ctx, md))
+	noEmptyValue(w.take())
+}
+
+func TestMetricsEmptyLabelNextToALabelOverTheLimit(t *testing.T) {
+	cfg := testConfig()
+	cfg.Limits.MaxMetricLabelValues = 3
+	e, w := newTestExporter(t, cfg, pipeline.SignalMetrics)
+	md := pmetric.NewMetrics()
+	rm := md.ResourceMetrics().AppendEmpty()
+	rm.Resource().Attributes().PutStr("service.name", "checkout")
+	m := rm.ScopeMetrics().AppendEmpty().Metrics().AppendEmpty()
+	m.SetName("requests")
+	points := m.SetEmptySum().DataPoints()
+	for i := 1; i <= 10; i++ {
+		dp := points.AppendEmpty()
+		dp.SetTimestamp(at("10:00"))
+		dp.Attributes().PutStr("route", "/cart")
+		dp.Attributes().PutStr("tenant", "")
+		dp.Attributes().PutStr("request_id", fmt.Sprintf("r%02d", i))
+	}
+	require.NoError(t, e.WriteMetrics(context.Background(), md))
+
+	assert.Contains(t, w.takeKeys(e), "requests attribute tenant string")
+	assert.Equal(t, []string{
+		"{request_id=r01, route=/cart}",
+		"{request_id=r02, route=/cart}",
+		"{request_id=r03, route=/cart}",
+		"{request_id=r04*, route=/cart}",
+	}, setList(w.take()), "the sets are the same as with no tenant label")
+	assert.Equal(t, 6, e.state.cache.used[classExact])
 }

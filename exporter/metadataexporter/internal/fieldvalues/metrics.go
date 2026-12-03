@@ -172,9 +172,7 @@ func appendLabelPairs(dst []pair, ctx fieldContext, attrs fingerprint.Attributes
 		if strings.HasPrefix(a.Key, "__") && strings.HasSuffix(a.Key, "__") {
 			continue
 		}
-		if a.Value.Val != "" {
-			dst = append(dst, pair{ctx: ctx, typ: typeString, name: a.Key, str: a.Value.Val})
-		}
+		dst = append(dst, pair{ctx: ctx, typ: typeString, name: a.Key, str: a.Value.Val})
 	}
 	return dst
 }
@@ -186,9 +184,7 @@ func appendResourcePairs(dst []pair, attrs fingerprint.Attributes) []pair {
 		if strings.HasPrefix(a.Key, "__") && strings.HasSuffix(a.Key, "__") {
 			continue
 		}
-		if a.Value.Val != "" {
-			dst = append(dst, stringPair(contextResource, a.Key, a.Value.Val))
-		}
+		dst = append(dst, stringPair(contextResource, a.Key, a.Value.Val))
 	}
 	return dst
 }
@@ -220,7 +216,14 @@ func (b *batch) series(s *preparedSeries, labels []pair, res *metricResource, re
 	if known, ahead := b.lookup(sk); !known {
 		b.newSeries(s, labels, rh, sk, seen)
 	} else if ahead {
-		b.emitAhead(sk, s.name, labels, rh, s.id, true)
+		in := b.in[:0]
+		for i := range labels {
+			if labels[i].str != "" {
+				in = append(in, labels[i])
+			}
+		}
+		b.in = in
+		b.emitAhead(sk, s.name, in, rh, s.id, true)
 	}
 	lk := linkKey(s.nameHash, rh)
 	if lk == b.lastLink {
@@ -248,10 +251,16 @@ func (b *batch) series(s *preparedSeries, labels []pair, res *metricResource, re
 // fill the cache with series.
 func (b *batch) newSeries(s *preparedSeries, labels []pair, rh, sk, seen uint64) {
 	in, samples := b.in[:0], b.sampled[:0]
+	// A label with an empty value is a key with no value: it is not a label
+	// that left the set, so the series is still cached.
+	empty := 0
 	for i := range labels {
 		p := &labels[i]
 		if p.field == 0 {
 			p.setHashes()
+		}
+		if p.str == "" {
+			empty++
 		}
 		switch b.decide(p, false, s.nameHash, s.name) {
 		case modeInHash:
@@ -261,7 +270,7 @@ func (b *batch) newSeries(s *preparedSeries, labels []pair, rh, sk, seen uint64)
 		}
 	}
 	b.in, b.sampled = in, samples
-	if len(in) == len(labels) {
+	if len(in) == len(labels)-empty {
 		b.seriesSet(s, in, rh, sk, s.id, seen)
 		return
 	}
