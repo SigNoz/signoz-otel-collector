@@ -128,6 +128,26 @@ func TestApply_MarksEveryYieldedRow(t *testing.T) {
 	}))
 }
 
+func TestHas_ReadsWithoutCreatingABucket(t *testing.T) {
+	baseUnixMilliseconds := time.Date(2026, 9, 22, 4, 0, 0, 0, time.UTC).UnixMilli()
+	nextUnixMilliseconds := baseUnixMilliseconds + time.Hour.Milliseconds()
+	set := newSet(t, time.Hour, 3, 0)
+	applied, planned := []byte{7}, []byte{8}
+
+	assert.False(t, set.Has(applied, baseUnixMilliseconds), "no bucket yet")
+	assert.Empty(t, set.buckets)
+
+	set.Plan(applied, baseUnixMilliseconds, baseUnixMilliseconds+1)
+	set.Plan(planned, baseUnixMilliseconds, baseUnixMilliseconds+1)
+	set.Apply(func(yield func([]byte, int64) bool) {
+		yield(applied, baseUnixMilliseconds)
+	})
+
+	assert.True(t, set.Has(applied, baseUnixMilliseconds))
+	assert.False(t, set.Has(planned, baseUnixMilliseconds), "a planned id is not registered")
+	assert.False(t, set.Has(applied, nextUnixMilliseconds), "the id is in one bucket only")
+}
+
 // The exporter builds each key into one scratch buffer per batch; Apply must
 // have finished with an id before the next yield overwrites it.
 func TestApply_KeyBufferReusedAcrossYields(t *testing.T) {

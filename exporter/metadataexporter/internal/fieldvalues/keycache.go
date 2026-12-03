@@ -191,7 +191,23 @@ func (c *keyCache) roomNext(n int) bool {
 // window: keys for that window, and keys written ahead for the one after.
 // Keys of a window that is no longer live are ignored.
 func (c *keyCache) apply(window uint64, keys map[uint64]cacheClass, ahead map[uint64]struct{}) {
+	// Two pushes that overlap can write the same new key. The set holds it
+	// once, so only the first push counts it.
+	var added [2]int
+	addedAhead := 0
 	id := make([]byte, 8)
+	for k, class := range keys {
+		binary.LittleEndian.PutUint64(id, k)
+		if !c.set.Has(id, int64(window)) {
+			added[class]++
+		}
+	}
+	for k := range ahead {
+		binary.LittleEndian.PutUint64(id, k)
+		if !c.set.Has(id, int64(window+c.width)) {
+			addedAhead++
+		}
+	}
 	c.set.Apply(func(yield func([]byte, int64) bool) {
 		for k := range keys {
 			binary.LittleEndian.PutUint64(id, k)
@@ -208,12 +224,11 @@ func (c *keyCache) apply(window uint64, keys map[uint64]cacheClass, ahead map[ui
 	})
 	switch window {
 	case c.window:
-		for _, class := range keys {
-			c.used[class]++
-		}
-		c.nextUsed += len(ahead)
+		c.used[classExact] += added[classExact]
+		c.used[classReserve] += added[classReserve]
+		c.nextUsed += addedAhead
 	case c.window - c.width:
-		c.used[classExact] += len(ahead)
+		c.used[classExact] += addedAhead
 	}
 	c.exactUsed.Store(int64(c.used[classExact]))
 }
