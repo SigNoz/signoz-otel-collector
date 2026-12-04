@@ -739,5 +739,153 @@ ORDER BY name ASC`,
 			},
 		},
 	},
-	// Next migration id will be 2009
+	{
+		MigrationID: 2009,
+		UpItems: []Operation{
+			CreateTableOperation{
+				Database: "signoz_logs",
+				Table:    "log_pattern_mappings",
+				Columns:  logPatternMappingsColumns,
+				Projections: []Projection{
+					{
+						Name:  "p_minute",
+						Query: "SELECT ts_bucket_start, pattern_id, resource_fingerprint, intDiv(timestamp, 60000000000) AS m, count() GROUP BY ts_bucket_start, pattern_id, resource_fingerprint, m",
+					},
+				},
+				Engine: MergeTree{
+					PartitionBy: "(toDate(timestamp / 1000000000), _retention_days, _retention_days_cold)",
+					OrderBy:     "(ts_bucket_start, pattern_id, resource_fingerprint, timestamp, log_id)",
+					TTL:         "toDateTime(timestamp / 1000000000) + toIntervalDay(_retention_days)",
+					Settings: TableSettings{
+						{Name: "ttl_only_drop_parts", Value: "1"},
+						{Name: "index_granularity", Value: "8192"},
+					},
+				},
+			},
+			CreateTableOperation{
+				Database: "signoz_logs",
+				Table:    "distributed_log_pattern_mappings",
+				Columns:  logPatternMappingsColumns,
+				Engine: Distributed{
+					Database:    "signoz_logs",
+					Table:       "log_pattern_mappings",
+					ShardingKey: "cityHash64(log_id)",
+				},
+			},
+			CreateTableOperation{
+				Database: "signoz_logs",
+				Table:    "log_pattern_templates",
+				Columns: []Column{
+					{Name: "ts_bucket_start", Type: ColumnTypeUInt64, Codec: "DoubleDelta, LZ4"},
+					{Name: "pattern_id", Type: ColumnTypeUInt64},
+					{Name: "template", Type: ColumnTypeString, Codec: "ZSTD(1)"},
+					{Name: "updated_at", Type: DateTimeColumnType{}, Default: "now()"},
+					{Name: "_retention_days", Type: ColumnTypeUInt16, Default: "15"},
+					{Name: "_retention_days_cold", Type: ColumnTypeUInt16, Default: "0"},
+				},
+				Engine: ReplacingMergeTree{
+					MergeTree: MergeTree{
+						ReplicaPath: logPatternSharedReplicaPath,
+						ReplicaName: logPatternSharedReplicaName,
+						PartitionBy: "(toDate(ts_bucket_start), _retention_days, _retention_days_cold)",
+						OrderBy:     "(ts_bucket_start, pattern_id)",
+						TTL:         "toDateTime(ts_bucket_start) + toIntervalDay(_retention_days)",
+						Settings: TableSettings{
+							{Name: "ttl_only_drop_parts", Value: "1"},
+						},
+					},
+					Version: "updated_at",
+				},
+			},
+			CreateTableOperation{
+				Database: "signoz_logs",
+				Table:    "log_pattern_evolutions",
+				Columns: []Column{
+					{Name: "from_id", Type: ColumnTypeUInt64},
+					{Name: "to_id", Type: ColumnTypeUInt64},
+					{Name: "window_id", Type: ColumnTypeUInt64},
+					{Name: "kind", Type: LowCardinalityColumnType{ColumnTypeString}},
+					{Name: "updated_at", Type: DateTime64ColumnType{Precision: 3}, Default: "now64(3)"},
+					{Name: "_retention_days", Type: ColumnTypeUInt16, Default: "15"},
+					{Name: "_retention_days_cold", Type: ColumnTypeUInt16, Default: "0"},
+				},
+				Engine: ReplacingMergeTree{
+					MergeTree: MergeTree{
+						ReplicaPath: logPatternSharedReplicaPath,
+						ReplicaName: logPatternSharedReplicaName,
+						PartitionBy: "(toDate(updated_at), _retention_days, _retention_days_cold)",
+						OrderBy:     "from_id",
+						TTL:         "toDateTime(updated_at) + toIntervalDay(_retention_days)",
+						Settings: TableSettings{
+							{Name: "ttl_only_drop_parts", Value: "1"},
+						},
+					},
+					Version: "window_id",
+				},
+			},
+			CreateTableOperation{
+				Database: "signoz_logs",
+				Table:    "log_pattern_miner_records",
+				Columns: []Column{
+					{Name: "ts", Type: DateTime64ColumnType{Precision: 9}},
+					{Name: "line", Type: ColumnTypeString, Codec: "ZSTD(1)"},
+					{Name: "prov_id", Type: ColumnTypeUInt64},
+					{Name: "instance", Type: LowCardinalityColumnType{ColumnTypeString}},
+					{Name: "inserted_at", Type: DateTime64ColumnType{Precision: 3}, Default: "now64(3)"},
+					// 10 is the template miner exporter's window in seconds.
+					{Name: "window_id", Type: ColumnTypeUInt64, Materialized: "intDiv(toUnixTimestamp(inserted_at), 10)"},
+				},
+				Engine: MergeTree{
+					ReplicaPath: logPatternSharedReplicaPath,
+					ReplicaName: logPatternSharedReplicaName,
+					OrderBy:     "(window_id, ts, cityHash64(line))",
+					TTL:         "toDateTime(inserted_at) + INTERVAL 1 DAY",
+				},
+			},
+			CreateTableOperation{
+				Database: "signoz_logs",
+				Table:    "log_pattern_miner_snapshots",
+				Columns: []Column{
+					{Name: "window_id", Type: ColumnTypeUInt64},
+					{Name: "state", Type: ColumnTypeString, Codec: "ZSTD(3)"},
+					{Name: "created_at", Type: DateTimeColumnType{}, Default: "now()"},
+				},
+				Engine: ReplacingMergeTree{
+					MergeTree: MergeTree{
+						ReplicaPath: logPatternSharedReplicaPath,
+						ReplicaName: logPatternSharedReplicaName,
+						OrderBy:     "window_id",
+						TTL:         "created_at + INTERVAL 2 DAY",
+					},
+					Version: "created_at",
+				},
+			},
+		},
+		DownItems: []Operation{
+			DropTableOperation{Database: "signoz_logs", Table: "log_pattern_miner_snapshots"},
+			DropTableOperation{Database: "signoz_logs", Table: "log_pattern_miner_records"},
+			DropTableOperation{Database: "signoz_logs", Table: "log_pattern_evolutions"},
+			DropTableOperation{Database: "signoz_logs", Table: "log_pattern_templates"},
+			DropTableOperation{Database: "signoz_logs", Table: "distributed_log_pattern_mappings"},
+			DropTableOperation{Database: "signoz_logs", Table: "log_pattern_mappings"},
+		},
+	},
+	// Next migration id will be 2010
+}
+
+// The template miner's shared tables keep a full copy on every node: the
+// Keeper path has no {shard}, so every node is a replica of one table.
+const (
+	logPatternSharedReplicaPath = "/clickhouse/tables/{uuid}/all"
+	logPatternSharedReplicaName = "{shard}-{replica}"
+)
+
+var logPatternMappingsColumns = []Column{
+	{Name: "ts_bucket_start", Type: ColumnTypeUInt64, Codec: "DoubleDelta, LZ4"},
+	{Name: "pattern_id", Type: ColumnTypeUInt64},
+	{Name: "resource_fingerprint", Type: LowCardinalityColumnType{ColumnTypeString}},
+	{Name: "timestamp", Type: ColumnTypeUInt64, Codec: "DoubleDelta, LZ4"},
+	{Name: "log_id", Type: ColumnTypeString, Codec: "ZSTD(1)"},
+	{Name: "_retention_days", Type: ColumnTypeUInt16, Default: "15"},
+	{Name: "_retention_days_cold", Type: ColumnTypeUInt16, Default: "0"},
 }

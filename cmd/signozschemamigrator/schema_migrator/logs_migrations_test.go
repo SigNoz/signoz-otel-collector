@@ -25,6 +25,7 @@ func TestLogsMigrationsExactNature(t *testing.T) {
 			LogsMigrations[11], // 2006 (sync)
 			LogsMigrations[12], // 2007 (sync)
 			LogsMigrations[13], // 2008 (sync)
+			LogsMigrations[14], // 2009 (sync)
 		},
 		[]SchemaMigrationRecord{
 			LogsMigrations[0], // 1000 (async)

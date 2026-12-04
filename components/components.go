@@ -9,6 +9,7 @@ import (
 	"github.com/SigNoz/signoz-otel-collector/exporter/signozclickhousemeter"
 	"github.com/SigNoz/signoz-otel-collector/exporter/signozclickhousemetrics"
 	"github.com/SigNoz/signoz-otel-collector/exporter/signozkafkaexporter"
+	"github.com/SigNoz/signoz-otel-collector/exporter/signoztemplateminerexporter"
 	signozhealthcheckextension "github.com/SigNoz/signoz-otel-collector/extension/healthcheckextension"
 	"github.com/SigNoz/signoz-otel-collector/extension/signozmetricreductionrulesextension"
 	_ "github.com/SigNoz/signoz-otel-collector/pkg/parser/grok"
@@ -361,6 +362,7 @@ func Components() (otelcol.Factories, error) {
 		nopexporter.NewFactory(),
 		signozclickhousemeter.NewFactory(),
 		signozclickhouseauditexporter.NewFactory(),
+		signoztemplateminerexporter.NewFactory(),
 	}
 
 	processors := []processor.Factory{

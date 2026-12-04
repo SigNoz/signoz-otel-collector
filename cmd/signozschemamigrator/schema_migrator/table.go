@@ -35,7 +35,12 @@ func (t TableSettings) ToSQL() string {
 
 // MergeTree represents the MergeTree engine of the table.
 type MergeTree struct {
-	Replicated  bool
+	Replicated bool
+	// ReplicaPath and ReplicaName override the server's default Keeper path
+	// and replica name when Replicated. A path without {shard} keeps a full
+	// copy of the table on every node.
+	ReplicaPath string
+	ReplicaName string
 	OrderBy     string
 	PrimaryKey  string
 	PartitionBy string
@@ -83,9 +88,22 @@ func (m MergeTree) EngineParams() string {
 	return sql.String()
 }
 
+func (m MergeTree) engineArgs(extra ...string) string {
+	var args []string
+	if m.Replicated && m.ReplicaPath != "" {
+		args = append(args, "'"+m.ReplicaPath+"'", "'"+m.ReplicaName+"'")
+	}
+	args = append(args, extra...)
+	if len(args) == 0 {
+		return ""
+	}
+	return "(" + strings.Join(args, ", ") + ")"
+}
+
 func (m MergeTree) ToSQL() string {
 	var sql strings.Builder
 	sql.WriteString(m.EngineType())
+	sql.WriteString(m.engineArgs())
 	sql.WriteString(m.EngineParams())
 	return sql.String()
 }
@@ -124,9 +142,9 @@ func (r ReplacingMergeTree) ToSQL() string {
 	var sql strings.Builder
 	sql.WriteString(r.EngineType())
 	if r.Version != "" {
-		sql.WriteString("(")
-		sql.WriteString(r.Version)
-		sql.WriteString(")")
+		sql.WriteString(r.engineArgs(r.Version))
+	} else {
+		sql.WriteString(r.engineArgs())
 	}
 	sql.WriteString(r.EngineParams())
 	return sql.String()
@@ -156,6 +174,7 @@ func (a AggregatingMergeTree) EngineType() string {
 func (a AggregatingMergeTree) ToSQL() string {
 	var sql strings.Builder
 	sql.WriteString(a.EngineType())
+	sql.WriteString(a.engineArgs())
 	sql.WriteString(a.EngineParams())
 	return sql.String()
 }
@@ -183,6 +202,7 @@ func (s SummingMergeTree) EngineType() string {
 func (s SummingMergeTree) ToSQL() string {
 	var sql strings.Builder
 	sql.WriteString(s.EngineType())
+	sql.WriteString(s.engineArgs())
 	sql.WriteString(s.EngineParams())
 	return sql.String()
 }

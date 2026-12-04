@@ -8,6 +8,7 @@ require (
 	github.com/DATA-DOG/go-sqlmock v1.5.2
 	github.com/IBM/sarama v1.46.3
 	github.com/Shopify/sarama v1.38.1
+	github.com/SigNoz/baseplate.go v0.0.3-0.20261125175924-709f8fd0bdf3
 	github.com/SigNoz/clickhouse-go-mock v0.17.0
 	github.com/VictoriaMetrics/fastcache v1.13.3
 	github.com/apache/thrift v0.25.0
@@ -909,7 +910,7 @@ require (
 	k8s.io/apimachinery v0.37.2 // indirect
 	k8s.io/client-go v0.37.2 // indirect
 	k8s.io/klog/v2 v2.140.0 // indirect
-	k8s.io/kube-openapi v0.0.0-20260821135717-be32def86098 // indirect
+	k8s.io/kube-openapi v0.0.0-20261104182252-5bee61fc5225 // indirect
 	k8s.io/kubelet v0.37.2 // indirect
 	k8s.io/utils v0.0.0-20260707023825-cf1189d6abe3 // indirect
 	modernc.org/b/v2 v2.1.11 // indirect
@@ -931,6 +932,7 @@ replace (
 	// an error
 	// panic: interface conversion: interface {} is nil, not func(*tag.Map, []stats.Measurement, map[string]interface {})
 	go.opencensus.io => go.opencensus.io v0.23.0
+	k8s.io/kube-openapi => k8s.io/kube-openapi v0.0.0-20260821135717-be32def86098
 )
 
 exclude github.com/StackExchange/wmi v1.2.0
