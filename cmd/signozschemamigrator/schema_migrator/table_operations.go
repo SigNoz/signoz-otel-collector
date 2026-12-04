@@ -332,7 +332,6 @@ type CreateViewOperation struct {
 	Query    string
 }
 
-// OnCluster specifies the cluster on which the operation should be performed.
 func (c CreateViewOperation) OnCluster(cluster string) Operation {
 	c.cluster = cluster
 	return &c

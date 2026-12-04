@@ -1,9 +1,5 @@
 package schemamigrator
 
-// The condensing views write the 60s reduced tables. Migration 1008 created
-// them; migration 1014 adds _v2 views that also carry __meter_fingerprint,
-// and migration 1015 drops the 1008 views.
-
 func condensingViewName(base string, withMeterFingerprint bool) string {
 	if withMeterFingerprint {
 		return base + "_v2_mv"
