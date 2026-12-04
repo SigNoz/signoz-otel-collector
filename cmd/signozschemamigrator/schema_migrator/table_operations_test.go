@@ -3,6 +3,7 @@ package schemamigrator
 import (
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -262,7 +263,7 @@ func TestCreateView(t *testing.T) {
 		want string
 	}{
 		{
-			name: "create-view",
+			name: "WithParameter",
 			op: CreateViewOperation{
 				Database: "db",
 				ViewName: "view",
@@ -271,7 +272,7 @@ func TestCreateView(t *testing.T) {
 			want: "CREATE VIEW IF NOT EXISTS db.view AS SELECT id FROM db.table WHERE ts >= {start:Int64}",
 		},
 		{
-			name: "create-view-on-cluster",
+			name: "OnCluster",
 			op: CreateViewOperation{
 				Database: "db",
 				ViewName: "view",
@@ -281,12 +282,12 @@ func TestCreateView(t *testing.T) {
 		},
 	}
 
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			require.Equal(t, tc.want, tc.op.ToSQL())
-			require.False(t, tc.op.IsMutation())
-			require.True(t, tc.op.IsIdempotent())
-			require.True(t, tc.op.IsLightweight())
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			assert.Equal(t, testCase.want, testCase.op.ToSQL())
+			assert.False(t, testCase.op.IsMutation())
+			assert.True(t, testCase.op.IsIdempotent())
+			assert.True(t, testCase.op.IsLightweight())
 		})
 	}
 }
