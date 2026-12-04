@@ -8,6 +8,8 @@ import (
 	"github.com/SigNoz/baseplate.go/drain3miner"
 )
 
+const tableWindow = 10 * time.Second
+
 type Config struct {
 	DSN      string `mapstructure:"dsn"`
 	Database string `mapstructure:"database"`
@@ -26,8 +28,7 @@ type Config struct {
 	// it keep their provisional pattern ID.
 	MaxHeld int `mapstructure:"max_held"`
 	// SnapshotEvery is the number of windows between canonical tree snapshots.
-	SnapshotEvery int  `mapstructure:"snapshot_every"`
-	CreateTables  bool `mapstructure:"create_tables"`
+	SnapshotEvery int `mapstructure:"snapshot_every"`
 }
 
 func createDefaultConfig() *Config {
@@ -40,7 +41,6 @@ func createDefaultConfig() *Config {
 		Grace:         30 * time.Second,
 		MaxHeld:       200_000,
 		SnapshotEvery: 360,
-		CreateTables:  true,
 	}
 }
 
@@ -51,8 +51,8 @@ func (c *Config) Validate() error {
 	if c.Database == "" {
 		return errors.New("database must be set")
 	}
-	if c.Window < time.Second || c.Window%time.Second != 0 {
-		return fmt.Errorf("window %s must be a whole number of seconds, at least 1s", c.Window)
+	if c.Window != tableWindow {
+		return fmt.Errorf("window %s must be %s, the window log_pattern_miner_records is created with", c.Window, tableWindow)
 	}
 	if c.Grace < 0 || c.Grace%time.Second != 0 {
 		return fmt.Errorf("grace %s must be a whole number of seconds, 0 or more", c.Grace)

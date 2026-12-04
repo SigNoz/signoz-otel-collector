@@ -16,6 +16,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/SigNoz/signoz-otel-collector/constants"
+	"github.com/SigNoz/signoz-otel-collector/utils/fingerprint"
 )
 
 const (
@@ -37,11 +38,12 @@ type snapshotRow struct {
 }
 
 type heldLine struct {
-	logID  string
-	line   string
-	bucket uint64
-	seq    uint64
-	provID uint64
+	logID       string
+	line        string
+	fingerprint string
+	ts          uint64
+	seq         uint64
+	provID      uint64
 }
 
 // consumeLogs runs concurrently; every other method runs on the sync loop.
@@ -66,7 +68,6 @@ type reconciler struct {
 	outPatterns  []patternRow
 	outChanges   map[uint64]changeRow
 	outSnapshot  *snapshotRow
-	tablesReady  bool
 	canon        drain3miner.Miner
 	canonWindow  uint64
 	canonIDs     map[uint64]struct{}
@@ -123,11 +124,12 @@ func (r *reconciler) consumeLogs(_ context.Context, ld plog.Logs) error {
 	var ready []mapRow
 	rls := ld.ResourceLogs()
 	for i := 0; i < rls.Len(); i++ {
+		fp := fingerprint.CalculateFingerprint(rls.At(i).Resource().Attributes().AsRaw(), fingerprint.ResourceHierarchy())
 		sls := rls.At(i).ScopeLogs()
 		for j := 0; j < sls.Len(); j++ {
 			lrs := sls.At(j).LogRecords()
 			for k := 0; k < lrs.Len(); k++ {
-				if row, ok := r.consumeRecord(m, lrs.At(k), now); ok {
+				if row, ok := r.consumeRecord(m, lrs.At(k), fp, now); ok {
 					ready = append(ready, row)
 				}
 			}
@@ -144,30 +146,31 @@ func (r *reconciler) consumeLogs(_ context.Context, ld plog.Logs) error {
 // consumeRecord returns the line's map row when its pattern is known now.
 // A held line gets its row when its window closes; a line without a log ID
 // is mined but gets no row.
-func (r *reconciler) consumeRecord(m *miners, lr plog.LogRecord, now time.Time) (mapRow, bool) {
+func (r *reconciler) consumeRecord(m *miners, lr plog.LogRecord, fp string, now time.Time) (mapRow, bool) {
 	msg := message(lr.Body())
 	ts := recordTime(lr, now)
 	id := logID(lr)
 	if p, ok := m.canon.Match(msg); ok {
-		return mapRow{bucket: bucket(ts.Unix()), logID: id, patternID: p.ID}, id != ""
+		return newMapRow(id, fp, ts, p.ID), id != ""
 	}
 	p, change := m.local.Process(msg)
-	if r.hold(id, msg, p.ID, change != nil, ts) {
+	if r.hold(heldLine{logID: id, line: msg, fingerprint: fp, ts: ts, provID: p.ID}, change != nil) {
 		return mapRow{}, false
 	}
-	return mapRow{bucket: bucket(ts.Unix()), logID: id, patternID: p.ID}, id != ""
+	return newMapRow(id, fp, ts, p.ID), id != ""
 }
 
-func (r *reconciler) hold(logID, msg string, provID uint64, changed bool, ts time.Time) bool {
+func (r *reconciler) hold(h heldLine, changed bool) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if changed {
-		r.pending = append(r.pending, record{ts: ts.UnixNano(), line: msg, provID: provID})
+		r.pending = append(r.pending, record{ts: int64(h.ts), line: h.line, provID: h.provID})
 	}
-	if logID == "" || len(r.held) >= r.cfg.MaxHeld {
+	if h.logID == "" || len(r.held) >= r.cfg.MaxHeld {
 		return false
 	}
-	r.held = append(r.held, heldLine{logID: logID, line: msg, bucket: bucket(ts.Unix()), seq: r.seq, provID: provID})
+	h.seq = r.seq
+	r.held = append(r.held, h)
 	return true
 }
 
@@ -224,7 +227,7 @@ func (r *reconciler) flushOnShutdown(ctx context.Context) error {
 	r.pending, r.held, r.ready = nil, nil, nil
 	r.mu.Unlock()
 	for _, h := range held {
-		rows = append(rows, mapRow{bucket: h.bucket, logID: h.logID, patternID: r.resolve(h.provID)})
+		rows = append(rows, newMapRow(h.logID, h.fingerprint, h.ts, r.resolve(h.provID)))
 	}
 	return errors.Join(
 		r.store.insertRecords(ctx, r.instance, recs),
@@ -233,12 +236,6 @@ func (r *reconciler) flushOnShutdown(ctx context.Context) error {
 }
 
 func (r *reconciler) step(ctx context.Context) error {
-	if r.cfg.CreateTables && !r.tablesReady {
-		if err := r.store.createTables(ctx); err != nil {
-			return err
-		}
-		r.tablesReady = true
-	}
 	now, err := r.flush(ctx)
 	if err != nil {
 		return err
@@ -556,7 +553,7 @@ func (r *reconciler) release(ctx context.Context) error {
 		if p, ok := canon.Match(h.line); ok {
 			id = p.ID
 		}
-		rows[i] = mapRow{bucket: h.bucket, logID: h.logID, patternID: id}
+		rows[i] = newMapRow(h.logID, h.fingerprint, h.ts, id)
 	}
 	if err := r.store.insertMap(ctx, rows); err != nil {
 		r.mu.Lock()
@@ -590,6 +587,10 @@ func (r *reconciler) writeBucketPatterns(ctx context.Context, now time.Time) err
 	return nil
 }
 
+func newMapRow(logID, fp string, ts, patternID uint64) mapRow {
+	return mapRow{bucket: bucket(int64(ts / uint64(time.Second))), fingerprint: fp, ts: ts, logID: logID, patternID: patternID}
+}
+
 func bucket(unixSeconds int64) uint64 {
 	return uint64(unixSeconds / bucketSeconds * bucketSeconds)
 }
@@ -601,13 +602,15 @@ func logID(lr plog.LogRecord) string {
 	return ""
 }
 
-func recordTime(lr plog.LogRecord, now time.Time) time.Time {
+// recordTime is the log's timestamp in nanoseconds, chosen as the logs
+// exporter chooses it.
+func recordTime(lr plog.LogRecord, now time.Time) uint64 {
 	for _, ts := range []pcommon.Timestamp{lr.Timestamp(), lr.ObservedTimestamp()} {
 		if ts != 0 {
-			return ts.AsTime()
+			return uint64(ts)
 		}
 	}
-	return now
+	return uint64(now.UnixNano())
 }
 
 func message(body pcommon.Value) string {

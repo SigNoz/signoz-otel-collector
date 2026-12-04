@@ -17,6 +17,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/SigNoz/signoz-otel-collector/constants"
+	"github.com/SigNoz/signoz-otel-collector/utils/fingerprint"
 )
 
 type memRecord struct {
@@ -34,10 +35,11 @@ type memStore struct {
 	patterns  []patternRow
 	changes   map[uint64]changeRow
 	mapped    map[string]uint64
+	rows      map[string]mapRow
 }
 
 func newMemStore(nowSec int64) *memStore {
-	return &memStore{nowSec: nowSec, windowSec: 10, snapshots: map[uint64][]byte{}, changes: map[uint64]changeRow{}, mapped: map[string]uint64{}}
+	return &memStore{nowSec: nowSec, windowSec: 10, snapshots: map[uint64][]byte{}, changes: map[uint64]changeRow{}, mapped: map[string]uint64{}, rows: map[string]mapRow{}}
 }
 
 func (s *memStore) advance(seconds int64) {
@@ -45,8 +47,6 @@ func (s *memStore) advance(seconds int64) {
 	defer s.mu.Unlock()
 	s.nowSec += seconds
 }
-
-func (s *memStore) createTables(context.Context) error { return nil }
 
 func (s *memStore) now(context.Context) (time.Time, error) {
 	s.mu.Lock()
@@ -161,6 +161,7 @@ func (s *memStore) insertMap(_ context.Context, rows []mapRow) error {
 	defer s.mu.Unlock()
 	for _, r := range rows {
 		s.mapped[r.logID] = r.patternID
+		s.rows[r.logID] = r
 	}
 	return nil
 }
@@ -337,6 +338,24 @@ func TestReconcile_WidenedPattern_ChangesPointToLatest(t *testing.T) {
 	assert.Equal(t, after, st.mapped[got[0]])
 }
 
+func TestReconcile_MapRows_CarryLogTimeAndResourceFingerprint(t *testing.T) {
+	st := newMemStore(1_800_000_000)
+	a := newTestReconciler(t, st, "a", nil)
+	ts := time.Unix(st.nowSec-900, 250)
+
+	steps(t, st, 1, a)
+	ld, ids := logsOf(ts, "cache warmed in 12 ms")
+	ld.ResourceLogs().At(0).Resource().Attributes().PutStr("service.name", "cart")
+	require.NoError(t, a.consumeLogs(context.Background(), ld))
+	steps(t, st, 6, a)
+
+	require.Contains(t, st.rows, ids[0])
+	row := st.rows[ids[0]]
+	assert.Equal(t, uint64(ts.UnixNano()), row.ts)
+	assert.Equal(t, uint64(1_799_998_200), row.bucket)
+	assert.Equal(t, fingerprint.CalculateFingerprint(map[string]any{"service.name": "cart"}, fingerprint.ResourceHierarchy()), row.fingerprint)
+}
+
 func TestConfig_Validate(t *testing.T) {
 	testCases := []struct {
 		name    string
@@ -346,6 +365,7 @@ func TestConfig_Validate(t *testing.T) {
 		{name: "Default_Valid", mutate: func(*Config) {}},
 		{name: "EmptyDSN_Invalid", mutate: func(c *Config) { c.DSN = "" }, wantErr: true},
 		{name: "SubSecondWindow_Invalid", mutate: func(c *Config) { c.Window = 1500 * time.Millisecond }, wantErr: true},
+		{name: "WindowOtherThanTable_Invalid", mutate: func(c *Config) { c.Window = 20 * time.Second }, wantErr: true},
 		{name: "NegativeGrace_Invalid", mutate: func(c *Config) { c.Grace = -time.Second }, wantErr: true},
 		{name: "ZeroSnapshotEvery_Invalid", mutate: func(c *Config) { c.SnapshotEvery = 0 }, wantErr: true},
 		{name: "ShallowDepth_Invalid", mutate: func(c *Config) { c.Depth = 2 }, wantErr: true},

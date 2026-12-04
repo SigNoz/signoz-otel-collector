@@ -4,12 +4,15 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
+
+	schemamigrator "github.com/SigNoz/signoz-otel-collector/cmd/signozschemamigrator/schema_migrator"
 )
 
 // TestClickhouseStore_TwoInstances runs against the ClickHouse at
@@ -28,11 +31,11 @@ func TestClickhouseStore_TwoInstances(t *testing.T) {
 	cfg.Window = time.Second
 	cfg.Grace = time.Second
 	cfg.SnapshotEvery = 1
-	require.NoError(t, cfg.Validate())
 
 	admin, err := newClickhouseStore(dsn, db, cfg.Window)
 	require.NoError(t, err)
 	require.NoError(t, admin.conn.Exec(ctx, "CREATE DATABASE "+db))
+	createTables(t, admin, db, cfg.Window)
 	t.Cleanup(func() {
 		_ = admin.conn.Exec(context.Background(), "DROP DATABASE "+db)
 		_ = admin.close()
@@ -73,7 +76,7 @@ func TestClickhouseStore_TwoInstances(t *testing.T) {
 	assert.Equal(t, stateA, stateB)
 
 	ids := map[string]uint64{}
-	rows, err := admin.conn.Query(ctx, "SELECT log_id, pattern_id FROM "+db+".log_pattern_map")
+	rows, err := admin.conn.Query(ctx, "SELECT log_id, pattern_id FROM "+db+".distributed_log_pattern_mappings")
 	require.NoError(t, err)
 	for rows.Next() {
 		var logID string
@@ -96,6 +99,30 @@ func TestClickhouseStore_TwoInstances(t *testing.T) {
 	}
 
 	var templates uint64
-	require.NoError(t, admin.conn.QueryRow(ctx, "SELECT uniqExact(pattern_id) FROM "+db+".log_patterns FINAL").Scan(&templates))
+	require.NoError(t, admin.conn.QueryRow(ctx, "SELECT uniqExact(pattern_id) FROM "+db+".log_pattern_templates FINAL").Scan(&templates))
 	assert.GreaterOrEqual(t, templates, uint64(2))
+}
+
+// createTables creates the schema migrator's pattern tables in db on a single
+// node: the distributed mappings table becomes a plain table and window_id
+// uses the test's window.
+func createTables(t *testing.T, st *clickhouseStore, db string, window time.Duration) {
+	t.Helper()
+	var migration *schemamigrator.SchemaMigrationRecord
+	for i := range schemamigrator.LogsMigrations {
+		if schemamigrator.LogsMigrations[i].MigrationID == 2009 {
+			migration = &schemamigrator.LogsMigrations[i]
+		}
+	}
+	require.NotNil(t, migration)
+	for _, item := range migration.UpItems {
+		op, ok := item.(schemamigrator.CreateTableOperation)
+		require.True(t, ok)
+		op.Database = db
+		if _, ok := op.Engine.(schemamigrator.Distributed); ok {
+			op.Engine = schemamigrator.MergeTree{OrderBy: "log_id"}
+		}
+		sql := strings.ReplaceAll(op.ToSQL(), "toUnixTimestamp(inserted_at), 10)", fmt.Sprintf("toUnixTimestamp(inserted_at), %d)", int(window.Seconds())))
+		require.NoError(t, st.conn.Exec(context.Background(), sql))
+	}
 }
