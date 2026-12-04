@@ -34,16 +34,17 @@ import (
 	"go.uber.org/zap"
 
 	pkgfingerprint "github.com/SigNoz/signoz-otel-collector/internal/common/fingerprint"
+	"github.com/SigNoz/signoz-otel-collector/pkg/metricreductionrule"
 	"github.com/SigNoz/signoz-otel-collector/pkg/timebucketedset"
 )
 
 var (
-	countSuffix       = ".count"
-	sumSuffix         = ".sum"
-	minSuffix         = ".min"
-	maxSuffix         = ".max"
-	bucketSuffix      = ".bucket"
-	quantilesSuffix   = ".quantile"
+	countSuffix       = metricreductionrule.CountSuffix
+	sumSuffix         = metricreductionrule.SumSuffix
+	minSuffix         = metricreductionrule.MinSuffix
+	maxSuffix         = metricreductionrule.MaxSuffix
+	bucketSuffix      = metricreductionrule.BucketSuffix
+	quantilesSuffix   = metricreductionrule.QuantilesSuffix
 	samplesSQLTmpl    = "INSERT INTO %s.%s (env, temporality, metric_name, fingerprint, unix_milli, value, flags, inserted_at_unix_milli) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
 	timeSeriesSQLTmpl = "INSERT INTO %s.%s (env, temporality, metric_name, description, unit, type, is_monotonic, fingerprint, unix_milli, labels, attrs, scope_attrs, resource_attrs, __normalized, inserted_at_unix_milli) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
 	metadataSQLTmpl   = "INSERT INTO %s.%s (temporality, metric_name, description, unit, type, is_monotonic, attr_name, attr_type, attr_datatype, attr_string_value, first_reported_unix_milli, last_reported_unix_milli) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
@@ -78,9 +79,8 @@ type clickhouseMetricsExporter struct {
 	usageCollector *usage.UsageCollector
 	exporterID     uuid.UUID
 
-	reductionRules       atomic.Pointer[ruleSet]
-	reductionActiveRules metricapi.Int64Gauge
-	reductionPollErrors  metricapi.Int64Counter
+	rules            metricreductionrule.Source
+	reductionEnabled bool
 
 	lastSamplesLen  atomic.Int64
 	lastTsLen       atomic.Int64
@@ -253,32 +253,11 @@ func NewClickHouseExporter(opts ...ExporterOption) (*clickhouseMetricsExporter, 
 		chExporter.logger.Warn("enable_exp_hist no longer writes DD sketches: exponential histogram percentiles are unavailable; only .count, .sum, .min and .max samples are written")
 	}
 
-	if chExporter.cfg.Reduction.Enabled {
-		chExporter.samplesSQL = fmt.Sprintf(bufferSamplesSQLTmpl, chExporter.cfg.Database, chExporter.cfg.Reduction.BufferSamplesTable)
-		chExporter.timeSeriesSQL = fmt.Sprintf(bufferTimeSeriesSQLTmpl, chExporter.cfg.Database, chExporter.cfg.Reduction.BufferTimeSeriesTable)
-	} else {
-		chExporter.samplesSQL = fmt.Sprintf(samplesSQLTmpl, chExporter.cfg.Database, chExporter.cfg.SamplesTable)
-		chExporter.timeSeriesSQL = fmt.Sprintf(timeSeriesSQLTmpl, chExporter.cfg.Database, chExporter.cfg.TimeSeriesTable)
-	}
+	chExporter.samplesSQL = fmt.Sprintf(samplesSQLTmpl, chExporter.cfg.Database, chExporter.cfg.SamplesTable)
+	chExporter.timeSeriesSQL = fmt.Sprintf(timeSeriesSQLTmpl, chExporter.cfg.Database, chExporter.cfg.TimeSeriesTable)
 	chExporter.metadataSQL = fmt.Sprintf(metadataSQLTmpl, chExporter.cfg.Database, chExporter.cfg.MetadataTable)
 
 	var err error
-	if chExporter.cfg.Reduction.Enabled {
-		chExporter.reductionActiveRules, err = chExporter.meter.Int64Gauge(
-			"exporter_reduction_active_rules",
-			metricapi.WithDescription("Number of active metric reduction rules"),
-		)
-		if err != nil {
-			return nil, err
-		}
-		chExporter.reductionPollErrors, err = chExporter.meter.Int64Counter(
-			"exporter_reduction_rule_poll_errors",
-			metricapi.WithDescription("Number of failed metric reduction rule polls"),
-		)
-		if err != nil {
-			return nil, err
-		}
-	}
 	chExporter.processMetricsDuration, err = chExporter.meter.Float64Histogram(
 		"exporter_prepare_metrics_duration",
 		metricapi.WithDescription("Time taken (in millis) for exporter to prepare metrics"),
@@ -324,12 +303,18 @@ func NewClickHouseExporter(opts ...ExporterOption) (*clickhouseMetricsExporter, 
 }
 
 func (c *clickhouseMetricsExporter) Start(ctx context.Context, host component.Host) error {
-	if c.cfg.Reduction.Enabled {
-		// fail open: with no rules loaded everything is written unreduced, which is always correct
-		pollCtx, cancel := context.WithTimeout(ctx, rulesPollTimeout)
-		c.pollReductionRules(pollCtx)
-		cancel()
-		c.startReductionRulesPoller()
+	rules, err := metricreductionrule.FromHost(host, c.cfg.Rules)
+	if err != nil {
+		return err
+	}
+	c.rules = rules
+	c.reductionEnabled = rules != nil && rules.Enabled()
+	if c.reductionEnabled {
+		c.samplesSQL = fmt.Sprintf(bufferSamplesSQLTmpl, c.cfg.Database, c.cfg.Reduction.BufferSamplesTable)
+		c.timeSeriesSQL = fmt.Sprintf(bufferTimeSeriesSQLTmpl, c.cfg.Database, c.cfg.Reduction.BufferTimeSeriesTable)
+		if c.usageCollector != nil {
+			c.usageCollector.StartReducedUsageReporter()
+		}
 	}
 	return nil
 }
@@ -1113,7 +1098,7 @@ func (c *clickhouseMetricsExporter) writeBatch(ctx context.Context, batch *batch
 
 		for i := range samples {
 			sample := &samples[i]
-			if c.cfg.Reduction.Enabled {
+			if c.reductionEnabled {
 				err = statement.Append(
 					sample.env,
 					sample.temporality.String(),
@@ -1258,7 +1243,7 @@ func writtenTimeSeriesIDs(timeSeries []ts) iter.Seq2[[]byte, int64] {
 
 func (c *clickhouseMetricsExporter) appendTimeSeriesRow(statement driver.Batch, row *ts, unixMilli int64) error {
 	insertedAt := time.Now().UnixMilli()
-	if c.cfg.Reduction.Enabled {
+	if c.reductionEnabled {
 		return statement.Append(
 			row.env,
 			row.temporality.String(),
