@@ -368,8 +368,8 @@ var MeterMigrations = []SchemaMigrationRecord{
 				ViewName: "condensed_samples",
 				Query: `SELECT
 							'Delta' AS temporality,
-							'signoz.meter.metric.datapoint.count' AS metric_name,
-							'The number of data points indexed.' AS description,
+							'signoz.meter.metric.datapoint.condensed.count' AS metric_name,
+							'The number of condensed metric data points indexed.' AS description,
 							'1' AS unit,
 							'Sum' AS type,
 							true AS is_monotonic,
