@@ -374,7 +374,7 @@ var MeterMigrations = []SchemaMigrationRecord{
 							'Sum' AS type,
 							true AS is_monotonic,
 							dimensions.meter_dimensions AS labels,
-							cityHash64(dimensions.meter_dimensions) AS fingerprint,
+							counts.meter_fingerprint AS fingerprint,
 							counts.unix_milli + 7200000 AS unix_milli,
 							toFloat64(counts.value) AS value
 						FROM
