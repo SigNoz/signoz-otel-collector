@@ -75,6 +75,8 @@ type kafkaLogsConsumer struct {
 
 	autocommitEnabled bool
 	messageMarking    MessageMarking
+
+	telemetryBuilder *metadata.TelemetryBuilder
 }
 
 var _ receiver.Traces = (*kafkaTracesConsumer)(nil)
@@ -398,8 +400,15 @@ func (c *kafkaLogsConsumer) Start(_ context.Context, host component.Host) error 
 		return err
 	}
 
+	c.telemetryBuilder, err = metadata.NewTelemetryBuilder(c.settings.TelemetrySettings)
+	if err != nil {
+		return err
+	}
+
 	logsConsumerGroup := &logsConsumerGroupHandler{
 		id:                c.settings.ID,
+		telemetryBuilder:  c.telemetryBuilder,
+		receiverAttr:      metric.WithAttributeSet(attribute.NewSet(attribute.String("receiver", c.settings.ID.String()))),
 		logger:            c.settings.Logger,
 		unmarshaler:       c.unmarshaler,
 		nextConsumer:      c.nextConsumer,
@@ -443,6 +452,9 @@ func (c *kafkaLogsConsumer) consumeLoop(ctx context.Context, handler sarama.Cons
 }
 
 func (c *kafkaLogsConsumer) Shutdown(context.Context) error {
+	if c.telemetryBuilder != nil {
+		c.telemetryBuilder.Shutdown()
+	}
 	c.cancelConsumeLoop()
 	return c.consumerGroup.Close()
 }
@@ -541,6 +553,9 @@ type logsConsumerGroupHandler struct {
 
 	autocommitEnabled bool
 	messageMarking    MessageMarking
+
+	telemetryBuilder *metadata.TelemetryBuilder
+	receiverAttr     metric.MeasurementOption
 }
 
 var _ sarama.ConsumerGroupHandler = (*tracesConsumerGroupHandler)(nil)
@@ -812,6 +827,16 @@ func (c *logsConsumerGroupHandler) ConsumeClaim(session sarama.ConsumerGroupSess
 			)
 
 			logs, err := c.unmarshaler.Unmarshal(message.Value)
+			var droppedErr *droppedLogRecordsError
+			if errors.As(err, &droppedErr) {
+				c.logger.Warn("dropped log records from message",
+					zap.Error(err),
+					zap.String("topic", message.Topic),
+					zap.Int32("partition", message.Partition),
+					zap.Int64("offset", message.Offset))
+				c.telemetryBuilder.SignozkafkareceiverDroppedLogRecords.Add(session.Context(), int64(droppedErr.dropped), c.receiverAttr)
+				err = nil
+			}
 			if err != nil {
 				c.logger.Error("failed to unmarshal message", zap.Error(err))
 				if c.messageMarking.After && c.messageMarking.OnError {
