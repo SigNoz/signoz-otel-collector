@@ -8,3 +8,22 @@ status:
 tests:
   skip_lifecycle: true
   skip_shutdown: true
+
+attributes:
+  reason:
+    description: Why the message could not be unmarshaled. recursion_depth is pdata's fixed nesting limit.
+    type: string
+    enum: [recursion_depth, other]
+
+telemetry:
+  metrics:
+    signozkafkareceiver.unmarshal.errors:
+      enabled: true
+      stability: alpha
+      prefix: otelcol.
+      description: Kafka messages that failed to unmarshal, by reason.
+      unit: "{message}"
+      sum:
+        value_type: int
+        monotonic: true
+      attributes: [reason]
