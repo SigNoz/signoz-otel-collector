@@ -4,7 +4,14 @@
 package signozkafkareceiver // import "github.com/SigNoz/signoz-otel-collector/receiver/signozkafkareceiver"
 
 import (
+	"context"
+	"strings"
+
+	"go.opentelemetry.io/collector/component"
+	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
+
+	"github.com/SigNoz/signoz-otel-collector/receiver/signozkafkareceiver/internal/metadata"
 )
 
 type KafkaReceiverMetrics struct {
@@ -16,9 +23,26 @@ type KafkaReceiverMetrics struct {
 	partitionClose metric.Int64Counter
 
 	processingTime metric.Float64Histogram
+
+	telemetry                    *metadata.TelemetryBuilder
+	unmarshalErrorRecursionDepth metric.AddOption
+	unmarshalErrorOther          metric.AddOption
 }
 
-func NewKafkaReceiverMetrics(meter metric.Meter) (*KafkaReceiverMetrics, error) {
+func (m *KafkaReceiverMetrics) recordUnmarshalError(ctx context.Context, err error) {
+	reason := m.unmarshalErrorOther
+	if strings.Contains(err.Error(), pdataRecursionDepthError) {
+		reason = m.unmarshalErrorRecursionDepth
+	}
+	m.telemetry.SignozkafkareceiverUnmarshalErrors.Add(ctx, 1, reason)
+}
+
+func NewKafkaReceiverMetrics(settings component.TelemetrySettings) (*KafkaReceiverMetrics, error) {
+	telemetry, err := metadata.NewTelemetryBuilder(settings)
+	if err != nil {
+		return nil, err
+	}
+	meter := metadata.Meter(settings)
 	messagesCount, err := meter.Int64Counter(
 		"kafka_receiver_messages",
 		metric.WithDescription("Number of received messages"),
@@ -72,5 +96,9 @@ func NewKafkaReceiverMetrics(meter metric.Meter) (*KafkaReceiverMetrics, error) 
 		partitionStart:   partitionStart,
 		partitionClose:   partitionClose,
 		processingTime:   processingTime,
+
+		telemetry:                    telemetry,
+		unmarshalErrorRecursionDepth: metric.WithAttributeSet(attribute.NewSet(attribute.String("reason", "recursion_depth"))),
+		unmarshalErrorOther:          metric.WithAttributeSet(attribute.NewSet(attribute.String("reason", "other"))),
 	}, nil
 }
