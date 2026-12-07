@@ -281,6 +281,7 @@ require (
 	go.opentelemetry.io/otel/metric v1.47.1-0.20261112115731-9f099277e0af
 	go.opentelemetry.io/otel/sdk/metric v1.47.1-0.20261112115731-9f099277e0af
 	go.opentelemetry.io/otel/trace v1.47.1-0.20261112115731-9f099277e0af
+	go.opentelemetry.io/proto/otlp v1.11.1
 	go.uber.org/atomic v1.12.0
 	go.uber.org/goleak v1.3.0
 	go.uber.org/multierr v1.11.0
@@ -881,7 +882,6 @@ require (
 	go.opentelemetry.io/otel/schema v0.0.19 // indirect
 	go.opentelemetry.io/otel/sdk v1.47.1-0.20261112115731-9f099277e0af // indirect
 	go.opentelemetry.io/otel/sdk/log v1.47.0 // indirect
-	go.opentelemetry.io/proto/otlp v1.11.1 // indirect
 	go.uber.org/mock v0.6.0 // indirect
 	go.uber.org/zap/exp v0.3.0 // indirect
 	go.yaml.in/yaml/v2 v2.4.5 // indirect
