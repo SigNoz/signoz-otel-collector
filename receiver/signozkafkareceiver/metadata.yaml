@@ -5,6 +5,24 @@ status:
   stability:
     beta: [metrics, logs, traces]
 
+attributes:
+  receiver:
+    description: Receiver component ID.
+    type: string
+
+telemetry:
+  metrics:
+    signozkafkareceiver.dropped_log_records:
+      enabled: true
+      stability: alpha
+      prefix: otelcol.
+      description: Log records dropped for exceeding the pdata nesting limit; the rest of their message is kept.
+      unit: "{record}"
+      sum:
+        value_type: int
+        monotonic: true
+      attributes: [receiver]
+
 tests:
   skip_lifecycle: true
   skip_shutdown: true
