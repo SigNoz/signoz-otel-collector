@@ -136,14 +136,21 @@ func (cmd *bootstrap) CreateDatabases(ctx context.Context) error {
 
 	for _, database := range schemamigrator.Databases {
 		if _, ok := databases[database]; !ok {
-			command := fmt.Sprintf("CREATE DATABASE %s ON CLUSTER %s", database, cmd.cluster)
-			if err := cmd.conn.Exec(ctx, command); err != nil {
+			if err := cmd.conn.Exec(ctx, createDatabaseQuery(database, cmd.cluster)); err != nil {
 				return err
 			}
 		}
 	}
 
 	return nil
+}
+
+func createDatabaseQuery(database string, cluster string) string {
+	query := fmt.Sprintf("CREATE DATABASE %s", database)
+	if cluster != "" {
+		query = fmt.Sprintf("%s ON CLUSTER %s", query, cluster)
+	}
+	return query
 }
 
 func (cmd *bootstrap) CreateMigrationTables(ctx context.Context) error {
