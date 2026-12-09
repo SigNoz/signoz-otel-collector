@@ -1031,7 +1031,6 @@ func (m *MigrationManager) updateMigrationEntry(ctx context.Context, db string, 
 func (m *MigrationManager) RunOperation(ctx context.Context, operation Operation, migrationID uint64, database string, skipStatusUpdate bool) error {
 	m.logger.Info("Running operation", zap.Uint64("migration_id", migrationID), zap.String("database", database), zap.Bool("skip_status_update", skipStatusUpdate))
 	start := time.Now()
-	var sql string
 	if m.clusterName != "" {
 		operation = operation.OnCluster(m.clusterName)
 	}
@@ -1074,15 +1073,23 @@ func (m *MigrationManager) RunOperation(ctx context.Context, operation Operation
 		}
 	}
 
-	sql = operation.ToSQL()
-	m.logger.Info("Running operation", zap.String("sql", sql))
-	err := m.conn.Exec(ctx, sql)
+	sql, err := operationSQL(ctx, m.conn, operation)
 	if err != nil {
 		updateErr := m.updateMigrationEntry(ctx, database, migrationID, FailedStatus, err.Error())
 		if updateErr != nil {
 			return errors.Join(err, updateErr)
 		}
 		return err
+	}
+	if sql != "" {
+		m.logger.Info("Running operation", zap.String("sql", sql))
+		if err := m.conn.Exec(ctx, sql); err != nil {
+			updateErr := m.updateMigrationEntry(ctx, database, migrationID, FailedStatus, err.Error())
+			if updateErr != nil {
+				return errors.Join(err, updateErr)
+			}
+			return err
+		}
 	}
 
 	m.logger.Info("Waiting for running mutations after running the operation")
@@ -1117,7 +1124,6 @@ func (m *MigrationManager) RunOperationWithoutUpdate(ctx context.Context, operat
 	m.logger.Info("Running operation", zap.Uint64("migration_id", migrationID), zap.String("database", database))
 	start := time.Now()
 
-	var sql string
 	if m.clusterName != "" {
 		operation = operation.OnCluster(m.clusterName)
 	}
@@ -1143,11 +1149,15 @@ func (m *MigrationManager) RunOperationWithoutUpdate(ctx context.Context, operat
 		}
 	}
 
-	sql = operation.ToSQL()
-	m.logger.Info("Running operation", zap.String("sql", sql))
-	err := m.conn.Exec(ctx, sql)
+	sql, err := operationSQL(ctx, m.conn, operation)
 	if err != nil {
 		return err
+	}
+	if sql != "" {
+		m.logger.Info("Running operation", zap.String("sql", sql))
+		if err := m.conn.Exec(ctx, sql); err != nil {
+			return err
+		}
 	}
 
 	duration := time.Since(start)
