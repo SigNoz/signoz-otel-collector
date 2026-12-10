@@ -71,12 +71,11 @@ func TestTracesToMetrics(t *testing.T) {
 type testSource struct {
 	component.StartFunc
 	component.ShutdownFunc
-	enabled bool
-	rules   metricreductionrule.RuleSet
+	rules metricreductionrule.RuleSet
 }
 
-func (s testSource) Enabled() bool {
-	return s.enabled
+func (testSource) Enabled() bool {
+	return true
 }
 
 func (s testSource) Current() metricreductionrule.RuleSet {
@@ -117,28 +116,13 @@ func TestMetricsToMetrics(t *testing.T) {
 			expectedCount: 100,
 		},
 		{
-			name: "ExtensionDisabled_WithRule_NothingRouted",
-			cfg: &Config{
-				Dimensions:           []Dimension{{Name: "resource.attr_0"}},
-				MetricsFlushInterval: time.Millisecond,
-				Rules:                &metricreductionrule.Config{Extension: rulesID},
-			},
-			host: testHost{rulesID: testSource{enabled: false, rules: metricreductionrule.RuleSet{
-				"system.memory.usage0": metricreductionrule.NewReductionRule(map[string]struct{}{"pod": {}}, false, 0),
-			}}},
-			// 10 metrics * 10 data points = 100
-			expectedIngested: 100,
-			// extension disabled, nothing routed = 100
-			expectedCount: 100,
-		},
-		{
 			name: "ExtensionEnabled_WithRule_RoutedExcluded",
 			cfg: &Config{
 				Dimensions:           []Dimension{{Name: "resource.attr_0"}},
 				MetricsFlushInterval: time.Millisecond,
 				Rules:                &metricreductionrule.Config{Extension: rulesID},
 			},
-			host: testHost{rulesID: testSource{enabled: true, rules: metricreductionrule.RuleSet{
+			host: testHost{rulesID: testSource{rules: metricreductionrule.RuleSet{
 				"system.memory.usage0": metricreductionrule.NewReductionRule(map[string]struct{}{"pod": {}}, false, 0),
 			}}},
 			// 10 metrics * 10 data points = 100

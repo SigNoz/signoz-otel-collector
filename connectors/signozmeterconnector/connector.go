@@ -341,7 +341,7 @@ func (meterconnector *meterConnector) aggregateMeterMetricsFromTraces(traces ptr
 // generate the aggregated data from the metrics data stream
 func (meterconnector *meterConnector) aggregateMeterMetricsFromMetrics(metrics pmetric.Metrics) {
 	var rules metricreductionrule.RuleSet
-	if meterconnector.rules != nil && meterconnector.rules.Enabled() {
+	if meterconnector.rules != nil {
 		rules = meterconnector.rules.Current()
 	}
 	for i := 0; i < metrics.ResourceMetrics().Len(); i++ {

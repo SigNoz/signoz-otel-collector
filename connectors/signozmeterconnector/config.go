@@ -15,9 +15,6 @@ const (
 	metricNameSpansSize  = "signoz.meter.span.size"
 	metricDescSpansSize  = "The size of spans observed."
 
-	// ingested counts every data point received. indexed (datapoint.count) is what is
-	// stored and queryable: ingested minus the data points reduction rules condense.
-	// SigNoz adds the condensed rows to datapoint.count separately.
 	metricNameMetricsDataPointsCount         = "signoz.meter.metric.datapoint.count"
 	metricDescMetricsDataPointsCount         = "The number of data points indexed."
 	metricNameMetricsDataPointsIngestedCount = "signoz.meter.metric.datapoint.ingested.count"
