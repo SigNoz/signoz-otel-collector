@@ -27,7 +27,7 @@ func registerAsyncUp(parentCmd *cobra.Command, logger *zap.Logger) {
 		Short:        "Runs 'up' async migrations for the store. Up async migrations are used to apply new async migrations to the store.",
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			up, err := newAsyncUp(config.Clickhouse.DSN, config.Clickhouse.Cluster, config.Clickhouse.Replication, config.MigrateSyncUp.Timeout, logger)
+			up, err := newAsyncUp(config.Clickhouse.DSN, config.Clickhouse.Cluster, config.Clickhouse.Replication, config.Clickhouse.SkipHostChecks, config.MigrateSyncUp.Timeout, logger)
 			if err != nil {
 				return err
 			}
@@ -46,7 +46,7 @@ func registerAsyncUp(parentCmd *cobra.Command, logger *zap.Logger) {
 	parentCmd.AddCommand(syncUpCommand)
 }
 
-func newAsyncUp(dsn string, cluster string, replication bool, timeout time.Duration, logger *zap.Logger) (*asyncUp, error) {
+func newAsyncUp(dsn string, cluster string, replication bool, skipHostChecks bool, timeout time.Duration, logger *zap.Logger) (*asyncUp, error) {
 	opts, err := clickhouse.ParseDSN(dsn)
 	if err != nil {
 		return nil, err
@@ -60,6 +60,7 @@ func newAsyncUp(dsn string, cluster string, replication bool, timeout time.Durat
 	migrationManager, err := schemamigrator.NewMigrationManager(
 		schemamigrator.WithClusterName(cluster),
 		schemamigrator.WithReplicationEnabled(replication),
+		schemamigrator.WithDevelopment(skipHostChecks),
 		schemamigrator.WithConn(conn),
 		schemamigrator.WithConnOptions(*opts),
 		schemamigrator.WithLogger(logger),

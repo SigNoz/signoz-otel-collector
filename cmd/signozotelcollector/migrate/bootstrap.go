@@ -26,7 +26,7 @@ func registerBootstrap(parentCmd *cobra.Command, logger *zap.Logger) {
 		Use:   "bootstrap",
 		Short: "Creates the necessary tables to track status of migrations. A migration table is typically created to track the status of migrations. This command creates the necessary tables to track the status of migrations.",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			bootstrap, err := newBootstrap(config.Clickhouse.DSN, config.Clickhouse.Cluster, config.Clickhouse.Replication, config.MigrateBootstrap.Timeout, logger)
+			bootstrap, err := newBootstrap(config.Clickhouse.DSN, config.Clickhouse.Cluster, config.Clickhouse.Replication, config.Clickhouse.SkipHostChecks, config.MigrateBootstrap.Timeout, logger)
 			if err != nil {
 				return err
 			}
@@ -43,7 +43,7 @@ func registerBootstrap(parentCmd *cobra.Command, logger *zap.Logger) {
 	parentCmd.AddCommand(cmd)
 }
 
-func newBootstrap(dsn string, cluster string, replication bool, timeout time.Duration, logger *zap.Logger) (*bootstrap, error) {
+func newBootstrap(dsn string, cluster string, replication bool, skipHostChecks bool, timeout time.Duration, logger *zap.Logger) (*bootstrap, error) {
 	opts, err := clickhouse.ParseDSN(dsn)
 	if err != nil {
 		return nil, err
@@ -57,6 +57,7 @@ func newBootstrap(dsn string, cluster string, replication bool, timeout time.Dur
 	migrationManager, err := schemamigrator.NewMigrationManager(
 		schemamigrator.WithClusterName(cluster),
 		schemamigrator.WithReplicationEnabled(replication),
+		schemamigrator.WithDevelopment(skipHostChecks),
 		schemamigrator.WithConn(conn),
 		schemamigrator.WithConnOptions(*opts),
 		schemamigrator.WithLogger(logger),
