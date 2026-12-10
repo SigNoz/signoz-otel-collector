@@ -2341,7 +2341,7 @@ var MetricsMigrations = []SchemaMigrationRecord{
 			AlterTableAddColumn{
 				Database: "signoz_metrics",
 				Table:    "distributed_samples_v4_buffer",
-				Column:   Column{Name: "__meter_fingerprint", Type: ColumnTypeUInt64, Default: "0"},
+				Column:   Column{Name: "__meter_fingerprint", Type: ColumnTypeUInt64, Codec: "ZSTD(1)", Default: "0"},
 			},
 			AlterTableAddColumn{
 				Database: "signoz_metrics",
@@ -2356,12 +2356,12 @@ var MetricsMigrations = []SchemaMigrationRecord{
 			AlterTableAddColumn{
 				Database: "signoz_metrics",
 				Table:    "distributed_time_series_v4_buffer",
-				Column:   Column{Name: "__meter_fingerprint", Type: ColumnTypeUInt64, Default: "0"},
+				Column:   Column{Name: "__meter_fingerprint", Type: ColumnTypeUInt64, Codec: "ZSTD(1)", Default: "0"},
 			},
 			AlterTableAddColumn{
 				Database: "signoz_metrics",
 				Table:    "distributed_time_series_v4_buffer",
-				Column:   Column{Name: "__meter_dimensions", Type: ColumnTypeString, Default: "''"},
+				Column:   Column{Name: "__meter_dimensions", Type: ColumnTypeString, Codec: "ZSTD(1)", Default: "''"},
 			},
 		},
 		DownItems: []Operation{
