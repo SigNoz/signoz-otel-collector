@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/SigNoz/signoz-otel-collector/pkg/metering"
 	"github.com/SigNoz/signoz-otel-collector/pkg/metricreductionrule"
 )
 
@@ -44,30 +45,12 @@ type Config struct {
 	_ struct{}
 }
 
-// Dimension defines the dimension name and optional default value in case the dimension is missing for corresponding telemetry signal's resource attributes
-type Dimension struct {
-	Name string `mapstructure:"name"`
-
-	// prevent unkeyed literal initialization
-	_ struct{}
-}
+// Dimension is a resource attribute the meters are split by.
+type Dimension = metering.Dimension
 
 func (c *Config) Validate() error {
-	if err := validateDimensions(c.Dimensions); err != nil {
+	if err := metering.ValidateDimensions(c.Dimensions); err != nil {
 		return fmt.Errorf("failed validating dimensions: %w", err)
-	}
-
-	return nil
-}
-
-// validateDimensions checks duplicates for dimensions.
-func validateDimensions(dimensions []Dimension) error {
-	labelNames := make(map[string]struct{})
-	for _, dimension := range dimensions {
-		if _, ok := labelNames[dimension.Name]; ok {
-			return fmt.Errorf("duplicate dimension name %s", dimension.Name)
-		}
-		labelNames[dimension.Name] = struct{}{}
 	}
 
 	return nil
