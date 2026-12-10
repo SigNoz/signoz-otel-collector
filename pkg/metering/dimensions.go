@@ -2,9 +2,7 @@ package metering
 
 import "fmt"
 
-// Dimension is a resource attribute meters are split by. The meter connector
-// and the metrics exporter both take a list of these, so one config value can
-// set both.
+// Dimension is a resource attribute meters are split by.
 type Dimension struct {
 	Name string `mapstructure:"name"`
 
