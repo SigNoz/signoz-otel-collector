@@ -543,21 +543,28 @@ func (e *clickhouseLogsExporter) pushToClickhouse(ctx context.Context, ld plog.L
 	//  for closing the channel
 	var closeOnce sync.Once
 	closeRecordStream := func() { closeOnce.Do(func() { close(recordStream) }) }
-	defer closeRecordStream()
 	// wait for all producer goroutines to finish sending before closing channel
 	// if Channel closed before all producers finish, we will get a panic of send on closed channel
 	var producersWG sync.WaitGroup
 
 	// Why SetLimit(utils.Concurrency()) is not used?
 	// because we want to limit the number of producers but the Consumer is also part of same errgroup
-	group, groupCtx := errgroup.WithContext(ctx)
+	prodCtx, cancelProducers := context.WithCancel(ctx)
+	group, groupCtx := errgroup.WithContext(prodCtx)
+	// Cancel and join producers before closing recordStream so early returns cannot cause send-on-closed-channel.
+	defer func() {
+		cancelProducers()
+		producersWG.Wait()
+		closeRecordStream()
+		_ = group.Wait()
+	}()
 
 	// consumer: Append to batches and aggregate metrics
 	group.Go(func() error {
 		for {
 			select {
 			case <-groupCtx.Done(): // process cancelled by producer error
-				return nil
+				return groupCtx.Err()
 			case rec, open := <-recordStream:
 				if !open {
 					return nil
@@ -690,7 +697,10 @@ producerIteration:
 
 					originalBody, hasOriginalBody := record.Attributes().Get(constants.OriginalBodyAttributeKey)
 					body, bodyJSON, promoted := e.processBody(groupCtx, record.Body(), originalBody, hasOriginalBody)
-					recordStream <- &Record{
+					if err := groupCtx.Err(); err != nil {
+						return err
+					}
+					rec := &Record{
 						tsBucketStart:          uint64(lBucketStart),
 						resourceFP:             fp,
 						ts:                     ts,
@@ -714,6 +724,11 @@ producerIteration:
 						attrsMap:               attrsMap,
 						logFields:              attributeMap{StringData: map[string]string{"severity_text": record.SeverityText()}, NumberData: map[string]float64{"severity_number": float64(record.SeverityNumber())}},
 						recordSize:             int64(len([]byte(record.Body().AsString())) + len(attributesJSON) + len(resBytes)),
+					}
+					select {
+					case <-groupCtx.Done():
+						return groupCtx.Err()
+					case recordStream <- rec:
 					}
 					return nil
 				})
