@@ -19,6 +19,7 @@ func DefaultDimensions() []Dimension {
 	}
 }
 
+// ValidateDimensions checks duplicates for dimensions.
 func ValidateDimensions(dimensions []Dimension) error {
 	names := make(map[string]struct{}, len(dimensions))
 	for _, dimension := range dimensions {
