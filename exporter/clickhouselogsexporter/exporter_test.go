@@ -1275,6 +1275,12 @@ func TestPushLogsData_EarlyConsumerExitUnblocksProducersAndReleasesLimiter(t *te
 			}
 
 			assert.Equal(t, 0, len(exp.limiter), "limiter slots must be released after failed push")
+			if testCase.cancelBefore {
+				mu.Lock()
+				gotAppends := appendCount
+				mu.Unlock()
+				assert.Equal(t, 1, gotAppends, "consumer must exit after cancellation without appending buffered records")
+			}
 
 			// Verify a subsequent push completes without hanging on leaked limiter slots.
 			recoveryCh := make(chan error, 1)

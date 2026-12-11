@@ -562,6 +562,9 @@ func (e *clickhouseLogsExporter) pushToClickhouse(ctx context.Context, ld plog.L
 	// consumer: Append to batches and aggregate metrics
 	group.Go(func() error {
 		for {
+			if err := groupCtx.Err(); err != nil {
+				return err
+			}
 			select {
 			case <-groupCtx.Done(): // process cancelled by producer error
 				return groupCtx.Err()
