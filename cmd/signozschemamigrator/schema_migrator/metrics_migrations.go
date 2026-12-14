@@ -1406,9 +1406,9 @@ var MetricsMigrations = []SchemaMigrationRecord{
 						FROM signoz_metrics.time_series_v4_buffer
 						WHERE is_reduced = true`,
 			},
-			condensingLast60sView(false),
-			condensingSum60sDeltaView(false),
-			condensingSum60sCumulativeView(false),
+			reducingLast60sView(false),
+			reducingSum60sDeltaView(false),
+			reducingSum60sCumulativeView(false),
 		},
 		DownItems: []Operation{
 			DropTableOperation{Database: "signoz_metrics", Table: "samples_v4_reduced_sum_60s_cumulative_mv"},
@@ -2194,9 +2194,9 @@ var MetricsMigrations = []SchemaMigrationRecord{
 				Table:    "distributed_samples_v4_reduced_sum_60s",
 				Column:   Column{Name: "__meter_fingerprint", Type: ColumnTypeUInt64, Codec: "ZSTD(1)", Default: "0"},
 			},
-			condensingLast60sView(true),
-			condensingSum60sDeltaView(true),
-			condensingSum60sCumulativeView(true),
+			reducingLast60sView(true),
+			reducingSum60sDeltaView(true),
+			reducingSum60sCumulativeView(true),
 		},
 		DownItems: []Operation{
 			DropTableOperation{Database: "signoz_metrics", Table: "samples_v4_reduced_last_60s_v2_mv"},
@@ -2232,9 +2232,9 @@ var MetricsMigrations = []SchemaMigrationRecord{
 			DropTableOperation{Database: "signoz_metrics", Table: "samples_v4_reduced_sum_60s_cumulative_mv"},
 		},
 		DownItems: []Operation{
-			condensingLast60sView(false),
-			condensingSum60sDeltaView(false),
-			condensingSum60sCumulativeView(false),
+			reducingLast60sView(false),
+			reducingSum60sDeltaView(false),
+			reducingSum60sCumulativeView(false),
 		},
 	},
 }
