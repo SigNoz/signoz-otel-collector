@@ -48,6 +48,6 @@ type Traces interface {
 // Metrics calculates billable metrics for metrics.
 type Metrics interface {
 	Meter[pmetric.Metrics, pmetric.ResourceMetrics]
-	// CountRoutedPerResource counts the samples of CountPerResource that reduction rules condense.
+	// CountRoutedPerResource counts the samples of CountPerResource that reduction rules reduce.
 	CountRoutedPerResource(pmetric.ResourceMetrics, metricreductionrule.RuleSet) int
 }
