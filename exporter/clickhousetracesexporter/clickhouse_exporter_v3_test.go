@@ -1195,6 +1195,16 @@ func TestPopulateCustomAttrsAndAttrsStatusDoesNotDependOnAttributeOrder(t *testi
 			wantStatus: "-32601",
 		},
 		{
+			name:       "HTTPStatusAndIntegerJSONRPCErrorCode_JSONRPCErrorCodeWins",
+			attrs:      []attr{{"http.response.status_code", 200}, {"rpc.jsonrpc.error_code", -32700}},
+			wantStatus: "-32700",
+		},
+		{
+			name:       "OnlyIntegerJSONRPCErrorCode",
+			attrs:      []attr{{"rpc.jsonrpc.error_code", -32000}},
+			wantStatus: "-32000",
+		},
+		{
 			name:       "EmptyJSONRPCErrorCode_HTTPStatus",
 			attrs:      []attr{{"rpc.jsonrpc.error_code", ""}, {"http.response.status_code", "429"}},
 			wantStatus: "429",

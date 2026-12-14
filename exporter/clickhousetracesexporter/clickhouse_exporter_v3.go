@@ -104,8 +104,9 @@ func populateCustomAttrsAndAttrs(attributes pcommon.Map, span *SpanV3) {
 			span.ResponseStatusCode = strconv.FormatInt(statusInt, 10)
 			rpcStatusHasValue = v.Type() != pcommon.ValueTypeStr || v.Str() != ""
 		case "rpc.jsonrpc.error_code":
-			span.ResponseStatusCode = v.Str()
-			rpcStatusHasValue = v.Str() != ""
+			// The convention defines this code as an integer.
+			span.ResponseStatusCode = v.AsString()
+			rpcStatusHasValue = v.AsString() != ""
 		}
 		return true
 
