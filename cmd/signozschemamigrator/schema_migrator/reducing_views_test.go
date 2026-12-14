@@ -10,16 +10,16 @@ import (
 
 var passedOnWindow = regexp.MustCompile(`AS increment,\s+__meter_fingerprint\s`)
 
-func TestCondensingViews_MeterFingerprint(t *testing.T) {
+func TestReducingViews_MeterFingerprint(t *testing.T) {
 	testCases := []struct {
 		name          string
 		view          func(bool) CreateRefreshableMaterializedViewOperation
 		wantAggregate int
 		wantPassedOn  int
 	}{
-		{name: "Last60s", view: condensingLast60sView, wantAggregate: 2},
-		{name: "Sum60sDelta", view: condensingSum60sDeltaView, wantAggregate: 2},
-		{name: "Sum60sCumulative", view: condensingSum60sCumulativeView, wantAggregate: 2, wantPassedOn: 1},
+		{name: "Last60s", view: reducingLast60sView, wantAggregate: 2},
+		{name: "Sum60sDelta", view: reducingSum60sDeltaView, wantAggregate: 2},
+		{name: "Sum60sCumulative", view: reducingSum60sCumulativeView, wantAggregate: 2, wantPassedOn: 1},
 	}
 	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {

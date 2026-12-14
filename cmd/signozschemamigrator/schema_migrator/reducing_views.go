@@ -1,6 +1,6 @@
 package schemamigrator
 
-func condensingViewName(base string, withMeterFingerprint bool) string {
+func reducingViewName(base string, withMeterFingerprint bool) string {
 	if withMeterFingerprint {
 		return base + "_v2_mv"
 	}
@@ -23,10 +23,10 @@ func ifMeterFingerprint(withMeterFingerprint bool, fragment string) string {
 	return ""
 }
 
-func condensingLast60sView(withMeterFingerprint bool) CreateRefreshableMaterializedViewOperation {
+func reducingLast60sView(withMeterFingerprint bool) CreateRefreshableMaterializedViewOperation {
 	return CreateRefreshableMaterializedViewOperation{
 		Database:     "signoz_metrics",
-		ViewName:     condensingViewName("samples_v4_reduced_last_60s", withMeterFingerprint),
+		ViewName:     reducingViewName("samples_v4_reduced_last_60s", withMeterFingerprint),
 		DestTable:    "samples_v4_reduced_last_60s",
 		RefreshEvery: "1 MINUTE",
 		RandomizeFor: "10 SECOND",
@@ -107,10 +107,10 @@ func condensingLast60sView(withMeterFingerprint bool) CreateRefreshableMateriali
 	}
 }
 
-func condensingSum60sDeltaView(withMeterFingerprint bool) CreateRefreshableMaterializedViewOperation {
+func reducingSum60sDeltaView(withMeterFingerprint bool) CreateRefreshableMaterializedViewOperation {
 	return CreateRefreshableMaterializedViewOperation{
 		Database:     "signoz_metrics",
-		ViewName:     condensingViewName("samples_v4_reduced_sum_60s_delta", withMeterFingerprint),
+		ViewName:     reducingViewName("samples_v4_reduced_sum_60s_delta", withMeterFingerprint),
 		DestTable:    "samples_v4_reduced_sum_60s",
 		RefreshEvery: "1 MINUTE",
 		RandomizeFor: "10 SECOND",
@@ -180,10 +180,10 @@ func condensingSum60sDeltaView(withMeterFingerprint bool) CreateRefreshableMater
 	}
 }
 
-func condensingSum60sCumulativeView(withMeterFingerprint bool) CreateRefreshableMaterializedViewOperation {
+func reducingSum60sCumulativeView(withMeterFingerprint bool) CreateRefreshableMaterializedViewOperation {
 	return CreateRefreshableMaterializedViewOperation{
 		Database:     "signoz_metrics",
-		ViewName:     condensingViewName("samples_v4_reduced_sum_60s_cumulative", withMeterFingerprint),
+		ViewName:     reducingViewName("samples_v4_reduced_sum_60s_cumulative", withMeterFingerprint),
 		DestTable:    "samples_v4_reduced_sum_60s",
 		RefreshEvery: "1 MINUTE",
 		RandomizeFor: "10 SECOND",

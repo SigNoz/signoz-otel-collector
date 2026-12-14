@@ -266,8 +266,8 @@ var MeterMigrations = []SchemaMigrationRecord{
 		UpItems: []Operation{
 			CreateTableOperation{
 				Database: "signoz_meter",
-				Table:    "condensed_dimensions",
-				Columns:  condensedDimensionsColumns,
+				Table:    "reduced_dimensions",
+				Columns:  reducedDimensionsColumns,
 				Engine: ReplacingMergeTree{
 					MergeTree: MergeTree{
 						PartitionBy: "toYYYYMM(toDateTime(intDiv(unix_milli, 1000)))",
@@ -282,19 +282,19 @@ var MeterMigrations = []SchemaMigrationRecord{
 			},
 			CreateTableOperation{
 				Database: "signoz_meter",
-				Table:    "distributed_condensed_dimensions",
-				Columns:  condensedDimensionsColumns,
+				Table:    "distributed_reduced_dimensions",
+				Columns:  reducedDimensionsColumns,
 				Engine: Distributed{
 					Database:    "signoz_meter",
-					Table:       "condensed_dimensions",
+					Table:       "reduced_dimensions",
 					ShardingKey: "cityHash64(meter_fingerprint)",
 				},
 			},
 			CreateMaterializedViewOperation{
 				Database:  "signoz_meter",
-				ViewName:  "condensed_dimensions_mv",
-				DestTable: "condensed_dimensions",
-				Columns:   condensedDimensionsColumns,
+				ViewName:  "reduced_dimensions_mv",
+				DestTable: "reduced_dimensions",
+				Columns:   reducedDimensionsColumns,
 				Query: `SELECT
 							unix_milli,
 							__meter_fingerprint AS meter_fingerprint,
@@ -305,8 +305,8 @@ var MeterMigrations = []SchemaMigrationRecord{
 			},
 			CreateTableOperation{
 				Database: "signoz_meter",
-				Table:    "condensed_samples_raw",
-				Columns:  condensedSamplesRawColumns,
+				Table:    "reduced_samples_raw",
+				Columns:  reducedSamplesRawColumns,
 				Engine: AggregatingMergeTree{
 					MergeTree: MergeTree{
 						PartitionBy: "toYYYYMM(toDateTime(intDiv(unix_milli, 1000)))",
@@ -321,22 +321,22 @@ var MeterMigrations = []SchemaMigrationRecord{
 			},
 			CreateTableOperation{
 				Database: "signoz_meter",
-				Table:    "distributed_condensed_samples_raw",
-				Columns:  condensedSamplesRawColumns,
+				Table:    "distributed_reduced_samples_raw",
+				Columns:  reducedSamplesRawColumns,
 				Engine: Distributed{
 					Database:    "signoz_meter",
-					Table:       "condensed_samples_raw",
+					Table:       "reduced_samples_raw",
 					ShardingKey: "cityHash64(meter_fingerprint)",
 				},
 			},
-			// Every hour, counts the condensed rows of the hour that ended an hour
+			// Every hour, counts the reduced rows of the hour that ended an hour
 			// ago and, again, of the two hours before it. Repeated counts of an
-			// hour merge with max in condensed_samples_raw.
+			// hour merge with max in reduced_samples_raw.
 			CreateRefreshableMaterializedViewOperation{
 				Database:     "signoz_meter",
-				ViewName:     "condensed_samples_raw_mv",
-				DestTable:    "condensed_samples_raw",
-				Columns:      condensedSamplesRawColumns,
+				ViewName:     "reduced_samples_raw_mv",
+				DestTable:    "reduced_samples_raw",
+				Columns:      reducedSamplesRawColumns,
 				RefreshEvery: "1 HOUR",
 				Append:       true,
 				Empty:        true,
@@ -361,15 +361,15 @@ var MeterMigrations = []SchemaMigrationRecord{
 						)
 						GROUP BY __meter_fingerprint, counted_hour`,
 			},
-			// Readers call condensed_samples(start_ms = ..., end_ms = ...). Each
+			// Readers call reduced_samples(start_ms = ..., end_ms = ...). Each
 			// hour is stamped two hours after it starts, when it is first counted.
 			CreateViewOperation{
 				Database: "signoz_meter",
-				ViewName: "condensed_samples",
+				ViewName: "reduced_samples",
 				Query: `SELECT
 							'Delta' AS temporality,
-							'signoz.meter.metric.datapoint.condensed.count' AS metric_name,
-							'The number of condensed metric data points indexed.' AS description,
+							'signoz.meter.metric.datapoint.reduced.count' AS metric_name,
+							'The number of data points indexed in reduced series.' AS description,
 							'1' AS unit,
 							'Sum' AS type,
 							true AS is_monotonic,
@@ -383,7 +383,7 @@ var MeterMigrations = []SchemaMigrationRecord{
 							FROM
 							(
 								SELECT meter_fingerprint, unix_milli, max(value) AS value
-								FROM signoz_meter.distributed_condensed_samples_raw
+								FROM signoz_meter.distributed_reduced_samples_raw
 								WHERE unix_milli >= {start_ms:Int64} - 7200000 AND unix_milli < {end_ms:Int64} - 7200000
 								GROUP BY _shard_num, meter_fingerprint, unix_milli
 							)
@@ -392,7 +392,7 @@ var MeterMigrations = []SchemaMigrationRecord{
 						LEFT JOIN
 						(
 							SELECT unix_milli, meter_fingerprint, any(meter_dimensions) AS meter_dimensions
-							FROM signoz_meter.distributed_condensed_dimensions
+							FROM signoz_meter.distributed_reduced_dimensions
 							WHERE unix_milli >= {start_ms:Int64} - 7200000 AND unix_milli < {end_ms:Int64} - 7200000
 							GROUP BY unix_milli, meter_fingerprint
 						) AS dimensions
@@ -400,24 +400,24 @@ var MeterMigrations = []SchemaMigrationRecord{
 			},
 		},
 		DownItems: []Operation{
-			DropTableOperation{Database: "signoz_meter", Table: "condensed_samples"},
-			DropTableOperation{Database: "signoz_meter", Table: "condensed_samples_raw_mv"},
-			DropTableOperation{Database: "signoz_meter", Table: "distributed_condensed_samples_raw"},
-			DropTableOperation{Database: "signoz_meter", Table: "condensed_samples_raw"},
-			DropTableOperation{Database: "signoz_meter", Table: "condensed_dimensions_mv"},
-			DropTableOperation{Database: "signoz_meter", Table: "distributed_condensed_dimensions"},
-			DropTableOperation{Database: "signoz_meter", Table: "condensed_dimensions"},
+			DropTableOperation{Database: "signoz_meter", Table: "reduced_samples"},
+			DropTableOperation{Database: "signoz_meter", Table: "reduced_samples_raw_mv"},
+			DropTableOperation{Database: "signoz_meter", Table: "distributed_reduced_samples_raw"},
+			DropTableOperation{Database: "signoz_meter", Table: "reduced_samples_raw"},
+			DropTableOperation{Database: "signoz_meter", Table: "reduced_dimensions_mv"},
+			DropTableOperation{Database: "signoz_meter", Table: "distributed_reduced_dimensions"},
+			DropTableOperation{Database: "signoz_meter", Table: "reduced_dimensions"},
 		},
 	},
 }
 
-var condensedDimensionsColumns = []Column{
+var reducedDimensionsColumns = []Column{
 	{Name: "unix_milli", Type: ColumnTypeInt64, Codec: "DoubleDelta, ZSTD(1)"},
 	{Name: "meter_fingerprint", Type: ColumnTypeUInt64, Codec: "ZSTD(1)"},
 	{Name: "meter_dimensions", Type: ColumnTypeString, Codec: "ZSTD(5)"},
 }
 
-var condensedSamplesRawColumns = []Column{
+var reducedSamplesRawColumns = []Column{
 	{Name: "meter_fingerprint", Type: ColumnTypeUInt64, Codec: "ZSTD(1)"},
 	{Name: "unix_milli", Type: ColumnTypeInt64, Codec: "DoubleDelta, ZSTD(1)"},
 	{Name: "value", Type: SimpleAggregateFunction{FunctionName: "max", Arguments: []ColumnType{ColumnTypeUInt64}}, Codec: "ZSTD(1)"},
