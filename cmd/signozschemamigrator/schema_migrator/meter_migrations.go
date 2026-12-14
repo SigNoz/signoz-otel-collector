@@ -368,12 +368,13 @@ var MeterMigrations = []SchemaMigrationRecord{
 				ViewName: "reduced_samples",
 				Query: `SELECT
 							'Delta' AS temporality,
-							'signoz.meter.metric.datapoint.reduced.count' AS metric_name,
-							'The number of data points indexed in reduced series.' AS description,
+							'signoz.meter.metric.datapoint.count' AS metric_name,
+							'The number of data points indexed.' AS description,
 							'1' AS unit,
 							'Sum' AS type,
 							true AS is_monotonic,
-							dimensions.meter_dimensions AS labels,
+							if(dimensions.meter_dimensions = '', '{"signoz.metric.reduced":"true"}',
+								JSONMergePatch(dimensions.meter_dimensions, '{"signoz.metric.reduced":"true"}')) AS labels,
 							counts.meter_fingerprint AS fingerprint,
 							counts.unix_milli + 7200000 AS unix_milli,
 							toFloat64(counts.value) AS value
