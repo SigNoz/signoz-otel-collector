@@ -125,11 +125,22 @@ func populateCustomAttrsAndAttrs(attributes pcommon.Map, span *SpanV3) {
 	if value, ok := semconvfamilies.Value(possibleHostAttrs, attributes); ok {
 		span.HttpHost = value.Str()
 	}
-	if value, ok := semconvfamilies.Value(semconvfamilies.Members("url.full"), attributes); ok {
+	urlNames := semconvfamilies.Members("url.full")
+	if value, ok := semconvfamilies.Value(urlNames, attributes); ok {
 		span.HttpUrl = value.Str()
 		if span.Kind == 3 {
 			host := value.Str()
 			parsedURL, err := url.Parse(host)
+			// A URL with no host does not hide the host of the other URL name.
+			for i := 0; (err != nil || parsedURL.Hostname() == "") && i < len(urlNames); i++ {
+				other, ok := attributes.Get(urlNames[i])
+				if !ok {
+					continue
+				}
+				if otherURL, otherErr := url.Parse(other.Str()); otherErr == nil && otherURL.Hostname() != "" {
+					parsedURL, err = otherURL, nil
+				}
+			}
 			if err == nil {
 				host = parsedURL.Hostname()
 			}

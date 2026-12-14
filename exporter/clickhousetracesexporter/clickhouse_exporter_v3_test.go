@@ -1246,3 +1246,117 @@ func TestPopulateCustomAttrsAndAttrsStatusDoesNotDependOnAttributeOrder(t *testi
 		}
 	}
 }
+
+func TestPopulateCustomAttrsAndAttrsURLHostDoesNotDependOnAttributeOrder(t *testing.T) {
+	testCases := []struct {
+		name                string
+		kind                int8
+		attrs               [][2]string
+		wantHTTPURL         string
+		wantExternalHTTPURL string
+		wantHTTPHost        string
+	}{
+		{
+			name:                "URLFullWithNoHost_HostFromHTTPURL",
+			kind:                3,
+			attrs:               [][2]string{{"url.full", "/checkout"}, {"http.url", "https://orders.example/x"}},
+			wantHTTPURL:         "/checkout",
+			wantExternalHTTPURL: "orders.example",
+			wantHTTPHost:        "orders.example",
+		},
+		{
+			name:                "URLFullThatDoesNotParse_HostFromHTTPURL",
+			kind:                3,
+			attrs:               [][2]string{{"url.full", "http://[::1"}, {"http.url", "https://stock.example:8443/x"}},
+			wantHTTPURL:         "http://[::1",
+			wantExternalHTTPURL: "stock.example",
+			wantHTTPHost:        "stock.example",
+		},
+		{
+			name:                "EmptyURLFull_HostFromHTTPURL",
+			kind:                3,
+			attrs:               [][2]string{{"url.full", ""}, {"http.url", "https://tax.example/rate"}},
+			wantHTTPURL:         "https://tax.example/rate",
+			wantExternalHTTPURL: "tax.example",
+			wantHTTPHost:        "tax.example",
+		},
+		{
+			name:                "HTTPURLWithNoHost_HostFromURLFull",
+			kind:                3,
+			attrs:               [][2]string{{"url.full", "https://pay.example/charge"}, {"http.url", "/charge"}},
+			wantHTTPURL:         "https://pay.example/charge",
+			wantExternalHTTPURL: "pay.example",
+			wantHTTPHost:        "pay.example",
+		},
+		{
+			name:                "BothURLsWithHost_HostFromURLFull",
+			kind:                3,
+			attrs:               [][2]string{{"url.full", "https://new.example/a"}, {"http.url", "https://old.example/a"}},
+			wantHTTPURL:         "https://new.example/a",
+			wantExternalHTTPURL: "new.example",
+			wantHTTPHost:        "new.example",
+		},
+		{
+			name:                "BothURLsWithNoHost_EmptyHost",
+			kind:                3,
+			attrs:               [][2]string{{"url.full", "/a"}, {"http.url", "/b"}},
+			wantHTTPURL:         "/a",
+			wantExternalHTTPURL: "",
+			wantHTTPHost:        "",
+		},
+		{
+			name:                "URLFullThatDoesNotParseAndHTTPURLWithNoHost_URLText",
+			kind:                3,
+			attrs:               [][2]string{{"url.full", "http://[::1"}, {"http.url", "/b"}},
+			wantHTTPURL:         "http://[::1",
+			wantExternalHTTPURL: "http://[::1",
+			wantHTTPHost:        "http://[::1",
+		},
+		{
+			name:                "OnlyURLThatDoesNotParse_URLText",
+			kind:                3,
+			attrs:               [][2]string{{"http.url", "http://[::1"}},
+			wantHTTPURL:         "http://[::1",
+			wantExternalHTTPURL: "http://[::1",
+			wantHTTPHost:        "http://[::1",
+		},
+		{
+			name:                "URLFullWithNoHostAndHostName_HostNameKept",
+			kind:                3,
+			attrs:               [][2]string{{"url.full", "/checkout"}, {"http.url", "https://orders.example/x"}, {"server.address", "gateway.example"}},
+			wantHTTPURL:         "/checkout",
+			wantExternalHTTPURL: "orders.example",
+			wantHTTPHost:        "gateway.example",
+		},
+		{
+			name:                "NotAClientSpan_NoHostFromURL",
+			kind:                2,
+			attrs:               [][2]string{{"url.full", "/checkout"}, {"http.url", "https://orders.example/x"}},
+			wantHTTPURL:         "/checkout",
+			wantExternalHTTPURL: "",
+			wantHTTPHost:        "",
+		},
+	}
+
+	for _, testCase := range testCases {
+		for _, order := range []string{"AsListed", "Reversed"} {
+			t.Run(testCase.name+"_"+order, func(t *testing.T) {
+				attrs := pcommon.NewMap()
+				for i := range testCase.attrs {
+					a := testCase.attrs[i]
+					if order == "Reversed" {
+						a = testCase.attrs[len(testCase.attrs)-1-i]
+					}
+					attrs.PutStr(a[0], a[1])
+				}
+				span := &SpanV3{Kind: testCase.kind}
+
+				populateCustomAttrsAndAttrs(attrs, span)
+
+				assert.Equal(t, testCase.wantHTTPURL, span.HttpUrl)
+				assert.Equal(t, testCase.wantExternalHTTPURL, span.ExternalHttpUrl)
+				assert.Equal(t, testCase.wantHTTPHost, span.HttpHost)
+			})
+		}
+	}
+}
