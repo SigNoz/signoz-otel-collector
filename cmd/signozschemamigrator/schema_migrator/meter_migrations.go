@@ -379,10 +379,15 @@ var MeterMigrations = []SchemaMigrationRecord{
 							toFloat64(counts.value) AS value
 						FROM
 						(
-							SELECT meter_fingerprint, unix_milli, max(value) AS value
-							FROM signoz_meter.distributed_condensed_samples_raw
-							WHERE unix_milli >= {start_ms:Int64} - 7200000 AND unix_milli < {end_ms:Int64} - 7200000
-							GROUP BY _shard_num, meter_fingerprint, unix_milli
+							SELECT meter_fingerprint, unix_milli, sum(value) AS value
+							FROM
+							(
+								SELECT meter_fingerprint, unix_milli, max(value) AS value
+								FROM signoz_meter.distributed_condensed_samples_raw
+								WHERE unix_milli >= {start_ms:Int64} - 7200000 AND unix_milli < {end_ms:Int64} - 7200000
+								GROUP BY _shard_num, meter_fingerprint, unix_milli
+							)
+							GROUP BY meter_fingerprint, unix_milli
 						) AS counts
 						LEFT JOIN
 						(

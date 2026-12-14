@@ -2182,7 +2182,7 @@ var MetricsMigrations = []SchemaMigrationRecord{
 			AlterTableAddColumn{
 				Database: "signoz_metrics",
 				Table:    "distributed_samples_v4_reduced_last_60s",
-				Column:   Column{Name: "__meter_fingerprint", Type: ColumnTypeUInt64, Default: "0"},
+				Column:   Column{Name: "__meter_fingerprint", Type: ColumnTypeUInt64, Codec: "ZSTD(1)", Default: "0"},
 			},
 			AlterTableAddColumn{
 				Database: "signoz_metrics",
@@ -2192,7 +2192,7 @@ var MetricsMigrations = []SchemaMigrationRecord{
 			AlterTableAddColumn{
 				Database: "signoz_metrics",
 				Table:    "distributed_samples_v4_reduced_sum_60s",
-				Column:   Column{Name: "__meter_fingerprint", Type: ColumnTypeUInt64, Default: "0"},
+				Column:   Column{Name: "__meter_fingerprint", Type: ColumnTypeUInt64, Codec: "ZSTD(1)", Default: "0"},
 			},
 			condensingLast60sView(true),
 			condensingSum60sDeltaView(true),
