@@ -61,7 +61,7 @@ Optional:
   `host.name`): resource attributes, as `- name: <attribute>`, hashed into
   `__meter_fingerprint` for each reduced series and written with it as
   `__meter_dimensions`. Set it from the same value as the `signozmeter`
-  connector's `dimensions`, so condensed rows are split like the other meters.
+  connector's `dimensions`, so reduced rows are split like the other meters.
 
 Always run a batch processor in front of this exporter.
 
