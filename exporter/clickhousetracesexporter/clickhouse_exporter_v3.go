@@ -11,6 +11,7 @@ import (
 
 	"github.com/goccy/go-json"
 
+	"github.com/SigNoz/signoz-otel-collector/internal/common/semconvfamilies"
 	"github.com/SigNoz/signoz-otel-collector/pkg/metering"
 	tracesschema "github.com/SigNoz/signoz-otel-collector/pkg/schema/traces"
 	"github.com/SigNoz/signoz-otel-collector/usage"
@@ -105,7 +106,7 @@ func populateCustomAttrsAndAttrs(attributes pcommon.Map, span *SpanV3) {
 
 	})
 
-	if value, ok := firstAttribute(attributes, "http.response.status_code", "http.status_code"); ok {
+	if value, ok := semconvfamilies.Value(semconvfamilies.Members("http.response.status_code"), attributes); ok {
 		// Handle both string/int HTTP status codes.
 		statusString, err := strconv.Atoi(value.Str())
 		statusInt := value.Int()
@@ -115,10 +116,10 @@ func populateCustomAttrsAndAttrs(attributes pcommon.Map, span *SpanV3) {
 		span.ResponseStatusCode = strconv.FormatInt(statusInt, 10)
 	}
 
-	if value, ok := firstAttribute(attributes, possibleHostAttrs...); ok {
+	if value, ok := semconvfamilies.Value(possibleHostAttrs, attributes); ok {
 		span.HttpHost = value.Str()
 	}
-	if value, ok := firstAttribute(attributes, "url.full", "http.url"); ok {
+	if value, ok := semconvfamilies.Value(semconvfamilies.Members("url.full"), attributes); ok {
 		span.HttpUrl = value.Str()
 		if span.Kind == 3 {
 			host := value.Str()
@@ -132,31 +133,19 @@ func populateCustomAttrsAndAttrs(attributes pcommon.Map, span *SpanV3) {
 			}
 		}
 	}
-	if value, ok := firstAttribute(attributes, "http.request.method", "http.method"); ok {
+	if value, ok := semconvfamilies.Value(semconvfamilies.Members("http.request.method"), attributes); ok {
 		span.HttpMethod = value.Str()
 		if span.Kind == 3 {
 			span.ExternalHttpMethod = value.Str()
 		}
 	}
-	if value, ok := firstAttribute(attributes, "db.namespace", "db.name"); ok {
+	if value, ok := semconvfamilies.Value(semconvfamilies.Members("db.namespace"), attributes); ok {
 		span.DBName = value.Str()
 	}
-	if value, ok := firstAttribute(attributes, "db.operation.name", "db.operation"); ok {
+	if value, ok := semconvfamilies.Value(semconvfamilies.Members("db.operation.name"), attributes); ok {
 		span.DBOperation = value.Str()
 	}
 
-}
-
-func firstAttribute(attributes pcommon.Map, names ...string) (pcommon.Value, bool) {
-	for _, name := range names {
-		if value, ok := attributes.Get(name); ok {
-			if value.Type() == pcommon.ValueTypeStr && value.Str() == "" {
-				continue
-			}
-			return value, true
-		}
-	}
-	return pcommon.Value{}, false
 }
 
 func populateEventsV3(events ptrace.SpanEventSlice, span *SpanV3, lowCardinalExceptionGrouping bool) {

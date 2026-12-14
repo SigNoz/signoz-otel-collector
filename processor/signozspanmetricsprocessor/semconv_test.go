@@ -23,6 +23,8 @@ import (
 	"go.opentelemetry.io/collector/pdata/pcommon"
 	"go.opentelemetry.io/collector/pdata/ptrace"
 	"go.uber.org/zap/zaptest"
+
+	"github.com/SigNoz/signoz-otel-collector/internal/common/semconvfamilies"
 )
 
 func TestGetDimensionValueResolvesDeploymentEnvironment(t *testing.T) {
@@ -67,6 +69,31 @@ func TestGetDimensionValueResolvesDeploymentEnvironment(t *testing.T) {
 			resource:  map[string]any{"deployment.environment.name": "qa"},
 			want:      "qa",
 		},
+		{
+			name:      "OldRequested_EmptyCurrentOnSpan_OldOnSpan",
+			requested: "db.system",
+			span:      map[string]any{"db.system.name": "", "db.system": "redis"},
+			want:      "redis",
+		},
+		{
+			name:      "CurrentRequested_EmptyCurrentOnResource_OldOnResource",
+			requested: "deployment.environment.name",
+			resource:  map[string]any{"deployment.environment.name": "", "deployment.environment": "preview"},
+			want:      "preview",
+		},
+		{
+			name:      "OldRequested_OnlyEmptyOld_Empty",
+			requested: "messaging.operation",
+			span:      map[string]any{"messaging.operation": ""},
+			want:      "",
+		},
+		{
+			name:      "NoFamily_EmptyOnSpan_SpanWinsOverResource",
+			requested: "k8s.namespace.name",
+			span:      map[string]any{"k8s.namespace.name": ""},
+			resource:  map[string]any{"k8s.namespace.name": "payments"},
+			want:      "",
+		},
 	}
 
 	for _, testCase := range testCases {
@@ -103,20 +130,30 @@ func TestBuildDimensionKVsKeepsTheConfiguredLabelKey(t *testing.T) {
 	testCases := []struct {
 		name       string
 		configured string
-		resource   string
+		resource   map[string]any
 		absent     string
+		want       string
 	}{
 		{
 			name:       "CurrentConfigured_OldOnResource",
 			configured: "deployment.environment.name",
-			resource:   "deployment.environment",
+			resource:   map[string]any{"deployment.environment": "production"},
 			absent:     "deployment.environment",
+			want:       "production",
 		},
 		{
 			name:       "OldConfigured_CurrentOnResource",
 			configured: "deployment.environment",
-			resource:   "deployment.environment.name",
+			resource:   map[string]any{"deployment.environment.name": "canary"},
 			absent:     "deployment.environment.name",
+			want:       "canary",
+		},
+		{
+			name:       "CurrentConfigured_EmptyCurrentOnResource_OldOnResource",
+			configured: "deployment.environment.name",
+			resource:   map[string]any{"deployment.environment.name": "", "deployment.environment": "staging"},
+			absent:     "deployment.environment",
+			want:       "staging",
 		},
 	}
 
@@ -125,7 +162,7 @@ func TestBuildDimensionKVsKeepsTheConfiguredLabelKey(t *testing.T) {
 			processor, err := newProcessor(zaptest.NewLogger(t), "test-instance", NewFactory().CreateDefaultConfig().(*Config), nil)
 			require.NoError(t, err)
 			resourceAttr := pcommon.NewMap()
-			resourceAttr.PutStr(testCase.resource, "production")
+			require.NoError(t, resourceAttr.FromRaw(testCase.resource))
 
 			dimensions := processor.buildDimensionKVs(
 				"checkout",
@@ -136,10 +173,10 @@ func TestBuildDimensionKVsKeepsTheConfiguredLabelKey(t *testing.T) {
 
 			value, ok := dimensions.Get(testCase.configured)
 			require.True(t, ok)
-			assert.Equal(t, "production", value.Str())
+			assert.Equal(t, testCase.want, value.Str())
 			resourceValue, ok := dimensions.Get(resourcePrefix + testCase.configured)
 			require.True(t, ok)
-			assert.Equal(t, "production", resourceValue.Str())
+			assert.Equal(t, testCase.want, resourceValue.Str())
 			_, exists := dimensions.Get(testCase.absent)
 			assert.False(t, exists)
 		})
@@ -217,7 +254,7 @@ func TestDimensionFamiliesResolveCurrentFirst(t *testing.T) {
 
 	for _, current := range currents {
 		t.Run(current, func(t *testing.T) {
-			members := dimensionMemberNames(current)
+			members := semconvfamilies.Members(current)
 			require.GreaterOrEqual(t, len(members), 2)
 			assert.Equal(t, current, members[0])
 
@@ -233,7 +270,7 @@ func TestDimensionFamiliesResolveCurrentFirst(t *testing.T) {
 			assert.Equal(t, "current", value.Str())
 
 			for _, member := range members {
-				assert.Equal(t, members, dimensionMemberNames(member))
+				assert.Equal(t, members, semconvfamilies.Members(member))
 			}
 		})
 	}
@@ -269,6 +306,71 @@ func TestGetRemoteAddressPrefersCurrentNames(t *testing.T) {
 			name:  "URLFullAndHTTPURL_URLFullWins",
 			attrs: map[string]any{"http.url": "https://old.example/cart", "url.full": "https://payments.example/charge"},
 			want:  "payments.example",
+		},
+		{
+			name:  "CurrentRPC_QualifiedMethodOnly",
+			attrs: map[string]any{"rpc.system.name": "grpc", "rpc.method": "checkout.v1.Cart/Get"},
+			want:  "checkout.v1.Cart/Get",
+		},
+		{
+			name:  "CurrentRPC_QualifiedMethodAndOldService_ServiceOnce",
+			attrs: map[string]any{"rpc.system.name": "grpc", "rpc.system": "grpc", "rpc.service": "orders.v2.Orders", "rpc.method": "orders.v2.Orders/Place"},
+			want:  "orders.v2.Orders/Place",
+		},
+		{
+			name:  "OldRPC_ServiceAndMethod",
+			attrs: map[string]any{"rpc.system": "grpc", "rpc.service": "inventory.v1.Stock", "rpc.method": "Reserve"},
+			want:  "inventory.v1.Stock/Reserve",
+		},
+		{
+			name:  "OldRPC_MethodOnly",
+			attrs: map[string]any{"rpc.system": "jsonrpc", "rpc.method": "Ping"},
+			want:  "/Ping",
+		},
+		{
+			name:  "OldRPC_ServiceOnly",
+			attrs: map[string]any{"rpc.system": "grpc", "rpc.service": "billing.v1.Invoice"},
+			want:  "billing.v1.Invoice",
+		},
+		{
+			name:  "OldRPC_MethodStartsWithServiceText_NotQualified",
+			attrs: map[string]any{"rpc.system": "grpc", "rpc.service": "cart", "rpc.method": "cartv2/Get"},
+			want:  "cart/cartv2/Get",
+		},
+		{
+			name:  "ServerAddress_IntegerPort",
+			attrs: map[string]any{"server.address": "cache", "server.port": int64(6379)},
+			want:  "cache:6379",
+		},
+		{
+			name:  "NetPeerName_IntegerPort",
+			attrs: map[string]any{"net.peer.name": "queue", "net.peer.port": int64(5672)},
+			want:  "queue:5672",
+		},
+		{
+			name:  "NetworkPeerAddress_IntegerPort",
+			attrs: map[string]any{"network.peer.address": "10.3.0.7", "network.peer.port": int64(9042)},
+			want:  "10.3.0.7:9042",
+		},
+		{
+			name:  "EmptyServerAddress_NetPeerName",
+			attrs: map[string]any{"server.address": "", "net.peer.name": "redis", "net.peer.port": "6380"},
+			want:  "redis:6380",
+		},
+		{
+			name:  "EmptyNetworkPeerAddress_NetPeerIP",
+			attrs: map[string]any{"network.peer.address": "", "net.peer.ip": "10.2.0.9"},
+			want:  "10.2.0.9",
+		},
+		{
+			name:  "OnlyEmptyNetPeerName_Empty",
+			attrs: map[string]any{"net.peer.name": ""},
+			want:  "",
+		},
+		{
+			name:  "EmptyServicePeerName_PeerService",
+			attrs: map[string]any{"service.peer.name": "", "peer.service": "ledger"},
+			want:  "ledger",
 		},
 	}
 

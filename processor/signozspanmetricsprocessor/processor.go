@@ -40,25 +40,21 @@ import (
 	conventions "go.opentelemetry.io/otel/semconv/v1.6.1"
 	"go.uber.org/zap"
 
+	"github.com/SigNoz/signoz-otel-collector/internal/common/semconvfamilies"
 	"github.com/SigNoz/signoz-otel-collector/processor/signozspanmetricsprocessor/internal/cache"
 )
 
 const (
-	serviceNameKey           = string(conventions.ServiceNameKey)
-	operationKey             = "operation"   // OpenTelemetry non-standard constant.
-	spanKindKey              = "span.kind"   // OpenTelemetry non-standard constant.
-	statusCodeKey            = "status.code" // OpenTelemetry non-standard constant.
-	tagHTTPStatusCode        = string(conventions.HTTPStatusCodeKey)
-	deploymentEnvironment    = string(semconv143.DeploymentEnvironmentNameKey)
-	deploymentEnvironmentOld = string(conventions.DeploymentEnvironmentKey)
-	dbSystem                 = string(semconv143.DBSystemNameKey)
-	dbSystemOld              = string(conventions.DBSystemKey)
-	rpcSystem                = string(semconv143.RPCSystemNameKey)
-	rpcSystemOld             = string(conventions.RPCSystemKey)
-	peerService              = string(semconv143.ServicePeerNameKey)
-	peerServiceOld           = string(conventions.PeerServiceKey)
-	metricKeySeparator       = string(byte(0))
-	traceIDKey               = "trace_id"
+	serviceNameKey     = string(conventions.ServiceNameKey)
+	operationKey       = "operation"   // OpenTelemetry non-standard constant.
+	spanKindKey        = "span.kind"   // OpenTelemetry non-standard constant.
+	statusCodeKey      = "status.code" // OpenTelemetry non-standard constant.
+	tagHTTPStatusCode  = string(conventions.HTTPStatusCodeKey)
+	dbSystem           = string(semconv143.DBSystemNameKey)
+	rpcSystem          = string(semconv143.RPCSystemNameKey)
+	peerService        = string(semconv143.ServicePeerNameKey)
+	metricKeySeparator = string(byte(0))
+	traceIDKey         = "trace_id"
 
 	signozID = "signoz.collector.id"
 
@@ -74,42 +70,19 @@ var (
 	defaultLatencyHistogramBucketsMs = []float64{
 		2, 4, 6, 8, 10, 50, 100, 200, 400, 800, 1000, 1400, 2000, 5000, 10_000, 15_000,
 	}
-	dimensionMemberIndex = buildDimensionMemberIndex()
+	// The address name and the port name of a peer, in the order to try them.
+	peerAddressNames = [][2]string{
+		// net.peer.name|net.host.name is renamed to server.address
+		{"server.address", "server.port"},
+		// Since net.peer.name is readable, it is preferred over net.peer.ip.
+		{string(conventions.NetPeerNameKey), string(conventions.NetPeerPortKey)},
+		// net.peer.ip is renamed to net.sock.peer.addr
+		// And later net.sock.peer.addr is renamed to network.peer.address
+		{"network.peer.address", "network.peer.port"},
+		{"net.sock.peer.addr", "net.sock.peer.port"},
+		{string(conventions.NetPeerIPKey), string(conventions.NetPeerPortKey)},
+	}
 )
-
-// Each list is one semantic-convention family: the current name first, then
-// the old names in the order a reader must try them.
-func buildDimensionMemberIndex() map[string][]string {
-	families := [][]string{
-		{deploymentEnvironment, deploymentEnvironmentOld},
-		{dbSystem, dbSystemOld},
-		{"db.namespace", "db.elasticsearch.cluster.name", "db.name", "db.cassandra.keyspace", "db.hbase.namespace"},
-		{"db.operation.name", "db.operation"},
-		{"db.query.text", "db.statement"},
-		{rpcSystem, rpcSystemOld},
-		{peerService, peerServiceOld},
-		{"messaging.destination.name", "messaging.destination"},
-		{"messaging.operation.type", "messaging.operation"},
-		{"messaging.consumer.group.name", "messaging.eventhubs.consumer.group", "messaging.kafka.consumer.group", "messaging.rocketmq.client_group", "messaging.kafka.consumer_group"},
-		{"messaging.client.id", "messaging.client_id", "messaging.kafka.client_id", "messaging.rocketmq.client_id"},
-		{"container.runtime.name", "container.runtime"},
-		{"code.file.path", "code.filepath"},
-		{"code.function.name", "code.function"},
-		{"code.line.number", "code.lineno"},
-		{"http.request.method", "http.method"},
-		{"http.response.status_code", "http.status_code"},
-		{"url.full", "http.url"},
-		{"url.scheme", "http.scheme"},
-		{"user_agent.original", "browser.user_agent", "http.user_agent"},
-	}
-	index := make(map[string][]string)
-	for _, members := range families {
-		for _, member := range members {
-			index[member] = members
-		}
-	}
-	return index
-}
 
 // parseTimesFromKeyOrNow parses the time bucket prefix from a metric key and returns the StartTimeUnixNano and TimeUnixNano fields for metrics.
 // Ref: https://opentelemetry.io/docs/specs/otel/metrics/data-model/#temporality .
@@ -890,64 +863,29 @@ func getRemoteAddress(span ptrace.Span) (string, bool) {
 	var addr string
 
 	getPeerAddress := func(attrs pcommon.Map) (string, bool) {
-		var addr string
-		// Since net.peer.name is readable, it is preferred over net.peer.ip.
-		// net.peer.name|net.host.name is renamed to server.address
-		peerName, ok := attrs.Get("server.address")
-		if ok {
-			addr = peerName.Str()
-			port, ok := attrs.Get("server.port")
-			if ok {
-				addr += ":" + port.Str()
+		var emptyAddr string
+		foundEmpty := false
+		for _, names := range peerAddressNames {
+			address, ok := attrs.Get(names[0])
+			if !ok {
+				continue
 			}
-			return addr, true
-		}
-		peerAddress, ok := attrs.Get(string(conventions.NetPeerNameKey))
-		if ok {
-			addr = peerAddress.Str()
-			port, ok := attrs.Get(string(conventions.NetPeerPortKey))
-			if ok {
-				addr += ":" + port.Str()
+			addr := address.Str()
+			if port, ok := attrs.Get(names[1]); ok {
+				addr += ":" + port.AsString()
 			}
-			return addr, true
-		}
-
-		// net.peer.ip is renamed to net.sock.peer.addr
-		// And later net.sock.peer.addr is renamed to network.peer.address
-		peerIp, ok := attrs.Get("network.peer.address")
-		if ok {
-			addr = peerIp.Str()
-			port, ok := attrs.Get("network.peer.port")
-			if ok {
-				addr += ":" + port.Str()
+			if address.Str() != "" {
+				return addr, true
 			}
-			return addr, true
-		}
-		peerAddress, ok = attrs.Get("net.sock.peer.addr")
-		if ok {
-			addr = peerAddress.Str()
-			port, ok := attrs.Get("net.sock.peer.port")
-			if ok {
-				addr += ":" + port.Str()
+			if !foundEmpty {
+				emptyAddr, foundEmpty = addr, true
 			}
-			return addr, true
 		}
-
-		peerAddress, ok = attrs.Get(string(conventions.NetPeerIPKey))
-		if ok {
-			addr = peerAddress.Str()
-			port, ok := attrs.Get(string(conventions.NetPeerPortKey))
-			if ok {
-				addr += ":" + port.Str()
-			}
-			return addr, true
-		}
-
-		return "", false
+		return emptyAddr, foundEmpty
 	}
 
 	attrs := span.Attributes()
-	_, isRPC := getFirstAttribute(attrs, rpcSystem, rpcSystemOld)
+	_, isRPC := semconvfamilies.Value(semconvfamilies.Members(rpcSystem), attrs)
 	// If the span is an RPC, the remote address is service/method.
 	if isRPC {
 		service, svcOK := attrs.Get(string(conventions.RPCServiceKey))
@@ -956,7 +894,19 @@ func getRemoteAddress(span ptrace.Span) (string, bool) {
 		}
 		method, methodOK := attrs.Get(string(conventions.RPCMethodKey))
 		if methodOK {
-			addr += "/" + method.Str()
+			// The current rpc.method is fully qualified, e.g.
+			// com.example.ExampleService/exampleMethod, and a span that
+			// follows it has no rpc.service.
+			name := method.Str()
+			qualified := strings.Contains(name, "/")
+			if addr != "" {
+				qualified = len(name) > len(addr) && name[len(addr)] == '/' && strings.HasPrefix(name, addr)
+			}
+			if qualified {
+				addr = name
+			} else {
+				addr += "/" + name
+			}
 		}
 		if addr != "" {
 			return addr, true
@@ -984,7 +934,7 @@ func getRemoteAddress(span ptrace.Span) (string, bool) {
 
 	// If none of the above is set, check for full URL.
 	// http.url is renamed to url.full
-	httpURL, ok := getFirstAttribute(attrs, "url.full", string(conventions.HTTPURLKey))
+	httpURL, ok := semconvfamilies.Value(semconvfamilies.Members("url.full"), attrs)
 	if ok {
 		urlValue := httpURL.Str()
 		// url pattern from godoc [scheme:][//[userinfo@]host][/]path[?query][#fragment]
@@ -999,7 +949,7 @@ func getRemoteAddress(span ptrace.Span) (string, bool) {
 	}
 
 	// peer.service is renamed to service.peer.name
-	peerValue, ok := getFirstAttribute(attrs, peerService, peerServiceOld)
+	peerValue, ok := semconvfamilies.Value(semconvfamilies.Members(peerService), attrs)
 	if ok {
 		return peerValue.Str(), true
 	}
@@ -1058,7 +1008,7 @@ func (p *processorImp) aggregateMetricsForSpan(serviceName string, span ptrace.S
 		p.updateExternalHistogram(externalCallKey, latencyInMilliseconds, span.TraceID(), span.SpanID())
 	}
 
-	_, dbCallPresent := getFirstAttribute(spanAttr, dbSystem, dbSystemOld)
+	_, dbCallPresent := semconvfamilies.Value(semconvfamilies.Members(dbSystem), spanAttr)
 	if span.Kind() != ptrace.SpanKindServer && dbCallPresent {
 		dbCallKey := p.buildCustomMetricKey(serviceName, span, p.dbCallDimensions, resourceAttr, nil)
 		p.dbCallCache(serviceName, span, dbCallKey, resourceAttr)
@@ -1362,13 +1312,8 @@ func buildCustomKey(dest *bytes.Buffer, serviceName string, span ptrace.Span, op
 func getDimensionValue(d dimension, spanAttr pcommon.Map, resourceAttr pcommon.Map) (v pcommon.Value, ok bool) {
 	// The current name takes precedence over an old name. For one name, the
 	// more specific span attribute should take precedence.
-	for _, name := range dimensionMemberNames(d.name) {
-		if attr, exists := spanAttr.Get(name); exists {
-			return attr, true
-		}
-		if attr, exists := resourceAttr.Get(name); exists {
-			return attr, true
-		}
+	if attr, exists := semconvfamilies.Value(semconvfamilies.Members(d.name), spanAttr, resourceAttr); exists {
+		return attr, true
 	}
 	// Set the default if configured, otherwise this metric will have no value set for the dimension.
 	if d.value != nil {
@@ -1378,42 +1323,21 @@ func getDimensionValue(d dimension, spanAttr pcommon.Map, resourceAttr pcommon.M
 }
 
 func getDimensionValueWithResource(d dimension, spanAttr pcommon.Map, resourceAttr pcommon.Map) (v pcommon.Value, ok bool, foundInResource bool) {
-	members := dimensionMemberNames(d.name)
+	members := semconvfamilies.Members(d.name)
 	for _, name := range members {
 		if _, exists := resourceAttr.Get(name); exists {
 			foundInResource = true
 			break
 		}
 	}
-	for _, name := range members {
-		if attr, exists := spanAttr.Get(name); exists {
-			return attr, true, foundInResource
-		}
-		if attr, exists := resourceAttr.Get(name); exists {
-			return attr, true, true
-		}
+	if attr, exists := semconvfamilies.Value(members, spanAttr, resourceAttr); exists {
+		return attr, true, foundInResource
 	}
 	// Set the default if configured, otherwise this metric will have no value set for the dimension.
 	if d.value != nil {
 		return *d.value, true, false
 	}
 	return v, ok, foundInResource
-}
-
-func dimensionMemberNames(name string) []string {
-	if members, ok := dimensionMemberIndex[name]; ok {
-		return members
-	}
-	return []string{name}
-}
-
-func getFirstAttribute(attributes pcommon.Map, names ...string) (pcommon.Value, bool) {
-	for _, name := range names {
-		if value, ok := attributes.Get(name); ok {
-			return value, true
-		}
-	}
-	return pcommon.Value{}, false
 }
 
 // cache the dimension key-value map for the metricKey if there is a cache miss.

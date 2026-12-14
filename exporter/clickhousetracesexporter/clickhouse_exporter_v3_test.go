@@ -1111,13 +1111,45 @@ func TestPopulateCustomAttrsAndAttrsPrefersCurrentSemconvNames(t *testing.T) {
 	assert.Equal(t, "current-peer", span.HttpHost)
 }
 
-func TestFirstAttributeFallsBackFromEmptyCurrentValue(t *testing.T) {
-	attrs := pcommon.NewMap()
-	attrs.PutStr("http.request.method", "")
-	attrs.PutStr("http.method", "GET")
+func TestPopulateCustomAttrsAndAttrsResolvesFamiliesLikeTheProcessor(t *testing.T) {
+	testCases := []struct {
+		name       string
+		attrs      map[string]any
+		wantDBName string
+		wantMethod string
+	}{
+		{
+			name:       "CassandraKeyspaceOnly",
+			attrs:      map[string]any{"db.cassandra.keyspace": "orders"},
+			wantDBName: "orders",
+		},
+		{
+			name:       "ElasticsearchClusterAndDBName_ClusterWins",
+			attrs:      map[string]any{"db.name": "logs-index", "db.elasticsearch.cluster.name": "search-eu"},
+			wantDBName: "search-eu",
+		},
+		{
+			name:       "EmptyNamespace_DBName",
+			attrs:      map[string]any{"db.namespace": "", "db.name": "inventory"},
+			wantDBName: "inventory",
+		},
+		{
+			name:       "EmptyCurrentMethod_OldMethod",
+			attrs:      map[string]any{"http.request.method": "", "http.method": "DELETE"},
+			wantMethod: "DELETE",
+		},
+	}
 
-	value, ok := firstAttribute(attrs, "http.request.method", "http.method")
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			span := &SpanV3{Kind: 2}
+			attrs := pcommon.NewMap()
+			require.NoError(t, attrs.FromRaw(testCase.attrs))
 
-	assert.True(t, ok)
-	assert.Equal(t, "GET", value.Str())
+			populateCustomAttrsAndAttrs(attrs, span)
+
+			assert.Equal(t, testCase.wantDBName, span.DBName)
+			assert.Equal(t, testCase.wantMethod, span.HttpMethod)
+		})
+	}
 }
