@@ -427,6 +427,86 @@ func TestGetRemoteAddressPrefersCurrentNames(t *testing.T) {
 			attrs: map[string]any{"http.host": ""},
 			want:  "",
 		},
+		{
+			name:  "CurrentRPCSystem_EmptyMethod_ServicePeerName",
+			attrs: map[string]any{"rpc.system.name": "grpc", "rpc.method": "", "service.peer.name": "orders"},
+			want:  "orders",
+		},
+		{
+			name:  "CurrentRPCSystem_EmptyServerAddress_HTTPHost",
+			attrs: map[string]any{"rpc.system.name": "grpc", "server.address": "", "http.host": "orders.example"},
+			want:  "orders.example",
+		},
+		{
+			name:  "OldRPCSystem_EmptyMethod_PeerService",
+			attrs: map[string]any{"rpc.system": "grpc", "rpc.method": "", "peer.service": "billing"},
+			want:  "billing",
+		},
+		{
+			name:  "OldRPCSystem_EmptyNetPeerName_HTTPHost",
+			attrs: map[string]any{"rpc.system": "grpc", "net.peer.name": "", "http.host": "ledger.example"},
+			want:  "ledger.example",
+		},
+		{
+			name:  "RPCSystem_EmptyServiceAndMethod_NetPeerName",
+			attrs: map[string]any{"rpc.system": "grpc", "rpc.service": "", "rpc.method": "", "net.peer.name": "inventory", "net.peer.port": 9090},
+			want:  "inventory:9090",
+		},
+		{
+			name:  "RPCSystem_ServiceAndEmptyMethod_ServiceWithSlash",
+			attrs: map[string]any{"rpc.system": "grpc", "rpc.service": "checkout.v1.Cart", "rpc.method": "", "net.peer.name": "cart"},
+			want:  "checkout.v1.Cart/",
+		},
+		{
+			name:  "RPCSystem_OnlyEmptyMethod_Slash",
+			attrs: map[string]any{"rpc.system.name": "grpc", "rpc.method": ""},
+			want:  "/",
+		},
+		{
+			name:  "RPCSystem_EmptyMethodAndEmptyPeerService_Slash",
+			attrs: map[string]any{"rpc.system": "grpc", "rpc.method": "", "peer.service": ""},
+			want:  "/",
+		},
+		{
+			name:  "EmptyNetPeerName_URLFull",
+			attrs: map[string]any{"net.peer.name": "", "net.peer.port": "8443", "url.full": "https://pay.example/charge"},
+			want:  "pay.example",
+		},
+		{
+			name:  "EmptyHTTPHost_PeerService",
+			attrs: map[string]any{"http.host": "", "peer.service": "mailer"},
+			want:  "mailer",
+		},
+		{
+			name:  "EmptyURLFull_ServicePeerName",
+			attrs: map[string]any{"url.full": "", "service.peer.name": "search"},
+			want:  "search",
+		},
+		{
+			name:  "URLWithNoHost_PeerService",
+			attrs: map[string]any{"http.url": "/cart/items", "peer.service": "cart"},
+			want:  "cart",
+		},
+		{
+			name:  "URLThatDoesNotParse_PeerService",
+			attrs: map[string]any{"url.full": "http://[::1", "peer.service": "geo"},
+			want:  "geo",
+		},
+		{
+			name:  "EmptyNetPeerNameWithPort_NoOtherValue_Port",
+			attrs: map[string]any{"net.peer.name": "", "net.peer.port": "81", "peer.service": ""},
+			want:  ":81",
+		},
+		{
+			name:  "OnlyEmptyPeerService_Empty",
+			attrs: map[string]any{"peer.service": ""},
+			want:  "",
+		},
+		{
+			name:  "OnlyURLWithNoHost_Empty",
+			attrs: map[string]any{"url.full": "/health"},
+			want:  "",
+		},
 	}
 
 	for _, testCase := range testCases {
@@ -437,6 +517,28 @@ func TestGetRemoteAddressPrefersCurrentNames(t *testing.T) {
 			got, ok := getRemoteAddress(span)
 			require.True(t, ok)
 			assert.Equal(t, testCase.want, got)
+		})
+	}
+}
+
+func TestGetRemoteAddressNotFound(t *testing.T) {
+	testCases := []struct {
+		name  string
+		attrs map[string]any
+	}{
+		{name: "NoAddressName", attrs: map[string]any{"http.request.method": "GET"}},
+		{name: "RPCSystemOnly", attrs: map[string]any{"rpc.system.name": "grpc"}},
+		{name: "RPCSystemAndEmptyService", attrs: map[string]any{"rpc.system": "grpc", "rpc.service": ""}},
+		{name: "OnlyURLThatDoesNotParse", attrs: map[string]any{"url.full": "http://[::1"}},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			span := ptrace.NewSpan()
+			require.NoError(t, span.Attributes().FromRaw(testCase.attrs))
+
+			_, ok := getRemoteAddress(span)
+			assert.False(t, ok)
 		})
 	}
 }

@@ -865,9 +865,18 @@ func (p *processorImp) getDimensionsByExternalCallMetricKey(k metricKey) (pcommo
 func getRemoteAddress(span ptrace.Span) (string, bool) {
 	var addr string
 
+	// The first source that has a value gives the address. When no source
+	// has a value, the address is the first empty result, so that a span
+	// with only empty values keeps the address that it had before.
+	var emptyAddr string
+	foundEmpty := false
+	rememberEmpty := func(addr string) {
+		if !foundEmpty {
+			emptyAddr, foundEmpty = addr, true
+		}
+	}
+
 	getPeerAddress := func(attrs pcommon.Map, addressNames [][2]string) (string, bool) {
-		var emptyAddr string
-		foundEmpty := false
 		for _, names := range addressNames {
 			address, ok := attrs.Get(names[0])
 			if !ok {
@@ -882,11 +891,9 @@ func getRemoteAddress(span ptrace.Span) (string, bool) {
 			if address.Str() != "" {
 				return addr, true
 			}
-			if !foundEmpty {
-				emptyAddr, foundEmpty = addr, true
-			}
+			rememberEmpty(addr)
 		}
-		return emptyAddr, foundEmpty
+		return "", false
 	}
 
 	attrs := span.Attributes()
@@ -913,7 +920,10 @@ func getRemoteAddress(span ptrace.Span) (string, bool) {
 				addr += "/" + name
 			}
 		}
-		if addr != "" {
+		if addr == "/" {
+			// The span has an empty rpc.method and no service name.
+			rememberEmpty(addr)
+		} else if addr != "" {
 			return addr, true
 		}
 		// Ideally shouldn't reach here but if for some reason
@@ -944,19 +954,24 @@ func getRemoteAddress(span ptrace.Span) (string, bool) {
 			urlValue = "http://" + urlValue
 		}
 		parsedURL, err := url.Parse(urlValue)
-		if err != nil {
-			return "", false
+		if err == nil {
+			if parsedURL.Host != "" {
+				return parsedURL.Host, true
+			}
+			rememberEmpty(parsedURL.Host)
 		}
-		return parsedURL.Host, true
 	}
 
 	// peer.service is renamed to service.peer.name
 	peerValue, ok := semconvfamilies.Value(semconvfamilies.Members(peerService), attrs)
 	if ok {
-		return peerValue.Str(), true
+		if peerValue.Str() != "" {
+			return peerValue.Str(), true
+		}
+		rememberEmpty(peerValue.Str())
 	}
 
-	return "", false
+	return emptyAddr, foundEmpty
 }
 
 func (p *processorImp) aggregateMetricsForSpan(serviceName string, span ptrace.Span, resourceAttr pcommon.Map) {
