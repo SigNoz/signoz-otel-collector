@@ -946,20 +946,24 @@ func getRemoteAddress(span ptrace.Span) (string, bool) {
 
 	// If none of the above is set, check for full URL.
 	// http.url is renamed to url.full
-	httpURL, ok := semconvfamilies.Value(semconvfamilies.Members("url.full"), attrs)
-	if ok {
+	for _, name := range semconvfamilies.Members("url.full") {
+		httpURL, ok := attrs.Get(name)
+		if !ok {
+			continue
+		}
 		urlValue := httpURL.Str()
 		// url pattern from godoc [scheme:][//[userinfo@]host][/]path[?query][#fragment]
 		if !strings.HasPrefix(urlValue, "http://") && !strings.HasPrefix(urlValue, "https://") {
 			urlValue = "http://" + urlValue
 		}
 		parsedURL, err := url.Parse(urlValue)
-		if err == nil {
-			if parsedURL.Host != "" {
-				return parsedURL.Host, true
-			}
-			rememberEmpty(parsedURL.Host)
+		if err != nil {
+			continue
 		}
+		if parsedURL.Host != "" {
+			return parsedURL.Host, true
+		}
+		rememberEmpty(parsedURL.Host)
 	}
 
 	// peer.service is renamed to service.peer.name

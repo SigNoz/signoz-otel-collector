@@ -498,6 +498,31 @@ func TestGetRemoteAddressPrefersCurrentNames(t *testing.T) {
 			want:  ":81",
 		},
 		{
+			name:  "URLFullWithNoHost_HTTPURL",
+			attrs: map[string]any{"url.full": "/checkout", "http.url": "https://orders.example/x"},
+			want:  "orders.example",
+		},
+		{
+			name:  "URLFullThatDoesNotParse_HTTPURL",
+			attrs: map[string]any{"url.full": "http://[::1", "http.url": "https://stock.example/x"},
+			want:  "stock.example",
+		},
+		{
+			name:  "HTTPURLWithNoHost_URLFull",
+			attrs: map[string]any{"url.full": "https://tax.example/rate", "http.url": "/rate"},
+			want:  "tax.example",
+		},
+		{
+			name:  "BothURLsWithNoHost_PeerService",
+			attrs: map[string]any{"url.full": "/a", "http.url": "/b", "peer.service": "fraud"},
+			want:  "fraud",
+		},
+		{
+			name:  "URLFullWithNoHostAndHTTPURLThatDoesNotParse_Empty",
+			attrs: map[string]any{"url.full": "/a", "http.url": "http://[::1"},
+			want:  "",
+		},
+		{
 			name:  "OnlyEmptyPeerService_Empty",
 			attrs: map[string]any{"peer.service": ""},
 			want:  "",
@@ -530,6 +555,7 @@ func TestGetRemoteAddressNotFound(t *testing.T) {
 		{name: "RPCSystemOnly", attrs: map[string]any{"rpc.system.name": "grpc"}},
 		{name: "RPCSystemAndEmptyService", attrs: map[string]any{"rpc.system": "grpc", "rpc.service": ""}},
 		{name: "OnlyURLThatDoesNotParse", attrs: map[string]any{"url.full": "http://[::1"}},
+		{name: "BothURLsDoNotParse", attrs: map[string]any{"url.full": "http://[::1", "http.url": "http://[::2"}},
 	}
 
 	for _, testCase := range testCases {
