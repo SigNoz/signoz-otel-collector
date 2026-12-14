@@ -82,6 +82,9 @@ var (
 		{"net.sock.peer.addr", "net.sock.peer.port"},
 		{string(conventions.NetPeerIPKey), string(conventions.NetPeerPortKey)},
 	}
+	// The names to try for a span that is not an RPC. http.host has no port
+	// name, and it comes after server.address, which is its current name.
+	hostAddressNames = append([][2]string{peerAddressNames[0], {string(conventions.HTTPHostKey), ""}}, peerAddressNames[1:]...)
 )
 
 // parseTimesFromKeyOrNow parses the time bucket prefix from a metric key and returns the StartTimeUnixNano and TimeUnixNano fields for metrics.
@@ -862,17 +865,19 @@ func (p *processorImp) getDimensionsByExternalCallMetricKey(k metricKey) (pcommo
 func getRemoteAddress(span ptrace.Span) (string, bool) {
 	var addr string
 
-	getPeerAddress := func(attrs pcommon.Map) (string, bool) {
+	getPeerAddress := func(attrs pcommon.Map, addressNames [][2]string) (string, bool) {
 		var emptyAddr string
 		foundEmpty := false
-		for _, names := range peerAddressNames {
+		for _, names := range addressNames {
 			address, ok := attrs.Get(names[0])
 			if !ok {
 				continue
 			}
 			addr := address.Str()
-			if port, ok := attrs.Get(names[1]); ok {
-				addr += ":" + port.AsString()
+			if names[1] != "" {
+				if port, ok := attrs.Get(names[1]); ok {
+					addr += ":" + port.AsString()
+				}
 			}
 			if address.Str() != "" {
 				return addr, true
@@ -913,16 +918,13 @@ func getRemoteAddress(span ptrace.Span) (string, bool) {
 		}
 		// Ideally shouldn't reach here but if for some reason
 		// service/method not set for RPC, fallback to peer address.
-		return getPeerAddress(attrs)
+		if peerAddress, ok := getPeerAddress(attrs, peerAddressNames); ok {
+			return peerAddress, true
+		}
 	}
 
-	// If HTTP host is set, use it.
-	host, ok := attrs.Get(string(conventions.HTTPHostKey))
-	if ok {
-		return host.Str(), true
-	}
-
-	peerAddress, ok := getPeerAddress(attrs)
+	// If HTTP host is set, use it, unless the span has server.address.
+	peerAddress, ok := getPeerAddress(attrs, hostAddressNames)
 	if ok {
 		// If the peer address is set and the transport is not unix domain socket, or pipe
 		transport, ok := attrs.Get(string(conventions.NetTransportKey))

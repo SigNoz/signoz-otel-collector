@@ -15,6 +15,9 @@ var ProtectedLabels = map[string]struct{}{
 	"__name__":               {},
 	"__temporality__":        {},
 	"deployment.environment": {},
+	// The current name of deployment.environment. Without it, a keep rule
+	// merges the series of two environments.
+	"deployment.environment.name": {},
 }
 
 // ReductionRule is one compiled label drop/keep rule, keyed by the flattened

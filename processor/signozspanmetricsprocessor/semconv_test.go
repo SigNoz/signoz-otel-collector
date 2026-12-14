@@ -372,6 +372,61 @@ func TestGetRemoteAddressPrefersCurrentNames(t *testing.T) {
 			attrs: map[string]any{"service.peer.name": "", "peer.service": "ledger"},
 			want:  "ledger",
 		},
+		{
+			name:  "CurrentRPCSystem_NoMethod_ServicePeerName",
+			attrs: map[string]any{"rpc.system.name": "grpc", "service.peer.name": "orders"},
+			want:  "orders",
+		},
+		{
+			name:  "OldRPCSystem_NoMethod_PeerService",
+			attrs: map[string]any{"rpc.system": "grpc", "peer.service": "billing"},
+			want:  "billing",
+		},
+		{
+			name:  "RPCSystem_NoMethod_HTTPHost",
+			attrs: map[string]any{"rpc.system.name": "grpc", "http.host": "gateway.internal"},
+			want:  "gateway.internal",
+		},
+		{
+			name:  "RPCSystem_NoMethod_URLFull",
+			attrs: map[string]any{"rpc.system.name": "connectrpc", "url.full": "https://search.example/q"},
+			want:  "search.example",
+		},
+		{
+			name:  "RPCSystem_NoMethod_NetPeerNameAndHTTPHost_NetPeerNameWins",
+			attrs: map[string]any{"rpc.system": "grpc", "net.peer.name": "inventory", "http.host": "edge.internal"},
+			want:  "inventory",
+		},
+		{
+			name:  "HTTPHostAndServerAddress_ServerAddressWins",
+			attrs: map[string]any{"http.host": "legacy.example", "server.address": "shop.example", "server.port": 443},
+			want:  "shop.example:443",
+		},
+		{
+			name:  "HTTPHostAndNetPeerName_HTTPHostWins",
+			attrs: map[string]any{"http.host": "api.example", "net.peer.name": "10-0-0-7.pod", "net.peer.port": "8080"},
+			want:  "api.example",
+		},
+		{
+			name:  "EmptyHTTPHost_ServerAddress",
+			attrs: map[string]any{"http.host": "", "server.address": "auth.example"},
+			want:  "auth.example",
+		},
+		{
+			name:  "EmptyHTTPHost_NetPeerName",
+			attrs: map[string]any{"http.host": "", "net.peer.name": "queue", "net.peer.port": "5672"},
+			want:  "queue:5672",
+		},
+		{
+			name:  "EmptyServerAddress_HTTPHost",
+			attrs: map[string]any{"server.address": "", "http.host": "cdn.example"},
+			want:  "cdn.example",
+		},
+		{
+			name:  "OnlyEmptyHTTPHost_Empty",
+			attrs: map[string]any{"http.host": ""},
+			want:  "",
+		},
 	}
 
 	for _, testCase := range testCases {

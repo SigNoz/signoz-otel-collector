@@ -1153,3 +1153,86 @@ func TestPopulateCustomAttrsAndAttrsResolvesFamiliesLikeTheProcessor(t *testing.
 		})
 	}
 }
+
+func TestPopulateCustomAttrsAndAttrsStatusDoesNotDependOnAttributeOrder(t *testing.T) {
+	type attr struct {
+		name  string
+		value any
+	}
+	testCases := []struct {
+		name       string
+		attrs      []attr
+		wantStatus string
+	}{
+		{
+			name:       "EmptyHTTPStatus_GRPCStatus",
+			attrs:      []attr{{"http.response.status_code", ""}, {"rpc.grpc.status_code", "14"}},
+			wantStatus: "14",
+		},
+		{
+			name:       "HTTPStatusAndGRPCStatus_GRPCStatusWins",
+			attrs:      []attr{{"http.response.status_code", 503}, {"rpc.grpc.status_code", 4}},
+			wantStatus: "4",
+		},
+		{
+			name:       "HTTPStatusAndGRPCStatusOK_GRPCStatusWins",
+			attrs:      []attr{{"http.response.status_code", 200}, {"rpc.grpc.status_code", 0}},
+			wantStatus: "0",
+		},
+		{
+			name:       "OldHTTPStatusAndGRPCStatus_GRPCStatusWins",
+			attrs:      []attr{{"http.status_code", "502"}, {"rpc.grpc.status_code", "13"}},
+			wantStatus: "13",
+		},
+		{
+			name:       "EmptyGRPCStatus_HTTPStatus",
+			attrs:      []attr{{"rpc.grpc.status_code", ""}, {"http.response.status_code", 404}},
+			wantStatus: "404",
+		},
+		{
+			name:       "HTTPStatusAndJSONRPCErrorCode_JSONRPCErrorCodeWins",
+			attrs:      []attr{{"http.response.status_code", 200}, {"rpc.jsonrpc.error_code", "-32601"}},
+			wantStatus: "-32601",
+		},
+		{
+			name:       "EmptyJSONRPCErrorCode_HTTPStatus",
+			attrs:      []attr{{"rpc.jsonrpc.error_code", ""}, {"http.response.status_code", "429"}},
+			wantStatus: "429",
+		},
+		{
+			name:       "EmptyHTTPStatusAndEmptyGRPCStatus_Zero",
+			attrs:      []attr{{"http.response.status_code", ""}, {"rpc.grpc.status_code", ""}},
+			wantStatus: "0",
+		},
+		{
+			name:       "OnlyEmptyHTTPStatus_Zero",
+			attrs:      []attr{{"http.response.status_code", ""}},
+			wantStatus: "0",
+		},
+		{
+			name:       "OnlyEmptyGRPCStatus_Zero",
+			attrs:      []attr{{"rpc.grpc.status_code", ""}},
+			wantStatus: "0",
+		},
+	}
+
+	for _, testCase := range testCases {
+		for _, order := range []string{"AsListed", "Reversed"} {
+			t.Run(testCase.name+"_"+order, func(t *testing.T) {
+				attrs := pcommon.NewMap()
+				for i := range testCase.attrs {
+					a := testCase.attrs[i]
+					if order == "Reversed" {
+						a = testCase.attrs[len(testCase.attrs)-1-i]
+					}
+					require.NoError(t, attrs.PutEmpty(a.name).FromRaw(a.value))
+				}
+				span := &SpanV3{Kind: 3}
+
+				populateCustomAttrsAndAttrs(attrs, span)
+
+				assert.Equal(t, testCase.wantStatus, span.ResponseStatusCode)
+			})
+		}
+	}
+}

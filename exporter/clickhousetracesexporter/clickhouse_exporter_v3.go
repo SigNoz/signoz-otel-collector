@@ -89,6 +89,9 @@ func ServiceNameForResource(resource pcommon.Resource) string {
 }
 
 func populateCustomAttrsAndAttrs(attributes pcommon.Map, span *SpanV3) {
+	// An RPC status says more than the HTTP status of its transport, so an
+	// RPC status that has a value is kept when the span has both.
+	rpcStatusHasValue := false
 	attributes.Range(func(k string, v pcommon.Value) bool {
 		switch k {
 		case "rpc.grpc.status_code":
@@ -99,14 +102,16 @@ func populateCustomAttrsAndAttrs(attributes pcommon.Map, span *SpanV3) {
 				statusInt = int64(statusString)
 			}
 			span.ResponseStatusCode = strconv.FormatInt(statusInt, 10)
+			rpcStatusHasValue = v.Type() != pcommon.ValueTypeStr || v.Str() != ""
 		case "rpc.jsonrpc.error_code":
 			span.ResponseStatusCode = v.Str()
+			rpcStatusHasValue = v.Str() != ""
 		}
 		return true
 
 	})
 
-	if value, ok := semconvfamilies.Value(semconvfamilies.Members("http.response.status_code"), attributes); ok {
+	if value, ok := semconvfamilies.Value(semconvfamilies.Members("http.response.status_code"), attributes); ok && !rpcStatusHasValue {
 		// Handle both string/int HTTP status codes.
 		statusString, err := strconv.Atoi(value.Str())
 		statusInt := value.Int()

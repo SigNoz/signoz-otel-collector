@@ -19,6 +19,9 @@ var protectedLabels = map[string]struct{}{
 	"__name__":               {},
 	"__temporality__":        {},
 	"deployment.environment": {},
+	// The current name of deployment.environment. Without it, a keep rule
+	// merges the series of two environments.
+	"deployment.environment.name": {},
 }
 
 const rulesPollTimeout = 30 * time.Second
