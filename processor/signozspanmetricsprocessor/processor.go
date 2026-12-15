@@ -1339,41 +1339,57 @@ func buildCustomKey(dest *bytes.Buffer, serviceName string, span ptrace.Span, op
 	}
 }
 
-// getDimensionValue gets the dimension value for the given configured dimension.
+// getDimensionValueWithResource gets the dimension value for the given configured dimension.
 // It searches through the span's attributes first, being the more specific;
 // falling back to searching in resource attributes if it can't be found in the span.
 // Finally, falls back to the configured default value if provided.
 //
 // The ok flag indicates if a dimension value was fetched in order to differentiate
 // an empty string value from a state where no value was found.
-func getDimensionValue(d dimension, spanAttr pcommon.Map, resourceAttr pcommon.Map) (v pcommon.Value, ok bool) {
-	// The current name takes precedence over an old name. For one name, the
-	// more specific span attribute should take precedence.
-	if attr, exists := semconvfamilies.Value(d.members, spanAttr, resourceAttr); exists {
-		return attr, true
-	}
-	// Set the default if configured, otherwise this metric will have no value set for the dimension.
-	if d.value != nil {
-		return *d.value, true
-	}
-	return v, ok
-}
-
+//
+// The value is the one that semconvfamilies.Value gives for the family of the
+// dimension. foundInResource tells if the resource has a name of the family.
+// Both come from one pass, because this runs for every dimension of every span.
 func getDimensionValueWithResource(d dimension, spanAttr pcommon.Map, resourceAttr pcommon.Map) (v pcommon.Value, ok bool, foundInResource bool) {
+	var empty pcommon.Value
+	foundEmpty := false
 	for _, name := range d.members {
-		if _, exists := resourceAttr.Get(name); exists {
-			foundInResource = true
+		if ok && foundInResource {
 			break
 		}
+		var candidate pcommon.Value
+		exists := false
+		if !ok {
+			candidate, exists = spanAttr.Get(name)
+		}
+		readValueFromResource := !ok && !exists
+		if readValueFromResource || !foundInResource {
+			resourceValue, onResource := resourceAttr.Get(name)
+			foundInResource = foundInResource || onResource
+			if readValueFromResource {
+				candidate, exists = resourceValue, onResource
+			}
+		}
+		if ok || !exists {
+			continue
+		}
+		if candidate.Type() != pcommon.ValueTypeStr || candidate.Str() != "" {
+			v, ok = candidate, true
+		} else if !foundEmpty {
+			empty, foundEmpty = candidate, true
+		}
 	}
-	if attr, exists := semconvfamilies.Value(d.members, spanAttr, resourceAttr); exists {
-		return attr, true, foundInResource
+	if ok {
+		return v, true, foundInResource
+	}
+	if foundEmpty {
+		return empty, true, foundInResource
 	}
 	// Set the default if configured, otherwise this metric will have no value set for the dimension.
 	if d.value != nil {
 		return *d.value, true, false
 	}
-	return v, ok, foundInResource
+	return v, false, foundInResource
 }
 
 // cache the dimension key-value map for the metricKey if there is a cache miss.

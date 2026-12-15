@@ -15,6 +15,7 @@
 package signozspanmetricsprocessor
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -105,7 +106,7 @@ func TestGetDimensionValueResolvesDeploymentEnvironment(t *testing.T) {
 			resourceAttr := pcommon.NewMap()
 			require.NoError(t, resourceAttr.FromRaw(testCase.resource))
 
-			value, ok := getDimensionValue(newDimensions([]Dimension{{Name: testCase.requested}})[0], spanAttr, resourceAttr)
+			value, ok, _ := getDimensionValueWithResource(newDimensions([]Dimension{{Name: testCase.requested}})[0], spanAttr, resourceAttr)
 			require.True(t, ok)
 			assert.Equal(t, testCase.want, value.Str())
 		})
@@ -262,12 +263,12 @@ func TestDimensionFamiliesResolveCurrentFirst(t *testing.T) {
 
 			attributes := pcommon.NewMap()
 			attributes.PutStr(members[1], "old")
-			value, ok := getDimensionValue(newDimensions([]Dimension{{Name: current}})[0], attributes, pcommon.NewMap())
+			value, ok, _ := getDimensionValueWithResource(newDimensions([]Dimension{{Name: current}})[0], attributes, pcommon.NewMap())
 			require.True(t, ok)
 			assert.Equal(t, "old", value.Str())
 
 			attributes.PutStr(current, "current")
-			value, ok = getDimensionValue(newDimensions([]Dimension{{Name: members[1]}})[0], attributes, pcommon.NewMap())
+			value, ok, _ = getDimensionValueWithResource(newDimensions([]Dimension{{Name: members[1]}})[0], attributes, pcommon.NewMap())
 			require.True(t, ok)
 			assert.Equal(t, "current", value.Str())
 
@@ -700,4 +701,50 @@ func TestBuildMetricKeyTellsApartSpansWithAndWithoutTheResourceAttribute(t *test
 			assert.Equal(t, testCase.wantSecondKV, secondLabels)
 		})
 	}
+}
+
+func TestGetDimensionValueWithResourceEqualsTheFamilyValue(t *testing.T) {
+	members := []string{"db.namespace", "db.elasticsearch.cluster.name", "db.name"}
+	dim := dimension{name: members[0], members: members}
+	inputs := 0
+	var fill func(position int, spanAttr pcommon.Map, resourceAttr pcommon.Map)
+	fill = func(position int, spanAttr pcommon.Map, resourceAttr pcommon.Map) {
+		if position == 2*len(members) {
+			inputs++
+			wantValue, wantOK := semconvfamilies.Value(members, spanAttr, resourceAttr)
+			wantInResource := false
+			for _, name := range members {
+				if _, exists := resourceAttr.Get(name); exists {
+					wantInResource = true
+				}
+			}
+
+			value, ok, foundInResource := getDimensionValueWithResource(dim, spanAttr, resourceAttr)
+
+			require.Equal(t, wantOK, ok, "span %v resource %v", spanAttr.AsRaw(), resourceAttr.AsRaw())
+			require.Equal(t, wantInResource, foundInResource, "span %v resource %v", spanAttr.AsRaw(), resourceAttr.AsRaw())
+			if ok {
+				require.Equal(t, wantValue.Str(), value.Str(), "span %v resource %v", spanAttr.AsRaw(), resourceAttr.AsRaw())
+			}
+			return
+		}
+		name := members[position/2]
+		target := spanAttr
+		if position%2 == 1 {
+			target = resourceAttr
+		}
+		for _, state := range []string{"absent", "empty", "value"} {
+			target.Remove(name)
+			switch state {
+			case "empty":
+				target.PutStr(name, "")
+			case "value":
+				target.PutStr(name, fmt.Sprintf("value-%d", position))
+			}
+			fill(position+1, spanAttr, resourceAttr)
+		}
+		target.Remove(name)
+	}
+	fill(0, pcommon.NewMap(), pcommon.NewMap())
+	assert.Equal(t, 729, inputs)
 }
