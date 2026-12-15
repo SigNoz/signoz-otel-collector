@@ -50,9 +50,6 @@ const (
 	spanKindKey        = "span.kind"   // OpenTelemetry non-standard constant.
 	statusCodeKey      = "status.code" // OpenTelemetry non-standard constant.
 	tagHTTPStatusCode  = string(conventions.HTTPStatusCodeKey)
-	dbSystem           = string(semconv143.DBSystemNameKey)
-	rpcSystem          = string(semconv143.RPCSystemNameKey)
-	peerService        = string(semconv143.ServicePeerNameKey)
 	metricKeySeparator = string(byte(0))
 	traceIDKey         = "trace_id"
 
@@ -70,6 +67,12 @@ var (
 	defaultLatencyHistogramBucketsMs = []float64{
 		2, 4, 6, 8, 10, 50, 100, 200, 400, 800, 1000, 1400, 2000, 5000, 10_000, 15_000,
 	}
+	// The families that every span is checked for. They are resolved here
+	// and not for each span.
+	dbSystemNames    = semconvfamilies.Members(string(semconv143.DBSystemNameKey))
+	rpcSystemNames   = semconvfamilies.Members(string(semconv143.RPCSystemNameKey))
+	peerServiceNames = semconvfamilies.Members(string(semconv143.ServicePeerNameKey))
+	urlNames         = semconvfamilies.Members("url.full")
 	// The address name and the port name of a peer, in the order to try them.
 	peerAddressNames = [][2]string{
 		// net.peer.name|net.host.name is renamed to server.address
@@ -219,6 +222,8 @@ type processorImp struct {
 type dimension struct {
 	name  string
 	value *pcommon.Value
+	// The family of name: the current name first, then the old names.
+	members []string
 }
 
 func newDimensions(cfgDims []Dimension) []dimension {
@@ -228,6 +233,7 @@ func newDimensions(cfgDims []Dimension) []dimension {
 	dims := make([]dimension, len(cfgDims))
 	for i := range cfgDims {
 		dims[i].name = cfgDims[i].Name
+		dims[i].members = semconvfamilies.Members(cfgDims[i].Name)
 		if cfgDims[i].Default != nil {
 			val := pcommon.NewValueStr(*cfgDims[i].Default)
 			dims[i].value = &val
@@ -897,7 +903,7 @@ func getRemoteAddress(span ptrace.Span) (string, bool) {
 	}
 
 	attrs := span.Attributes()
-	_, isRPC := semconvfamilies.Value(semconvfamilies.Members(rpcSystem), attrs)
+	_, isRPC := semconvfamilies.Value(rpcSystemNames, attrs)
 	// If the span is an RPC, the remote address is service/method.
 	if isRPC {
 		service, svcOK := attrs.Get(string(conventions.RPCServiceKey))
@@ -946,7 +952,7 @@ func getRemoteAddress(span ptrace.Span) (string, bool) {
 
 	// If none of the above is set, check for full URL.
 	// http.url is renamed to url.full
-	for _, name := range semconvfamilies.Members("url.full") {
+	for _, name := range urlNames {
 		httpURL, ok := attrs.Get(name)
 		if !ok {
 			continue
@@ -967,7 +973,7 @@ func getRemoteAddress(span ptrace.Span) (string, bool) {
 	}
 
 	// peer.service is renamed to service.peer.name
-	peerValue, ok := semconvfamilies.Value(semconvfamilies.Members(peerService), attrs)
+	peerValue, ok := semconvfamilies.Value(peerServiceNames, attrs)
 	if ok {
 		if peerValue.Str() != "" {
 			return peerValue.Str(), true
@@ -1029,7 +1035,7 @@ func (p *processorImp) aggregateMetricsForSpan(serviceName string, span ptrace.S
 		p.updateExternalHistogram(externalCallKey, latencyInMilliseconds, span.TraceID(), span.SpanID())
 	}
 
-	_, dbCallPresent := semconvfamilies.Value(semconvfamilies.Members(dbSystem), spanAttr)
+	_, dbCallPresent := semconvfamilies.Value(dbSystemNames, spanAttr)
 	if span.Kind() != ptrace.SpanKindServer && dbCallPresent {
 		dbCallKey := p.buildCustomMetricKey(serviceName, span, p.dbCallDimensions, resourceAttr, nil)
 		p.dbCallCache(serviceName, span, dbCallKey, resourceAttr)
@@ -1333,7 +1339,7 @@ func buildCustomKey(dest *bytes.Buffer, serviceName string, span ptrace.Span, op
 func getDimensionValue(d dimension, spanAttr pcommon.Map, resourceAttr pcommon.Map) (v pcommon.Value, ok bool) {
 	// The current name takes precedence over an old name. For one name, the
 	// more specific span attribute should take precedence.
-	if attr, exists := semconvfamilies.Value(semconvfamilies.Members(d.name), spanAttr, resourceAttr); exists {
+	if attr, exists := semconvfamilies.Value(d.members, spanAttr, resourceAttr); exists {
 		return attr, true
 	}
 	// Set the default if configured, otherwise this metric will have no value set for the dimension.
@@ -1344,14 +1350,13 @@ func getDimensionValue(d dimension, spanAttr pcommon.Map, resourceAttr pcommon.M
 }
 
 func getDimensionValueWithResource(d dimension, spanAttr pcommon.Map, resourceAttr pcommon.Map) (v pcommon.Value, ok bool, foundInResource bool) {
-	members := semconvfamilies.Members(d.name)
-	for _, name := range members {
+	for _, name := range d.members {
 		if _, exists := resourceAttr.Get(name); exists {
 			foundInResource = true
 			break
 		}
 	}
-	if attr, exists := semconvfamilies.Value(members, spanAttr, resourceAttr); exists {
+	if attr, exists := semconvfamilies.Value(d.members, spanAttr, resourceAttr); exists {
 		return attr, true, foundInResource
 	}
 	// Set the default if configured, otherwise this metric will have no value set for the dimension.

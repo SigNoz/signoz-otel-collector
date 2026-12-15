@@ -30,6 +30,16 @@ var possibleHostAttrs = []string{
 	"http.request.header.host", "net.peer.name",
 }
 
+// The families that every span is read for. They are resolved here and not
+// for each span.
+var (
+	httpStatusCodeNames = semconvfamilies.Members("http.response.status_code")
+	urlNames            = semconvfamilies.Members("url.full")
+	httpMethodNames     = semconvfamilies.Members("http.request.method")
+	dbNamespaceNames    = semconvfamilies.Members("db.namespace")
+	dbOperationNames    = semconvfamilies.Members("db.operation.name")
+)
+
 func makeJaegerProtoReferences(
 	links ptrace.SpanLinkSlice,
 	parentSpanID pcommon.SpanID,
@@ -112,7 +122,7 @@ func populateCustomAttrsAndAttrs(attributes pcommon.Map, span *SpanV3) {
 
 	})
 
-	if value, ok := semconvfamilies.Value(semconvfamilies.Members("http.response.status_code"), attributes); ok && !rpcStatusHasValue {
+	if value, ok := semconvfamilies.Value(httpStatusCodeNames, attributes); ok && !rpcStatusHasValue {
 		// Handle both string/int HTTP status codes.
 		statusString, err := strconv.Atoi(value.Str())
 		statusInt := value.Int()
@@ -125,7 +135,6 @@ func populateCustomAttrsAndAttrs(attributes pcommon.Map, span *SpanV3) {
 	if value, ok := semconvfamilies.Value(possibleHostAttrs, attributes); ok {
 		span.HttpHost = value.Str()
 	}
-	urlNames := semconvfamilies.Members("url.full")
 	if value, ok := semconvfamilies.Value(urlNames, attributes); ok {
 		span.HttpUrl = value.Str()
 		if span.Kind == 3 {
@@ -150,16 +159,16 @@ func populateCustomAttrsAndAttrs(attributes pcommon.Map, span *SpanV3) {
 			}
 		}
 	}
-	if value, ok := semconvfamilies.Value(semconvfamilies.Members("http.request.method"), attributes); ok {
+	if value, ok := semconvfamilies.Value(httpMethodNames, attributes); ok {
 		span.HttpMethod = value.Str()
 		if span.Kind == 3 {
 			span.ExternalHttpMethod = value.Str()
 		}
 	}
-	if value, ok := semconvfamilies.Value(semconvfamilies.Members("db.namespace"), attributes); ok {
+	if value, ok := semconvfamilies.Value(dbNamespaceNames, attributes); ok {
 		span.DBName = value.Str()
 	}
-	if value, ok := semconvfamilies.Value(semconvfamilies.Members("db.operation.name"), attributes); ok {
+	if value, ok := semconvfamilies.Value(dbOperationNames, attributes); ok {
 		span.DBOperation = value.Str()
 	}
 

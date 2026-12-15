@@ -103,7 +103,7 @@ func TestGetDimensionValueResolvesDeploymentEnvironment(t *testing.T) {
 			resourceAttr := pcommon.NewMap()
 			require.NoError(t, resourceAttr.FromRaw(testCase.resource))
 
-			value, ok := getDimensionValue(dimension{name: testCase.requested}, spanAttr, resourceAttr)
+			value, ok := getDimensionValue(newDimensions([]Dimension{{Name: testCase.requested}})[0], spanAttr, resourceAttr)
 			require.True(t, ok)
 			assert.Equal(t, testCase.want, value.Str())
 		})
@@ -117,7 +117,7 @@ func TestGetDimensionValueWithResourceTracksAnOldNameOnTheResource(t *testing.T)
 	resourceAttr.PutStr("deployment.environment", "staging")
 
 	value, ok, foundInResource := getDimensionValueWithResource(
-		dimension{name: "deployment.environment.name"},
+		newDimensions([]Dimension{{Name: "deployment.environment.name"}})[0],
 		spanAttr,
 		resourceAttr,
 	)
@@ -167,7 +167,7 @@ func TestBuildDimensionKVsKeepsTheConfiguredLabelKey(t *testing.T) {
 			dimensions := processor.buildDimensionKVs(
 				"checkout",
 				ptrace.NewSpan(),
-				[]dimension{{name: testCase.configured}},
+				newDimensions([]Dimension{{Name: testCase.configured}}),
 				resourceAttr,
 			)
 
@@ -260,12 +260,12 @@ func TestDimensionFamiliesResolveCurrentFirst(t *testing.T) {
 
 			attributes := pcommon.NewMap()
 			attributes.PutStr(members[1], "old")
-			value, ok := getDimensionValue(dimension{name: current}, attributes, pcommon.NewMap())
+			value, ok := getDimensionValue(newDimensions([]Dimension{{Name: current}})[0], attributes, pcommon.NewMap())
 			require.True(t, ok)
 			assert.Equal(t, "old", value.Str())
 
 			attributes.PutStr(current, "current")
-			value, ok = getDimensionValue(dimension{name: members[1]}, attributes, pcommon.NewMap())
+			value, ok = getDimensionValue(newDimensions([]Dimension{{Name: members[1]}})[0], attributes, pcommon.NewMap())
 			require.True(t, ok)
 			assert.Equal(t, "current", value.Str())
 
