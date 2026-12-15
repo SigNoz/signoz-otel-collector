@@ -1294,8 +1294,15 @@ func (p *processorImp) buildKey(dest *bytes.Buffer, serviceName string, span ptr
 	concatDimensionValue(dest, StatusCodeStr(span.Status().Code()), true)
 
 	for _, d := range optionalDims {
-		if v, ok := getDimensionValue(d, span.Attributes(), resourceAttrs); ok {
+		v, ok, foundInResource := getDimensionValueWithResource(d, span.Attributes(), resourceAttrs)
+		if ok {
 			concatDimensionValue(dest, v.AsString(), true)
+		}
+		// The label set has a resource_ label only when the resource has
+		// the dimension. Without this mark, two spans with the same value
+		// share a key, and the first one decides the label set.
+		if foundInResource {
+			concatDimensionValue(dest, resourcePrefix, true)
 		}
 	}
 	if _, ok := p.serviceToOperations[serviceName]; !ok {

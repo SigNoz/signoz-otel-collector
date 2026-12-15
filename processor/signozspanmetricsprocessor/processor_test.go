@@ -889,7 +889,7 @@ func TestBuildKeyWithDimensions(t *testing.T) {
 			resourceAttrMap: map[string]interface{}{
 				"foo": 99,
 			},
-			wantKey: "ab\u0000c\u0000SPAN_KIND_UNSPECIFIED\u0000STATUS_CODE_UNSET\u000099",
+			wantKey: "ab\u0000c\u0000SPAN_KIND_UNSPECIFIED\u0000STATUS_CODE_UNSET\u000099\u0000resource_",
 		},
 		{
 			name: "both span and resource attribute contains dimension, should prefer span attribute",
@@ -902,7 +902,7 @@ func TestBuildKeyWithDimensions(t *testing.T) {
 			resourceAttrMap: map[string]interface{}{
 				"foo": 99,
 			},
-			wantKey: "ab\u0000c\u0000SPAN_KIND_UNSPECIFIED\u0000STATUS_CODE_UNSET\u0000100",
+			wantKey: "ab\u0000c\u0000SPAN_KIND_UNSPECIFIED\u0000STATUS_CODE_UNSET\u0000100\u0000resource_",
 		},
 		{
 			name: "resource attribute contains instance ID",
@@ -912,7 +912,7 @@ func TestBuildKeyWithDimensions(t *testing.T) {
 			resourceAttrMap: map[string]interface{}{
 				signozID: testID,
 			},
-			wantKey: "ab\u0000c\u0000SPAN_KIND_UNSPECIFIED\u0000STATUS_CODE_UNSET\u0000test-instance-id",
+			wantKey: "ab\u0000c\u0000SPAN_KIND_UNSPECIFIED\u0000STATUS_CODE_UNSET\u0000test-instance-id\u0000resource_",
 		},
 		{
 			name: "http status code with new sem conv",

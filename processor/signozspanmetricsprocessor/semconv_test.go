@@ -15,6 +15,7 @@
 package signozspanmetricsprocessor
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -25,6 +26,7 @@ import (
 	"go.uber.org/zap/zaptest"
 
 	"github.com/SigNoz/signoz-otel-collector/internal/common/semconvfamilies"
+	"github.com/SigNoz/signoz-otel-collector/processor/signozspanmetricsprocessor/mocks"
 )
 
 func TestGetDimensionValueResolvesDeploymentEnvironment(t *testing.T) {
@@ -565,6 +567,82 @@ func TestGetRemoteAddressNotFound(t *testing.T) {
 
 			_, ok := getRemoteAddress(span)
 			assert.False(t, ok)
+		})
+	}
+}
+
+func TestBuildMetricKeyTellsApartSpansWithAndWithoutTheResourceAttribute(t *testing.T) {
+	testCases := []struct {
+		name         string
+		dimension    string
+		firstSpan    map[string]any
+		firstRes     map[string]any
+		secondSpan   map[string]any
+		secondRes    map[string]any
+		wantSameKey  bool
+		wantFirstKV  map[string]any
+		wantSecondKV map[string]any
+	}{
+		{
+			name:         "SameName_ResourceAndSpan",
+			dimension:    "deployment.environment",
+			firstRes:     map[string]any{"deployment.environment": "production"},
+			secondSpan:   map[string]any{"deployment.environment": "production"},
+			wantFirstKV:  map[string]any{"deployment.environment": "production", "resource_deployment.environment": "production"},
+			wantSecondKV: map[string]any{"deployment.environment": "production"},
+		},
+		{
+			name:         "OldNameOnResourceAndCurrentNameOnSpan",
+			dimension:    "deployment.environment",
+			firstRes:     map[string]any{"deployment.environment": "staging"},
+			secondSpan:   map[string]any{"deployment.environment.name": "staging"},
+			wantFirstKV:  map[string]any{"deployment.environment": "staging", "resource_deployment.environment": "staging"},
+			wantSecondKV: map[string]any{"deployment.environment": "staging"},
+		},
+		{
+			name:         "OldNameAndCurrentNameOnResource_SameKey",
+			dimension:    "deployment.environment",
+			firstRes:     map[string]any{"deployment.environment": "canary"},
+			secondRes:    map[string]any{"deployment.environment.name": "canary"},
+			wantSameKey:  true,
+			wantFirstKV:  map[string]any{"deployment.environment": "canary", "resource_deployment.environment": "canary"},
+			wantSecondKV: map[string]any{"deployment.environment": "canary", "resource_deployment.environment": "canary"},
+		},
+		{
+			name:         "OnSpanOnly_SameKey",
+			dimension:    "deployment.environment",
+			firstSpan:    map[string]any{"deployment.environment": "qa"},
+			secondSpan:   map[string]any{"deployment.environment.name": "qa"},
+			wantSameKey:  true,
+			wantFirstKV:  map[string]any{"deployment.environment": "qa"},
+			wantSecondKV: map[string]any{"deployment.environment": "qa"},
+		},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			p := newProcessorImp(&mocks.MetricsExporter{}, &mocks.TracesConsumer{}, nil, cumulative, zaptest.NewLogger(t), []ExcludePattern{})
+			dims := newDimensions([]Dimension{{Name: testCase.dimension}})
+			environmentLabels := func(span map[string]any, resource map[string]any) (metricKey, map[string]any) {
+				s := ptrace.NewSpan()
+				require.NoError(t, s.Attributes().FromRaw(span))
+				resourceAttr := pcommon.NewMap()
+				require.NoError(t, resourceAttr.FromRaw(resource))
+				labels := map[string]any{}
+				for name, value := range p.buildDimensionKVs("checkout", s, dims, resourceAttr).AsRaw() {
+					if strings.Contains(name, "environment") {
+						labels[name] = value
+					}
+				}
+				return p.buildMetricKey("checkout", s, dims, resourceAttr), labels
+			}
+
+			firstKey, firstLabels := environmentLabels(testCase.firstSpan, testCase.firstRes)
+			secondKey, secondLabels := environmentLabels(testCase.secondSpan, testCase.secondRes)
+
+			assert.Equal(t, testCase.wantSameKey, firstKey == secondKey)
+			assert.Equal(t, testCase.wantFirstKV, firstLabels)
+			assert.Equal(t, testCase.wantSecondKV, secondLabels)
 		})
 	}
 }
