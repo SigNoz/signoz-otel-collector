@@ -18,7 +18,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"net/url"
+	"net"
 	"regexp"
 	"sort"
 	"strconv"
@@ -41,6 +41,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/SigNoz/signoz-otel-collector/internal/common/semconvfamilies"
+	"github.com/SigNoz/signoz-otel-collector/internal/common/spanurl"
 	"github.com/SigNoz/signoz-otel-collector/processor/signozspanmetricsprocessor/internal/cache"
 )
 
@@ -891,7 +892,13 @@ func getRemoteAddress(span ptrace.Span) (string, bool) {
 			addr := address.Str()
 			if names[1] != "" {
 				if port, ok := attrs.Get(names[1]); ok {
-					addr += ":" + port.AsString()
+					if strings.HasPrefix(addr, "[") {
+						addr += ":" + port.AsString()
+					} else {
+						// An IPv6 address gets brackets, so that its last
+						// group and the port stay apart.
+						addr = net.JoinHostPort(addr, port.AsString())
+					}
 				}
 			}
 			if address.Str() != "" {
@@ -957,16 +964,12 @@ func getRemoteAddress(span ptrace.Span) (string, bool) {
 		if !ok {
 			continue
 		}
-		urlValue := httpURL.Str()
-		// url pattern from godoc [scheme:][//[userinfo@]host][/]path[?query][#fragment]
-		if !strings.HasPrefix(urlValue, "http://") && !strings.HasPrefix(urlValue, "https://") {
-			urlValue = "http://" + urlValue
-		}
-		parsedURL, err := url.Parse(urlValue)
+		parsedURL, err := spanurl.Parse(httpURL.Str())
 		if err != nil {
 			continue
 		}
-		if parsedURL.Host != "" {
+		// A URL such as https://:443/x has a port and no host name.
+		if parsedURL.Hostname() != "" {
 			return parsedURL.Host, true
 		}
 		rememberEmpty(parsedURL.Host)

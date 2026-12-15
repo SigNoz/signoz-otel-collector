@@ -525,6 +525,61 @@ func TestGetRemoteAddressPrefersCurrentNames(t *testing.T) {
 			want:  "",
 		},
 		{
+			name:  "UpperCaseSchemeURLFull_ItsHost",
+			attrs: map[string]any{"url.full": "HTTPS://orders.example/x", "http.url": "https://legacy.example/x"},
+			want:  "orders.example",
+		},
+		{
+			name:  "UpperCaseSchemeHTTPURL_ItsHost",
+			attrs: map[string]any{"http.url": "HTTPS://billing.example/x"},
+			want:  "billing.example",
+		},
+		{
+			name:  "WebSocketSchemeURL_ItsHost",
+			attrs: map[string]any{"url.full": "wss://stream.example/feed"},
+			want:  "stream.example",
+		},
+		{
+			name:  "GRPCSchemeURLWithPort_ItsHostAndPort",
+			attrs: map[string]any{"http.url": "grpc://ledger.example:50051"},
+			want:  "ledger.example:50051",
+		},
+		{
+			name:  "NoSchemeURLWithSchemeSeparatorInQuery_ItsHost",
+			attrs: map[string]any{"url.full": "auth.example/login?next=https://shop.example/"},
+			want:  "auth.example",
+		},
+		{
+			name:  "URLFullWithPortAndNoHostName_HTTPURL",
+			attrs: map[string]any{"url.full": "https://:443/x", "http.url": "https://pay.example/x"},
+			want:  "pay.example",
+		},
+		{
+			name:  "OnlyURLWithPortAndNoHostName_Port",
+			attrs: map[string]any{"url.full": "https://:443/x"},
+			want:  ":443",
+		},
+		{
+			name:  "IPv6ServerAddressAndPort_Brackets",
+			attrs: map[string]any{"server.address": "2001:db8::1", "server.port": 443},
+			want:  "[2001:db8::1]:443",
+		},
+		{
+			name:  "IPv6ServerAddressWithNoPort_AsItIs",
+			attrs: map[string]any{"server.address": "2001:db8::1:443"},
+			want:  "2001:db8::1:443",
+		},
+		{
+			name:  "BracketedIPv6AndPort_NoSecondBrackets",
+			attrs: map[string]any{"net.peer.name": "[2001:db8::2]", "net.peer.port": "8080"},
+			want:  "[2001:db8::2]:8080",
+		},
+		{
+			name:  "IPv4AndPort_NoBrackets",
+			attrs: map[string]any{"net.sock.peer.addr": "10.0.0.2", "net.sock.peer.port": 81},
+			want:  "10.0.0.2:81",
+		},
+		{
 			name:  "OnlyEmptyPeerService_Empty",
 			attrs: map[string]any{"peer.service": ""},
 			want:  "",

@@ -12,6 +12,7 @@ import (
 	"github.com/goccy/go-json"
 
 	"github.com/SigNoz/signoz-otel-collector/internal/common/semconvfamilies"
+	"github.com/SigNoz/signoz-otel-collector/internal/common/spanurl"
 	"github.com/SigNoz/signoz-otel-collector/pkg/metering"
 	tracesschema "github.com/SigNoz/signoz-otel-collector/pkg/schema/traces"
 	"github.com/SigNoz/signoz-otel-collector/usage"
@@ -138,20 +139,24 @@ func populateCustomAttrsAndAttrs(attributes pcommon.Map, span *SpanV3) {
 	if value, ok := semconvfamilies.Value(urlNames, attributes); ok {
 		span.HttpUrl = value.Str()
 		if span.Kind == 3 {
-			host := value.Str()
-			parsedURL, err := url.Parse(host)
-			// A URL with no host does not hide the host of the other URL name.
-			for i := 0; (err != nil || parsedURL.Hostname() == "") && i < len(urlNames); i++ {
-				other, ok := attributes.Get(urlNames[i])
+			// The first URL name that has a host gives the host, so a URL
+			// with no host does not hide the host of the other URL name.
+			host, hostFound := "", false
+			for _, name := range urlNames {
+				candidate, ok := attributes.Get(name)
 				if !ok {
 					continue
 				}
-				if otherURL, otherErr := url.Parse(other.Str()); otherErr == nil && otherURL.Hostname() != "" {
-					parsedURL, err = otherURL, nil
+				if parsedURL, err := spanurl.Parse(candidate.Str()); err == nil && parsedURL.Hostname() != "" {
+					host, hostFound = parsedURL.Hostname(), true
+					break
 				}
 			}
-			if err == nil {
-				host = parsedURL.Hostname()
+			if !hostFound {
+				host = value.Str()
+				if parsedURL, err := url.Parse(host); err == nil {
+					host = parsedURL.Hostname()
+				}
 			}
 			span.ExternalHttpUrl = host
 			if span.HttpHost == "" { // skip override if already set using possibleHostAttrs
