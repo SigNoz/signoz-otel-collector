@@ -576,6 +576,16 @@ func TestGetRemoteAddressPrefersCurrentNames(t *testing.T) {
 			want:  "[2001:db8::2]:8080",
 		},
 		{
+			name:  "IPv6WithZoneAndPort_Brackets",
+			attrs: map[string]any{"network.peer.address": "fe80::1%eth0", "network.peer.port": 9000},
+			want:  "[fe80::1%eth0]:9000",
+		},
+		{
+			name:  "AddressWithOneColonAndPort_NoBrackets",
+			attrs: map[string]any{"server.address": "proxy.example:3128", "server.port": 80},
+			want:  "proxy.example:3128:80",
+		},
+		{
 			name:  "IPv4AndPort_NoBrackets",
 			attrs: map[string]any{"net.sock.peer.addr": "10.0.0.2", "net.sock.peer.port": 81},
 			want:  "10.0.0.2:81",

@@ -18,7 +18,6 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"net"
 	"regexp"
 	"sort"
 	"strconv"
@@ -892,13 +891,13 @@ func getRemoteAddress(span ptrace.Span) (string, bool) {
 			addr := address.Str()
 			if names[1] != "" {
 				if port, ok := attrs.Get(names[1]); ok {
-					if strings.HasPrefix(addr, "[") {
-						addr += ":" + port.AsString()
-					} else {
-						// An IPv6 address gets brackets, so that its last
-						// group and the port stay apart.
-						addr = net.JoinHostPort(addr, port.AsString())
+					// An IPv6 address gets brackets, so that its last group
+					// and the port stay apart. Only an IPv6 address has more
+					// than one colon.
+					if strings.Count(addr, ":") > 1 && !strings.HasPrefix(addr, "[") {
+						addr = "[" + addr + "]"
 					}
+					addr += ":" + port.AsString()
 				}
 			}
 			if address.Str() != "" {
