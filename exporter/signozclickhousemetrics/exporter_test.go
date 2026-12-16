@@ -1335,8 +1335,8 @@ func Test_prepareBatchEnvFromBothEnvironmentNames(t *testing.T) {
 
 			require.Len(t, batch.samples, 1)
 			require.Len(t, batch.ts, 1)
-			require.Equal(t, testCase.wantEnv, batch.samples[0].env)
-			require.Equal(t, testCase.wantEnv, batch.ts[0].env)
+			assert.Equal(t, testCase.wantEnv, batch.samples[0].env)
+			assert.Equal(t, testCase.wantEnv, batch.ts[0].env)
 		})
 	}
 }

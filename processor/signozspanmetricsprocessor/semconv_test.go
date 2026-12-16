@@ -235,29 +235,33 @@ func TestDBCallsAcceptBothNamesAndKeepTheLabelKey(t *testing.T) {
 }
 
 func TestDimensionFamiliesResolveCurrentFirst(t *testing.T) {
-	currents := []string{
-		"db.namespace",
-		"db.operation.name",
-		"db.query.text",
-		"rpc.system.name",
-		"service.peer.name",
-		"messaging.destination.name",
-		"messaging.operation.type",
-		"messaging.consumer.group.name",
-		"messaging.client.id",
-		"container.runtime.name",
-		"code.file.path",
-		"code.function.name",
-		"code.line.number",
-		"http.request.method",
-		"http.response.status_code",
-		"url.full",
-		"url.scheme",
-		"user_agent.original",
+	testCases := []struct {
+		name    string
+		current string
+	}{
+		{name: "DBNamespace", current: "db.namespace"},
+		{name: "DBOperationName", current: "db.operation.name"},
+		{name: "DBQueryText", current: "db.query.text"},
+		{name: "RPCSystemName", current: "rpc.system.name"},
+		{name: "ServicePeerName", current: "service.peer.name"},
+		{name: "MessagingDestinationName", current: "messaging.destination.name"},
+		{name: "MessagingOperationType", current: "messaging.operation.type"},
+		{name: "MessagingConsumerGroupName", current: "messaging.consumer.group.name"},
+		{name: "MessagingClientID", current: "messaging.client.id"},
+		{name: "ContainerRuntimeName", current: "container.runtime.name"},
+		{name: "CodeFilePath", current: "code.file.path"},
+		{name: "CodeFunctionName", current: "code.function.name"},
+		{name: "CodeLineNumber", current: "code.line.number"},
+		{name: "HTTPRequestMethod", current: "http.request.method"},
+		{name: "HTTPResponseStatusCode", current: "http.response.status_code"},
+		{name: "URLFull", current: "url.full"},
+		{name: "URLScheme", current: "url.scheme"},
+		{name: "UserAgentOriginal", current: "user_agent.original"},
 	}
 
-	for _, current := range currents {
-		t.Run(current, func(t *testing.T) {
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			current := testCase.current
 			members := semconvfamilies.Members(current)
 			require.GreaterOrEqual(t, len(members), 2)
 			assert.Equal(t, current, members[0])
@@ -609,7 +613,7 @@ func TestGetRemoteAddressPrefersCurrentNames(t *testing.T) {
 			require.NoError(t, span.Attributes().FromRaw(testCase.attrs))
 
 			got, ok := getRemoteAddress(span)
-			require.True(t, ok)
+			assert.True(t, ok)
 			assert.Equal(t, testCase.want, got)
 		})
 	}
@@ -737,13 +741,13 @@ func TestGetDimensionValueWithResourceEqualsTheFamilyValue(t *testing.T) {
 
 			value, ok, resourceValue, foundInResource := getDimensionValueWithResource(dim, spanAttr, resourceAttr)
 
-			require.Equal(t, wantOK, ok, "span %v resource %v", spanAttr.AsRaw(), resourceAttr.AsRaw())
-			require.Equal(t, wantInResource, foundInResource, "span %v resource %v", spanAttr.AsRaw(), resourceAttr.AsRaw())
-			if ok {
-				require.Equal(t, wantValue.Str(), value.Str(), "span %v resource %v", spanAttr.AsRaw(), resourceAttr.AsRaw())
+			assert.Equal(t, wantOK, ok, "span %v resource %v", spanAttr.AsRaw(), resourceAttr.AsRaw())
+			assert.Equal(t, wantInResource, foundInResource, "span %v resource %v", spanAttr.AsRaw(), resourceAttr.AsRaw())
+			if ok && wantOK {
+				assert.Equal(t, wantValue.Str(), value.Str(), "span %v resource %v", spanAttr.AsRaw(), resourceAttr.AsRaw())
 			}
-			if foundInResource {
-				require.Equal(t, wantResourceValue.Str(), resourceValue.Str(), "span %v resource %v", spanAttr.AsRaw(), resourceAttr.AsRaw())
+			if foundInResource && wantInResource {
+				assert.Equal(t, wantResourceValue.Str(), resourceValue.Str(), "span %v resource %v", spanAttr.AsRaw(), resourceAttr.AsRaw())
 			}
 			return
 		}
@@ -811,10 +815,10 @@ func TestMetricKeysAreEqualOnlyForEqualLabels(t *testing.T) {
 					key := testCase.key(span, resourceAttr)
 					labels := fmt.Sprint(testCase.labels(span, resourceAttr).AsRaw())
 					if seen, ok := labelsOfKey[key]; ok {
-						require.Equal(t, seen, labels, "one key for two label sets: span %v resource %v", span.Attributes().AsRaw(), resourceAttr.AsRaw())
+						assert.Equal(t, seen, labels, "one key for two label sets: span %v resource %v", span.Attributes().AsRaw(), resourceAttr.AsRaw())
 					}
 					if seen, ok := keyOfLabels[labels]; ok {
-						require.Equal(t, seen, key, "two keys for one label set: span %v resource %v", span.Attributes().AsRaw(), resourceAttr.AsRaw())
+						assert.Equal(t, seen, key, "two keys for one label set: span %v resource %v", span.Attributes().AsRaw(), resourceAttr.AsRaw())
 					}
 					labelsOfKey[key], keyOfLabels[labels] = labels, key
 					return

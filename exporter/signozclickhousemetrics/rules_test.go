@@ -262,8 +262,8 @@ func Test_reductionKeepModeKeepsEnvironmentsApart(t *testing.T) {
 			batch := exp.prepareBatch(context.Background(), metrics)
 
 			require.Equal(t, 2, len(batch.samples))
-			require.NotZero(t, batch.samples[0].reducedFingerprint)
-			require.NotEqual(t, batch.samples[0].fingerprint, batch.samples[1].fingerprint)
+			assert.NotZero(t, batch.samples[0].reducedFingerprint)
+			assert.NotEqual(t, batch.samples[0].fingerprint, batch.samples[1].fingerprint)
 			if testCase.wantDistinct {
 				assert.NotEqual(t, batch.samples[0].reducedFingerprint, batch.samples[1].reducedFingerprint)
 			} else {

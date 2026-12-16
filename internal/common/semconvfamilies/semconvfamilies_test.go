@@ -115,7 +115,7 @@ func TestValue(t *testing.T) {
 
 			value, found := Value(testCase.names, span, resource)
 
-			require.Equal(t, testCase.wantFound, found)
+			assert.Equal(t, testCase.wantFound, found)
 			if found {
 				assert.Equal(t, testCase.want, value.AsRaw())
 			}

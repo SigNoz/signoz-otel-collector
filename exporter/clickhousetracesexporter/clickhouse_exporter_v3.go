@@ -35,8 +35,7 @@ var possibleHostAttrs = []string{
 // text, for example UNAVAILABLE, and not the number of the old gRPC name.
 var rpcStatusCodeNames = []string{"rpc.status_code", "rpc.response.status_code"}
 
-// The families that every span is read for. They are resolved here and not
-// for each span.
+// Read for every span, so the families are resolved one time.
 var (
 	httpStatusCodeNames = semconvfamilies.Members("http.response.status_code")
 	urlNames            = semconvfamilies.Members("url.full")
@@ -111,9 +110,7 @@ func populateCustomAttrsAndAttrs(attributes pcommon.Map, span *SpanV3) {
 		span.ResponseStatusCode = v.AsString()
 		rpcStatusHasValue = true
 	}
-	// The old names are read in a fixed order, so the result does not depend
-	// on the order of the attributes. A name with no value does not hide the
-	// next name.
+	// A name with no value does not hide the next name.
 	if v, ok := attributes.Get("rpc.grpc.status_code"); ok && !rpcStatusHasValue {
 		// Handle both string/int status code in GRPC spans.
 		statusString, err := strconv.Atoi(v.Str())
@@ -131,7 +128,7 @@ func populateCustomAttrsAndAttrs(attributes pcommon.Map, span *SpanV3) {
 	}
 
 	if value, ok := semconvfamilies.Value(httpStatusCodeNames, attributes); ok && !rpcStatusHasValue {
-		// Handle both string/int HTTP status codes.
+		// Handle both string/int http status codes.
 		statusString, err := strconv.Atoi(value.Str())
 		statusInt := value.Int()
 		if err == nil && statusString != 0 {

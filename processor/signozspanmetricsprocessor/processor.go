@@ -45,13 +45,12 @@ import (
 )
 
 const (
-	serviceNameKey     = string(conventions.ServiceNameKey)
-	operationKey       = "operation"   // OpenTelemetry non-standard constant.
-	spanKindKey        = "span.kind"   // OpenTelemetry non-standard constant.
-	statusCodeKey      = "status.code" // OpenTelemetry non-standard constant.
-	tagHTTPStatusCode  = string(conventions.HTTPStatusCodeKey)
-	metricKeySeparator = string(byte(0))
-	// The first byte of a metric key slot that has a value.
+	serviceNameKey        = string(conventions.ServiceNameKey)
+	operationKey          = "operation"   // OpenTelemetry non-standard constant.
+	spanKindKey           = "span.kind"   // OpenTelemetry non-standard constant.
+	statusCodeKey         = "status.code" // OpenTelemetry non-standard constant.
+	tagHTTPStatusCode     = string(conventions.HTTPStatusCodeKey)
+	metricKeySeparator    = string(byte(0))
 	metricKeySlotHasValue = '='
 	traceIDKey            = "trace_id"
 
@@ -69,8 +68,7 @@ var (
 	defaultLatencyHistogramBucketsMs = []float64{
 		2, 4, 6, 8, 10, 50, 100, 200, 400, 800, 1000, 1400, 2000, 5000, 10_000, 15_000,
 	}
-	// The families that every span is checked for. They are resolved here
-	// and not for each span.
+	// Read for every span, so the families are resolved one time.
 	dbSystemNames    = semconvfamilies.Members(string(semconv143.DBSystemNameKey))
 	rpcSystemNames   = semconvfamilies.Members(string(semconv143.RPCSystemNameKey))
 	peerServiceNames = semconvfamilies.Members(string(semconv143.ServicePeerNameKey))
@@ -874,8 +872,8 @@ func getRemoteAddress(span ptrace.Span) (string, bool) {
 	var addr string
 
 	// The first source that has a value gives the address. When no source
-	// has a value, the address is the first empty result, so that a span
-	// with only empty values keeps the address that it had before.
+	// has a value, the address is the first empty result, so a span with
+	// only empty values is still an external call.
 	var emptyAddr string
 	foundEmpty := false
 	rememberEmpty := func(addr string) {
@@ -1366,13 +1364,14 @@ func getDimensionValueWithResource(d dimension, spanAttr pcommon.Map, resourceAt
 		var candidate pcommon.Value
 		exists := false
 		if !ok {
+			// The more specific span attribute should take precedence.
 			candidate, exists = spanAttr.Get(name)
 		}
 		readValueFromResource := !ok && !exists
 		if readValueFromResource || !resourceHasValue {
 			onResource, resourceHasName := resourceAttr.Get(name)
 			if resourceHasName && !resourceHasValue {
-				resourceValue, foundInResource, resourceHasValue = onResource, true, hasValue(onResource)
+				resourceValue, foundInResource, resourceHasValue = onResource, true, !isEmptyString(onResource)
 			}
 			if readValueFromResource {
 				candidate, exists = onResource, resourceHasName
@@ -1381,7 +1380,7 @@ func getDimensionValueWithResource(d dimension, spanAttr pcommon.Map, resourceAt
 		if ok || !exists {
 			continue
 		}
-		if hasValue(candidate) {
+		if !isEmptyString(candidate) {
 			v, ok = candidate, true
 		} else if !foundEmpty {
 			empty, foundEmpty = candidate, true
@@ -1400,9 +1399,8 @@ func getDimensionValueWithResource(d dimension, spanAttr pcommon.Map, resourceAt
 	return v, false, resourceValue, foundInResource
 }
 
-// hasValue reports whether an attribute value is other than an empty string.
-func hasValue(value pcommon.Value) bool {
-	return value.Type() != pcommon.ValueTypeStr || value.Str() != ""
+func isEmptyString(value pcommon.Value) bool {
+	return value.Type() == pcommon.ValueTypeStr && value.Str() == ""
 }
 
 // cache the dimension key-value map for the metricKey if there is a cache miss.
