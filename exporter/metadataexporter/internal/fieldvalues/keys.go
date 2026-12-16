@@ -55,12 +55,16 @@ type fieldKeys struct {
 	recent [recentKeys]uint64
 	// pending holds the keys seen with no confirmed insert on day.
 	pending map[uint64]fieldKey
+	// ahead holds the keys of the series that were written for the next day.
+	// Such a series is known when that day starts, so its points record no
+	// key: rotate makes these keys pending.
+	ahead map[uint64]fieldKey
 	// notQueued counts the keys that pending had no room for.
 	notQueued int
 }
 
 func newFieldKeys() *fieldKeys {
-	return &fieldKeys{known: make(map[uint64]struct{}), pending: make(map[uint64]fieldKey)}
+	return &fieldKeys{known: make(map[uint64]struct{}), pending: make(map[uint64]fieldKey), ahead: make(map[uint64]fieldKey)}
 }
 
 // rotate starts a UTC day: each key is written again, which moves its
@@ -72,12 +76,19 @@ func (ks *fieldKeys) rotate(day uint64) {
 	ks.day = day
 	clear(ks.known)
 	ks.recent = [recentKeys]uint64{}
+	for id, k := range ks.ahead {
+		if len(ks.pending) >= maxPendingKeys {
+			ks.notQueued++
+			continue
+		}
+		ks.pending[id] = k
+	}
+	clear(ks.ahead)
 }
 
-// see records the key of a pair. A label of a metric has the metric name and
-// its hash.
-func (ks *fieldKeys) see(p *pair, metricNameHash uint64, metricName string) {
-	// The id covers what makes the row: the field and its data type.
+// fieldKeyID identifies a row of field_keys_v2: the field, its metric and its data
+// type.
+func fieldKeyID(p *pair, metricNameHash uint64) uint64 {
 	dataType := uint64(p.typ) << 1
 	switch {
 	case p.array != arrayNone:
@@ -85,9 +96,14 @@ func (ks *fieldKeys) see(p *pair, metricNameHash uint64, metricName string) {
 	case p.isInt:
 		dataType |= 1
 	}
-	id := mix64(uint64(p.field) ^ metricNameHash*0x9e3779b97f4a7c15 ^ dataType<<8 ^ 'F')
 	// 0 marks an empty place of recent.
-	id |= 1 << 63
+	return mix64(uint64(p.field)^metricNameHash*0x9e3779b97f4a7c15^dataType<<8^'F') | 1<<63
+}
+
+// see records the key of a pair. A label of a metric has the metric name and
+// its hash.
+func (ks *fieldKeys) see(p *pair, metricNameHash uint64, metricName string) {
+	id := fieldKeyID(p, metricNameHash)
 	slot := &ks.recent[id%recentKeys]
 	if *slot == id {
 		return
@@ -104,6 +120,19 @@ func (ks *fieldKeys) see(p *pair, metricNameHash uint64, metricName string) {
 		return
 	}
 	ks.pending[id] = fieldKey{metric: metricName, ctx: p.ctx, name: p.name, dataType: p.keyDataType()}
+}
+
+// seeAhead records the key of a pair for the next day.
+func (ks *fieldKeys) seeAhead(p *pair, metricNameHash uint64, metricName string) {
+	id := fieldKeyID(p, metricNameHash)
+	if _, ok := ks.ahead[id]; ok {
+		return
+	}
+	if len(ks.ahead) >= maxPendingKeys {
+		ks.notQueued++
+		return
+	}
+	ks.ahead[id] = fieldKey{metric: metricName, ctx: p.ctx, name: p.name, dataType: p.keyDataType()}
 }
 
 // take returns the keys that wait for an insert. They stay pending until

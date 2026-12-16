@@ -397,3 +397,20 @@ func TestMetricsEmptyLabelNextToALabelOverTheLimit(t *testing.T) {
 	}, setList(w.take()), "the sets are the same as with no tenant label")
 	assert.Equal(t, 6, e.state.cache.used[classExact])
 }
+
+// A series that reports all day is written for the next day in the last hour,
+// so it is known when the next day starts. Its keys must still get their row
+// of that day.
+func TestMetricsKeysAreWrittenAgainOnTheDayAfterAWriteAhead(t *testing.T) {
+	e, w := newTestExporter(t, testConfig(), pipeline.SignalMetrics)
+	push := func(at time.Time) []string {
+		setNow(e, at)
+		require.NoError(t, e.WriteMetrics(context.Background(), testMetrics()))
+		return w.takeKeys(e)
+	}
+
+	keys := push(testDay)
+	require.Len(t, keys, 11)
+	assert.Empty(t, push(midnight.Add(-time.Second)), "the keys have their row of today")
+	assert.Equal(t, keys, push(midnight.Add(2*time.Hour)))
+}

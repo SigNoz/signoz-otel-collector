@@ -218,8 +218,13 @@ func (b *batch) series(s *preparedSeries, labels []pair, res *metricResource, re
 	} else if ahead {
 		in := b.in[:0]
 		for i := range labels {
-			if labels[i].str != "" {
-				in = append(in, labels[i])
+			p := &labels[i]
+			if p.field == 0 {
+				p.setHashes()
+			}
+			b.state.keys.seeAhead(p, s.nameHash, s.name)
+			if p.str != "" {
+				in = append(in, *p)
 			}
 		}
 		b.in = in
@@ -238,9 +243,10 @@ func (b *batch) series(s *preparedSeries, labels []pair, res *metricResource, re
 		} else {
 			b.leaveOut(reasonCacheFull, 1)
 		}
-		b.resourceKeys(s, res, resourcePairs)
+		b.resourceKeys(s, res, resourcePairs, false)
 	} else if ahead {
 		b.emitAhead(lk, "", []pair{link}, rh, resourceAttrsHash, false)
+		b.resourceKeys(s, res, resourcePairs, true)
 	}
 }
 
@@ -303,16 +309,24 @@ func (b *batch) seriesSet(s *preparedSeries, in []pair, rh, k, ah, seen uint64) 
 }
 
 // resourceKeys records the resource fields of a metric as keys of the metric,
-// when the link of the metric to a resource is new. It runs once per batch
-// for a metric and the field names of a resource, as most resources of a
-// metric have the same fields.
-func (b *batch) resourceKeys(s *preparedSeries, res *metricResource, resourcePairs []pair) {
+// when the link of the metric to a resource is new, or for the next day when
+// the link is written ahead. It runs once per batch for a metric and the
+// field names of a resource, as most resources of a metric have the same
+// fields.
+func (b *batch) resourceKeys(s *preparedSeries, res *metricResource, resourcePairs []pair, ahead bool) {
 	checked := mix64(s.nameHash ^ res.keys)
+	if ahead {
+		checked = mix64(checked ^ 'A')
+	}
 	if _, ok := b.keysChecked[checked]; ok {
 		return
 	}
 	b.keysChecked[checked] = struct{}{}
 	for i := range resourcePairs {
-		b.state.keys.see(&resourcePairs[i], s.nameHash, s.name)
+		if ahead {
+			b.state.keys.seeAhead(&resourcePairs[i], s.nameHash, s.name)
+		} else {
+			b.state.keys.see(&resourcePairs[i], s.nameHash, s.name)
+		}
 	}
 }
