@@ -8,6 +8,7 @@ import (
 	"go.opentelemetry.io/collector/consumer"
 	"go.opentelemetry.io/collector/exporter"
 	"go.opentelemetry.io/collector/exporter/exporterhelper"
+	"go.opentelemetry.io/collector/pdata/plog"
 
 	"github.com/SigNoz/signoz-otel-collector/exporter/signoztemplateminerexporter/internal/metadata"
 )
@@ -29,11 +30,31 @@ func createLogsExporter(ctx context.Context, set exporter.Settings, cfg componen
 	if err != nil {
 		return nil, err
 	}
-	return exporterhelper.NewLogs(
+	return newLogsExporter(ctx, set, eCfg, r)
+}
+
+func newLogsExporter(ctx context.Context, set exporter.Settings, cfg *Config, r *reconciler) (exporter.Logs, error) {
+	exp, err := exporterhelper.NewLogs(
 		ctx, set, cfg,
 		r.consumeLogs,
 		exporterhelper.WithCapabilities(consumer.Capabilities{MutatesData: false}),
+		exporterhelper.WithQueue(cfg.QueueBatchConfig),
 		exporterhelper.WithStart(r.start),
 		exporterhelper.WithShutdown(r.shutdown),
 	)
+	if err != nil {
+		return nil, err
+	}
+	return droppingExporter{exp}, nil
+}
+
+// droppingExporter hides the queue's errors: a sender that sees one would
+// redeliver logs that the other exporters already stored.
+type droppingExporter struct {
+	exporter.Logs
+}
+
+func (e droppingExporter) ConsumeLogs(ctx context.Context, ld plog.Logs) error {
+	_ = e.Logs.ConsumeLogs(ctx, ld)
+	return nil
 }

@@ -5,3 +5,13 @@ status:
   class: exporter
   stability:
     development: [logs]
+
+sending_queue:
+  support: has_overrides
+  overrides:
+    enabled: true
+    sizer: items
+    queue_size: 100000
+    num_consumers: 1
+    batch:
+      enabled: false

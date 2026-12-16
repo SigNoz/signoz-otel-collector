@@ -13,6 +13,7 @@ Puts each log body into a Drain3 pattern (`github.com/SigNoz/baseplate.go/drain3
 - **Over `max_held`.** Lines beyond the cap get a row with their provisional (local) pattern ID at the next flush. `log_pattern_evolutions` maps that ID to its canonical pattern.
 - **Pattern changes.** When a canonical pattern widens, its ID changes. The change goes into `log_pattern_evolutions`, flattened to one hop, and so does each provisional ID → canonical ID. Rows are versioned by window: the current ID is `argMax(to_id, window_id)` per `from_id`. A row with `to_id = from_id` means the ID is canonical again.
 - **Snapshots.** The canonical tree is written to `log_pattern_miner_snapshots` every `snapshot_every` windows. A new or restarted collector loads the latest snapshot and replays only the records after it, before it takes logs.
+- **Queue.** Logs are mined from a queue, so slow mining doesn't hold up the pipeline. When the queue is full, new logs are dropped from mining only: they are stored without a pattern and counted in `otelcol_exporter_enqueue_failed_log_records`.
 - **Errors.** Pushing logs never fails: rows are written by a background loop that retries on the next window, so a ClickHouse error never makes the pipeline redeliver logs. At most 500,000 rows wait; logs over that get no pattern.
 
 ## Pipeline
@@ -42,6 +43,11 @@ exporters:
     grace: 30s                     # at least 20s
     max_held: 200000
     snapshot_every: 360            # windows
+    sending_queue:
+      sizer: items
+      queue_size: 100000           # must be larger than a batch
+      num_consumers: 1
+      block_on_overflow: false
 ```
 
 ## Tables

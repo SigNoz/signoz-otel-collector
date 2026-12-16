@@ -6,6 +6,10 @@ import (
 	"time"
 
 	"github.com/SigNoz/baseplate.go/drain3miner"
+	"go.opentelemetry.io/collector/config/configoptional"
+	"go.opentelemetry.io/collector/exporter/exporterhelper"
+
+	"github.com/SigNoz/signoz-otel-collector/exporter/signoztemplateminerexporter/internal/metadata"
 )
 
 const tableWindow = 10 * time.Second
@@ -29,6 +33,10 @@ type Config struct {
 	MaxHeld int `mapstructure:"max_held"`
 	// SnapshotEvery is the number of windows between canonical tree snapshots.
 	SnapshotEvery int `mapstructure:"snapshot_every"`
+
+	// QueueBatchConfig keeps mining off the pipeline. Logs that don't fit the
+	// queue get no pattern; a batch larger than the queue never fits.
+	QueueBatchConfig configoptional.Optional[exporterhelper.QueueBatchConfig] `mapstructure:"sending_queue"`
 }
 
 func createDefaultConfig() *Config {
@@ -41,6 +49,8 @@ func createDefaultConfig() *Config {
 		Grace:         30 * time.Second,
 		MaxHeld:       200_000,
 		SnapshotEvery: 360,
+
+		QueueBatchConfig: metadata.NewDefaultSendingQueueConfig(),
 	}
 }
 

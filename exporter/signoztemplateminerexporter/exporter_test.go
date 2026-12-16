@@ -12,11 +12,14 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/collector/component/componenttest"
+	"go.opentelemetry.io/collector/exporter/exportertest"
 	"go.opentelemetry.io/collector/pdata/pcommon"
 	"go.opentelemetry.io/collector/pdata/plog"
 	"go.uber.org/zap"
 
 	"github.com/SigNoz/signoz-otel-collector/constants"
+	"github.com/SigNoz/signoz-otel-collector/exporter/signoztemplateminerexporter/internal/metadata"
 	"github.com/SigNoz/signoz-otel-collector/utils/fingerprint"
 )
 
@@ -488,4 +491,26 @@ func TestReconcile_RowsOverMaxReady_KeepsOldestAndCountsDropped(t *testing.T) {
 
 	require.Error(t, r.writeReady(context.Background()))
 	assert.Len(t, r.ready, maxReady)
+}
+
+func TestLogsExporter_QueueFull_DropsWithoutBlockingOrFailing(t *testing.T) {
+	st := newMemStore(1_800_000_000)
+	r := newTestReconciler(t, st, "a", nil)
+	r.cfg.QueueBatchConfig.Get().QueueSize = 4
+	exp, err := newLogsExporter(context.Background(), exportertest.NewNopSettings(metadata.Type), r.cfg, r)
+	require.NoError(t, err)
+	require.NoError(t, exp.Start(context.Background(), componenttest.NewNopHost()))
+
+	r.mu.Lock()
+	for i := 0; i < 10; i++ {
+		ld, _ := logsOf(time.Unix(st.nowSec, 0), "user 1 logged in", "user 2 logged in")
+		assert.NoError(t, exp.ConsumeLogs(context.Background(), ld))
+	}
+	tooLarge, _ := logsOf(time.Unix(st.nowSec, 0), "a", "b", "c", "d", "e")
+	assert.NoError(t, exp.ConsumeLogs(context.Background(), tooLarge))
+	r.mu.Unlock()
+
+	require.NoError(t, exp.Shutdown(context.Background()))
+	assert.NotEmpty(t, st.rows)
+	assert.LessOrEqual(t, len(st.rows), 6)
 }
