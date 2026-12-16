@@ -72,7 +72,7 @@ func defaultMetricsUnmarshalers() map[string]MetricsUnmarshaler {
 }
 
 func defaultLogsUnmarshalers() map[string]LogsUnmarshaler {
-	otlpPb := NewPdataLogsUnmarshaler(&plog.ProtoUnmarshaler{}, defaultEncoding)
+	otlpPb := newOTLPLogsUnmarshaler()
 	raw := newRawLogsUnmarshaler()
 	text := newTextLogsUnmarshaler()
 	return map[string]LogsUnmarshaler{
