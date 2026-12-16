@@ -52,7 +52,10 @@ type Writer struct {
 	keysNow  chan struct{}
 	stop     chan struct{}
 	stopOnce sync.Once
-	wg       sync.WaitGroup
+	// cancelFlush stops a flush of the loop that waits for the server, so
+	// that the last flush is not late.
+	cancelFlush context.CancelFunc
+	wg          sync.WaitGroup
 
 	// lastWarn limits the warnings of failed inserts to one per warnInterval,
 	// so a missing table cannot flood the log. Telemetry counts every failure.
@@ -84,13 +87,20 @@ func newWriter(set Settings, rows rowWriter, tel *telemetry) *Writer {
 
 // Start begins the inserts of the keys.
 func (w *Writer) Start() {
+	ctx, cancel := context.WithCancel(context.Background())
+	w.cancelFlush = cancel
 	w.wg.Add(1)
-	go w.keysLoop()
+	go w.keysLoop(ctx)
 }
 
 // Shutdown inserts the keys that wait and stops the writer.
 func (w *Writer) Shutdown() {
-	w.stopOnce.Do(func() { close(w.stop) })
+	w.stopOnce.Do(func() {
+		close(w.stop)
+		if w.cancelFlush != nil {
+			w.cancelFlush()
+		}
+	})
 	w.wg.Wait()
 	w.tel.builder.Shutdown()
 }
@@ -98,25 +108,25 @@ func (w *Writer) Shutdown() {
 // keysLoop inserts the keys that wait: at each interval, when many wait, and
 // at the stop. It is not on the path of a push: the insert waits for the
 // server.
-func (w *Writer) keysLoop() {
+func (w *Writer) keysLoop(ctx context.Context) {
 	defer w.wg.Done()
 	ticker := time.NewTicker(keysFlushInterval)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-w.stop:
-			w.flushKeys(keysStopTimeout)
+			w.flushKeys(context.Background(), keysStopTimeout)
 			return
 		case <-ticker.C:
 		case <-w.keysNow:
 		}
-		w.flushKeys(keysFlushTimeout)
+		w.flushKeys(ctx, keysFlushTimeout)
 	}
 }
 
 // flushKeys inserts the keys that wait. A key counts as written only when
 // its insert passes; after a failed insert it waits for the next flush.
-func (w *Writer) flushKeys(timeout time.Duration) {
+func (w *Writer) flushKeys(ctx context.Context, timeout time.Duration) {
 	w.mu.Lock()
 	now := w.now()
 	day := utcDay(now)
@@ -125,7 +135,7 @@ func (w *Writer) flushKeys(timeout time.Duration) {
 	notQueued := w.keys.notQueued
 	w.keys.notQueued = 0
 	w.mu.Unlock()
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	if notQueued > 0 {
 		w.tel.builder.MetadataexporterFieldKeyNotQueued.Add(ctx, int64(notQueued), w.tel.attrs)

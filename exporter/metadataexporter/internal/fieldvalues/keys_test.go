@@ -22,9 +22,18 @@ import (
 type fakeWriter struct {
 	keys     []fieldKey
 	failKeys int
+	// waiting is closed by the next insert, which then waits for the end of
+	// its context.
+	waiting chan struct{}
 }
 
-func (w *fakeWriter) writeKeys(_ context.Context, keys []fieldKey, _ time.Time) error {
+func (w *fakeWriter) writeKeys(ctx context.Context, keys []fieldKey, _ time.Time) error {
+	if w.waiting != nil {
+		close(w.waiting)
+		w.waiting = nil
+		<-ctx.Done()
+		return ctx.Err()
+	}
 	if w.failKeys > 0 {
 		w.failKeys--
 		return errors.New("insert failed")
@@ -36,7 +45,7 @@ func (w *fakeWriter) writeKeys(_ context.Context, keys []fieldKey, _ time.Time) 
 // takeKeys flushes the keys of e and returns the keys written since the last
 // call, as sorted lines of context, name and data type.
 func (w *fakeWriter) takeKeys(e *Writer) []string {
-	e.flushKeys(keysFlushTimeout)
+	e.flushKeys(context.Background(), keysFlushTimeout)
 	out := make([]string, 0, len(w.keys))
 	for _, k := range w.keys {
 		out = append(out, k.ctx.String()+" "+k.name+" "+k.dataType.String())
@@ -295,4 +304,19 @@ func TestKeysThatWaitAreInsertedAtShutdown(t *testing.T) {
 	e.WriteLogs(logsOf(t, map[string]any{"service.name": "checkout"}, map[string]any{"http.method": "GET"}))
 	e.Shutdown()
 	assert.Len(t, w.keys, 2)
+}
+
+func TestShutdownStopsAKeyFlushThatWaitsForTheServer(t *testing.T) {
+	e, w := newTestWriter(t, Settings{Signal: pipeline.SignalLogs})
+	waiting := make(chan struct{})
+	w.waiting = waiting
+	e.Start()
+	e.WriteLogs(logsOf(t, map[string]any{"service.name": "checkout"}, map[string]any{"http.method": "GET"}))
+	e.keysNow <- struct{}{}
+	<-waiting
+
+	start := time.Now()
+	e.Shutdown()
+	assert.Less(t, time.Since(start), keysStopTimeout)
+	assert.Len(t, w.keys, 2, "the last flush inserts the keys of the flush that was stopped")
 }

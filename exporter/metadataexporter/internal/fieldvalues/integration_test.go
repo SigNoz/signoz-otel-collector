@@ -134,7 +134,7 @@ GROUP BY signal, source, metric_name, field_context, field_name, field_data_type
 		rs.ScopeSpans().AppendEmpty().Spans().AppendEmpty().Attributes().PutStr("http.method", "GET")
 		traces.WriteTraces(td)
 		for _, e := range []*Writer{logs, audit, traces} {
-			e.flushKeys(keysFlushTimeout)
+			e.flushKeys(context.Background(), keysFlushTimeout)
 		}
 	}
 
