@@ -99,13 +99,13 @@ func TestClickhouseStore_TwoInstances(t *testing.T) {
 	}
 
 	var templates uint64
-	require.NoError(t, admin.conn.QueryRow(ctx, "SELECT uniqExact(pattern_id) FROM "+db+".log_pattern_templates FINAL").Scan(&templates))
+	require.NoError(t, admin.conn.QueryRow(ctx, "SELECT uniqExact(pattern_id) FROM "+db+".distributed_log_pattern_templates FINAL").Scan(&templates))
 	assert.GreaterOrEqual(t, templates, uint64(2))
 }
 
 // createTables creates the schema migrator's pattern tables in db on a single
-// node: the distributed mappings table becomes a plain table and window_id
-// uses the test's window.
+// node: each distributed table becomes a plain table with its local table's
+// engine, and window_id uses the test's window.
 func createTables(t *testing.T, st *clickhouseStore, db string, window time.Duration) {
 	t.Helper()
 	var migration *schemamigrator.SchemaMigrationRecord
@@ -115,13 +115,15 @@ func createTables(t *testing.T, st *clickhouseStore, db string, window time.Dura
 		}
 	}
 	require.NotNil(t, migration)
+	var local schemamigrator.TableEngine
 	for _, item := range migration.UpItems {
 		op, ok := item.(schemamigrator.CreateTableOperation)
 		require.True(t, ok)
 		op.Database = db
 		if _, ok := op.Engine.(schemamigrator.Distributed); ok {
-			op.Engine = schemamigrator.MergeTree{OrderBy: "log_id"}
+			op.Engine = local
 		}
+		local = op.Engine
 		sql := strings.ReplaceAll(op.ToSQL(), "toUnixTimestamp(inserted_at), 10)", fmt.Sprintf("toUnixTimestamp(inserted_at), %d)", int(window.Seconds())))
 		require.NoError(t, st.conn.Exec(context.Background(), sql))
 	}

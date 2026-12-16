@@ -366,7 +366,7 @@ func TestConfig_Validate(t *testing.T) {
 		{name: "EmptyDSN_Invalid", mutate: func(c *Config) { c.DSN = "" }, wantErr: true},
 		{name: "SubSecondWindow_Invalid", mutate: func(c *Config) { c.Window = 1500 * time.Millisecond }, wantErr: true},
 		{name: "WindowOtherThanTable_Invalid", mutate: func(c *Config) { c.Window = 20 * time.Second }, wantErr: true},
-		{name: "NegativeGrace_Invalid", mutate: func(c *Config) { c.Grace = -time.Second }, wantErr: true},
+		{name: "GraceWithinReplicaDelay_Invalid", mutate: func(c *Config) { c.Grace = 10 * time.Second }, wantErr: true},
 		{name: "ZeroSnapshotEvery_Invalid", mutate: func(c *Config) { c.SnapshotEvery = 0 }, wantErr: true},
 		{name: "ShallowDepth_Invalid", mutate: func(c *Config) { c.Depth = 2 }, wantErr: true},
 	}
@@ -424,4 +424,68 @@ func TestReconcile_WidenedTwiceInOneWindow_ChangesPointToLivePatterns(t *testing
 	for from, c := range st.changes {
 		assert.True(t, live[c.to], "change %d -> %d points to a dropped pattern", from, c.to)
 	}
+}
+
+type failingStore struct {
+	*memStore
+	failRecords bool
+	failMap     bool
+}
+
+func (s *failingStore) insertRecords(ctx context.Context, instance string, records []record) error {
+	if s.failRecords {
+		return errors.New("insert failed")
+	}
+	return s.memStore.insertRecords(ctx, instance, records)
+}
+
+func (s *failingStore) insertMap(ctx context.Context, rows []mapRow) error {
+	if s.failMap {
+		return errors.New("insert failed")
+	}
+	return s.memStore.insertMap(ctx, rows)
+}
+
+func TestReconcile_Start_KnowsCanonicalPatternsBeforeFirstLog(t *testing.T) {
+	st := newMemStore(1_800_000_000)
+	a := newTestReconciler(t, st, "a", nil)
+	ts := time.Unix(st.nowSec, 0)
+	steps(t, st, 1, a)
+	process(t, a, ts, "user 1 logged in", "user 2 logged in")
+	steps(t, st, 6, a)
+
+	b := newTestReconciler(t, st, "b", nil)
+	require.NoError(t, b.start(context.Background(), nil))
+	t.Cleanup(func() { assert.NoError(t, b.shutdown(context.Background())) })
+	process(t, b, ts.Add(time.Minute), "user 3 logged in")
+
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	assert.Len(t, b.ready, 1)
+	assert.Empty(t, b.held)
+	assert.Empty(t, b.pending)
+}
+
+func TestReconcile_Start_StoreDown_StillStarts(t *testing.T) {
+	st := &failingStore{memStore: newMemStore(1_800_000_000), failRecords: true}
+	r := newTestReconciler(t, st, "a", nil)
+	require.NoError(t, r.start(context.Background(), nil))
+	st.failRecords = false
+	assert.NoError(t, r.shutdown(context.Background()))
+}
+
+func TestReconcile_RowsOverMaxReady_KeepsOldestAndCountsDropped(t *testing.T) {
+	st := &failingStore{memStore: newMemStore(1_800_000_000), failMap: true}
+	r := newTestReconciler(t, st, "a", nil)
+	r.ready = make([]mapRow, maxReady-1)
+
+	r.mu.Lock()
+	r.addReady([]mapRow{{logID: "kept"}, {logID: "dropped"}})
+	r.mu.Unlock()
+	require.Len(t, r.ready, maxReady)
+	assert.Equal(t, "kept", r.ready[maxReady-1].logID)
+	assert.Equal(t, 1, r.dropped)
+
+	require.Error(t, r.writeReady(context.Background()))
+	assert.Len(t, r.ready, maxReady)
 }

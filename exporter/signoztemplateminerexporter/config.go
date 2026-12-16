@@ -54,8 +54,8 @@ func (c *Config) Validate() error {
 	if c.Window != tableWindow {
 		return fmt.Errorf("window %s must be %s, the window log_pattern_miner_records is created with", c.Window, tableWindow)
 	}
-	if c.Grace < 0 || c.Grace%time.Second != 0 {
-		return fmt.Errorf("grace %s must be a whole number of seconds, 0 or more", c.Grace)
+	if minGrace := 2 * replicaDelaySec * time.Second; c.Grace < minGrace || c.Grace%time.Second != 0 {
+		return fmt.Errorf("grace %s must be a whole number of seconds, %s or more", c.Grace, minGrace)
 	}
 	if c.MaxHeld < 0 {
 		return fmt.Errorf("max_held %d must be 0 or more", c.MaxHeld)

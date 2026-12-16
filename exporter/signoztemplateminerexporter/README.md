@@ -12,8 +12,8 @@ Puts each log body into a Drain3 pattern (`github.com/SigNoz/baseplate.go/drain3
 - **Held lines.** A line that doesn't fit a canonical pattern is held (log ID and text in memory) until the window holding its record closes. It is then matched against the canonical tree and its row is written.
 - **Over `max_held`.** Lines beyond the cap get a row with their provisional (local) pattern ID at the next flush. `log_pattern_evolutions` maps that ID to its canonical pattern.
 - **Pattern changes.** When a canonical pattern widens, its ID changes. The change goes into `log_pattern_evolutions`, flattened to one hop, and so does each provisional ID → canonical ID. Rows are versioned by window: the current ID is `argMax(to_id, window_id)` per `from_id`. A row with `to_id = from_id` means the ID is canonical again.
-- **Snapshots.** The canonical tree is written to `log_pattern_miner_snapshots` every `snapshot_every` windows. A new or restarted collector loads the latest snapshot and replays only the records after it.
-- **Errors.** Pushing logs never fails: rows are written by a background loop that retries on the next window, so a ClickHouse error never makes the pipeline redeliver logs.
+- **Snapshots.** The canonical tree is written to `log_pattern_miner_snapshots` every `snapshot_every` windows. A new or restarted collector loads the latest snapshot and replays only the records after it, before it takes logs.
+- **Errors.** Pushing logs never fails: rows are written by a background loop that retries on the next window, so a ClickHouse error never makes the pipeline redeliver logs. At most 500,000 rows wait; logs over that get no pattern.
 
 ## Pipeline
 
@@ -39,24 +39,24 @@ exporters:
     sim_threshold: 0.4
     max_clusters: 0                # 0 keeps every pattern
     window: 10s                    # must match window_id in log_pattern_miner_records
-    grace: 30s
+    grace: 30s                     # at least 20s
     max_held: 200000
     snapshot_every: 360            # windows
 ```
 
 ## Tables
 
-The schema migrator creates them in `signoz_logs` (logs migration 2009). On a sharded cluster:
+The schema migrator creates them in `signoz_logs` (logs migration 2009). Each is sharded and has a `distributed_` table, which the exporter reads and writes.
 
-| Table | Rows | Layout |
+| Table | Rows | Sharding key |
 |---|---|---|
-| `log_pattern_mappings` | One per log: `pattern_id`, `log_id`, the log's `timestamp`, `ts_bucket_start` and `resource_fingerprint`. Projection `p_minute` counts logs per pattern per minute. | Sharded like `logs_v2`; written through `distributed_log_pattern_mappings` by `cityHash64(log_id)`, so each row is on its log's shard. |
-| `log_pattern_templates` | Pattern ID → template, per 30-minute `ts_bucket_start`. | Full copy on every node. |
-| `log_pattern_evolutions` | `from_id → to_id`, canonical widenings and provisional IDs. | Full copy on every node. |
-| `log_pattern_miner_records` | Lines that created or widened a local pattern. `window_id` is materialized from `inserted_at`. TTL 1 day. | Full copy on every node. |
-| `log_pattern_miner_snapshots` | Canonical tree state after a window. TTL 2 days. | Full copy on every node. |
+| `log_pattern_mappings` | One per log: `pattern_id`, `log_id`, the log's `timestamp`, `ts_bucket_start` and `resource_fingerprint`. Each row is on its log's shard. | `cityHash64(log_id)` |
+| `log_pattern_templates` | Pattern ID → template, per 30-minute `ts_bucket_start`. | `cityHash64(pattern_id)` |
+| `log_pattern_evolutions` | `from_id → to_id`, canonical widenings and provisional IDs. | `cityHash64(from_id)` |
+| `log_pattern_miner_records` | Lines that created or widened a local pattern. `window_id` is materialized from `inserted_at`. TTL 1 day. | `rand()` |
+| `log_pattern_miner_snapshots` | Canonical tree state after a window. TTL 2 days. | `cityHash64(window_id)` |
 
-Records, snapshots and evolutions are inserted with `insert_quorum = 'auto'` and read with `select_sequential_consistency = 1`, so every collector sees the same rows whichever node it reaches. The full copies need replication; without it, a multi-shard cluster gives each node its own tables.
+Every collector must replay the same records for a window, so a record has to be visible before its window closes: inserts use `distributed_foreground_insert`, a record insert is given up after half of `grace`, and reads fail on replicas more than 10 seconds behind. A failed sync is retried on the next window.
 
 ## Tests
 

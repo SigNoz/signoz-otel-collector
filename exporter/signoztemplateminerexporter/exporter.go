@@ -24,7 +24,10 @@ const (
 	kindCanonical   = "canonical"
 	kindProvisional = "provisional"
 	stepTimeout     = time.Minute
+	startTimeout    = 30 * time.Second
 	maxReplay       = 360
+	// maxReady caps the rows kept while ClickHouse is unreachable, about 100 B each.
+	maxReady = 500_000
 )
 
 type miners struct {
@@ -61,6 +64,7 @@ type reconciler struct {
 	pending []record
 	held    []heldLine
 	ready   []mapRow
+	dropped int
 	seq     uint64
 
 	bootstrapped bool
@@ -137,10 +141,17 @@ func (r *reconciler) consumeLogs(_ context.Context, ld plog.Logs) error {
 	}
 	if len(ready) > 0 {
 		r.mu.Lock()
-		r.ready = append(r.ready, ready...)
+		r.addReady(ready)
 		r.mu.Unlock()
 	}
 	return nil
+}
+
+// addReady drops the rows over maxReady: their logs get no pattern. Callers hold mu.
+func (r *reconciler) addReady(rows []mapRow) {
+	n := min(len(rows), max(0, maxReady-len(r.ready)))
+	r.ready = append(r.ready, rows[:n]...)
+	r.dropped += len(rows) - n
 }
 
 // consumeRecord returns the line's map row when its pattern is known now.
@@ -174,7 +185,8 @@ func (r *reconciler) hold(h heldLine, changed bool) bool {
 	return true
 }
 
-func (r *reconciler) start(_ context.Context, _ component.Host) error {
+// start syncs once before logs arrive, so known patterns are not learned again.
+func (r *reconciler) start(ctx context.Context, _ component.Host) error {
 	if r.store == nil {
 		st, err := newClickhouseStore(r.cfg.DSN, r.cfg.Database, r.cfg.Window)
 		if err != nil {
@@ -182,10 +194,15 @@ func (r *reconciler) start(_ context.Context, _ component.Host) error {
 		}
 		r.store = st
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	startCtx, cancelStart := context.WithTimeout(ctx, startTimeout)
+	if err := r.step(startCtx); err != nil {
+		r.logger.Warn("template miner first sync failed, retrying in the background", zap.Error(err))
+	}
+	cancelStart()
+	loopCtx, cancel := context.WithCancel(context.Background())
 	r.cancel = cancel
 	r.done = make(chan struct{})
-	go r.loop(ctx)
+	go r.loop(loopCtx)
 	return nil
 }
 
@@ -265,7 +282,9 @@ func (r *reconciler) step(ctx context.Context) error {
 
 // flush inserts the pending records and returns the server time after the
 // insert. Every record of the flushed sequence is then in a window at or
-// before that time's window.
+// before that time's window. The insert must end well within the grace: a
+// record that shows up after its window closed is replayed by some collectors
+// only.
 func (r *reconciler) flush(ctx context.Context) (time.Time, error) {
 	r.mu.Lock()
 	recs := r.pending
@@ -274,7 +293,10 @@ func (r *reconciler) flush(ctx context.Context) (time.Time, error) {
 	r.seq++
 	r.mu.Unlock()
 	r.unbound = append(r.unbound, seq)
-	if err := r.store.insertRecords(ctx, r.instance, recs); err != nil {
+	insertCtx, cancel := context.WithTimeout(ctx, r.cfg.Grace/2)
+	err := r.store.insertRecords(insertCtx, r.instance, recs)
+	cancel()
+	if err != nil {
 		r.mu.Lock()
 		r.pending = append(recs, r.pending...)
 		r.mu.Unlock()
@@ -294,12 +316,17 @@ func (r *reconciler) flush(ctx context.Context) (time.Time, error) {
 
 func (r *reconciler) writeReady(ctx context.Context) error {
 	r.mu.Lock()
-	rows := r.ready
-	r.ready = nil
+	rows, dropped := r.ready, r.dropped
+	r.ready, r.dropped = nil, 0
 	r.mu.Unlock()
+	if dropped > 0 {
+		r.logger.Warn("dropped log pattern rows, clickhouse is behind", zap.Int("rows", dropped))
+	}
 	if err := r.store.insertMap(ctx, rows); err != nil {
 		r.mu.Lock()
-		r.ready = append(rows, r.ready...)
+		newer := r.ready
+		r.ready = rows
+		r.addReady(newer)
 		r.mu.Unlock()
 		return err
 	}

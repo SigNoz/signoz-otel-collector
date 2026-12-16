@@ -65,12 +65,17 @@ type clickhouseStore struct {
 	windowSec int64
 }
 
-// The shared tables are full copies on every node. Quorum inserts and
-// sequentially consistent reads make every collector see the same records,
-// snapshots and evolutions whichever node it reads from.
+// An insert returns once its rows are on their shards. A read fails rather than
+// use a replica that lags more than replicaDelaySec, which must stay under the
+// grace so a closed window is complete on every replica read.
+const replicaDelaySec = 10
+
 var (
-	quorumInsert = clickhouse.Settings{"insert_quorum": "auto", "insert_quorum_parallel": 0}
-	quorumRead   = clickhouse.Settings{"select_sequential_consistency": 1}
+	insertSettings = clickhouse.Settings{"distributed_foreground_insert": 1}
+	readSettings   = clickhouse.Settings{
+		"max_replica_delay_for_distributed_queries":          replicaDelaySec,
+		"fallback_to_stale_replicas_for_distributed_queries": 0,
+	}
 )
 
 func newClickhouseStore(dsn, db string, window time.Duration) (*clickhouseStore, error) {
@@ -94,15 +99,15 @@ func (s *clickhouseStore) now(ctx context.Context) (time.Time, error) {
 }
 
 func (s *clickhouseStore) insertRecords(ctx context.Context, instance string, records []record) error {
-	return s.insert(clickhouse.Context(ctx, clickhouse.WithSettings(quorumInsert)), "log_pattern_miner_records (ts, line, prov_id, instance)", len(records), func(b driver.Batch, i int) error {
+	return s.insert(ctx, "distributed_log_pattern_miner_records (ts, line, provisional_id, instance)", len(records), func(b driver.Batch, i int) error {
 		r := records[i]
 		return b.Append(time.Unix(0, r.ts), r.line, r.provID, instance)
 	})
 }
 
 func (s *clickhouseStore) windowRecords(ctx context.Context, from, to uint64) ([]windowRecord, error) {
-	rows, err := s.conn.Query(clickhouse.Context(ctx, clickhouse.WithSettings(quorumRead)), fmt.Sprintf(
-		"SELECT window_id, line, prov_id FROM %s.log_pattern_miner_records WHERE window_id >= ? AND window_id <= ? ORDER BY window_id, ts, cityHash64(line), line", s.db),
+	rows, err := s.conn.Query(clickhouse.Context(ctx, clickhouse.WithSettings(readSettings)), fmt.Sprintf(
+		"SELECT window_id, line, provisional_id FROM %s.distributed_log_pattern_miner_records WHERE window_id >= ? AND window_id <= ? ORDER BY window_id, ts, cityHash64(line), line", s.db),
 		from, to)
 	if err != nil {
 		return nil, fmt.Errorf("read records: %w", err)
@@ -120,8 +125,8 @@ func (s *clickhouseStore) windowRecords(ctx context.Context, from, to uint64) ([
 }
 
 func (s *clickhouseStore) ownRecords(ctx context.Context, instance string, after uint64) ([]string, error) {
-	rows, err := s.conn.Query(clickhouse.Context(ctx, clickhouse.WithSettings(quorumRead)), fmt.Sprintf(
-		"SELECT line FROM %s.log_pattern_miner_records WHERE window_id > ? AND instance = ? ORDER BY window_id, ts, cityHash64(line), line", s.db),
+	rows, err := s.conn.Query(clickhouse.Context(ctx, clickhouse.WithSettings(readSettings)), fmt.Sprintf(
+		"SELECT line FROM %s.distributed_log_pattern_miner_records WHERE window_id > ? AND instance = ? ORDER BY window_id, ts, cityHash64(line), line", s.db),
 		after, instance)
 	if err != nil {
 		return nil, fmt.Errorf("read own records: %w", err)
@@ -140,15 +145,15 @@ func (s *clickhouseStore) ownRecords(ctx context.Context, instance string, after
 
 func (s *clickhouseStore) firstWindow(ctx context.Context) (uint64, bool, error) {
 	var first, n uint64
-	if err := s.conn.QueryRow(clickhouse.Context(ctx, clickhouse.WithSettings(quorumRead)), fmt.Sprintf("SELECT min(window_id), count() FROM %s.log_pattern_miner_records", s.db)).Scan(&first, &n); err != nil {
+	if err := s.conn.QueryRow(clickhouse.Context(ctx, clickhouse.WithSettings(readSettings)), fmt.Sprintf("SELECT min(window_id), count() FROM %s.distributed_log_pattern_miner_records", s.db)).Scan(&first, &n); err != nil {
 		return 0, false, fmt.Errorf("read first window: %w", err)
 	}
 	return first, n > 0, nil
 }
 
 func (s *clickhouseStore) latestSnapshot(ctx context.Context, upTo uint64) (uint64, []byte, bool, error) {
-	rows, err := s.conn.Query(clickhouse.Context(ctx, clickhouse.WithSettings(quorumRead)), fmt.Sprintf(
-		"SELECT window_id, state FROM %s.log_pattern_miner_snapshots FINAL WHERE window_id <= ? ORDER BY window_id DESC LIMIT 1", s.db), upTo)
+	rows, err := s.conn.Query(clickhouse.Context(ctx, clickhouse.WithSettings(readSettings)), fmt.Sprintf(
+		"SELECT window_id, state FROM %s.distributed_log_pattern_miner_snapshots FINAL WHERE window_id <= ? ORDER BY window_id DESC LIMIT 1", s.db), upTo)
 	if err != nil {
 		return 0, nil, false, fmt.Errorf("read snapshot: %w", err)
 	}
@@ -165,26 +170,26 @@ func (s *clickhouseStore) latestSnapshot(ctx context.Context, upTo uint64) (uint
 }
 
 func (s *clickhouseStore) insertSnapshot(ctx context.Context, window uint64, state []byte) error {
-	return s.insert(clickhouse.Context(ctx, clickhouse.WithSettings(quorumInsert)), "log_pattern_miner_snapshots (window_id, state)", 1, func(b driver.Batch, _ int) error {
+	return s.insert(ctx, "distributed_log_pattern_miner_snapshots (window_id, state)", 1, func(b driver.Batch, _ int) error {
 		return b.Append(window, string(state))
 	})
 }
 
 func (s *clickhouseStore) insertPatterns(ctx context.Context, rows []patternRow) error {
-	return s.insert(ctx, "log_pattern_templates (ts_bucket_start, pattern_id, template)", len(rows), func(b driver.Batch, i int) error {
+	return s.insert(ctx, "distributed_log_pattern_templates (ts_bucket_start, pattern_id, template)", len(rows), func(b driver.Batch, i int) error {
 		return b.Append(rows[i].bucket, rows[i].id, rows[i].template)
 	})
 }
 
 func (s *clickhouseStore) insertChanges(ctx context.Context, rows []changeRow) error {
-	return s.insert(clickhouse.Context(ctx, clickhouse.WithSettings(quorumInsert)), "log_pattern_evolutions (from_id, to_id, window_id, kind)", len(rows), func(b driver.Batch, i int) error {
+	return s.insert(ctx, "distributed_log_pattern_evolutions (from_id, to_id, window_id, kind)", len(rows), func(b driver.Batch, i int) error {
 		return b.Append(rows[i].from, rows[i].to, rows[i].window, rows[i].kind)
 	})
 }
 
 func (s *clickhouseStore) latestChanges(ctx context.Context) (map[uint64]uint64, error) {
-	rows, err := s.conn.Query(clickhouse.Context(ctx, clickhouse.WithSettings(quorumRead)), fmt.Sprintf(
-		"SELECT from_id, argMax(to_id, window_id) FROM %s.log_pattern_evolutions GROUP BY from_id", s.db))
+	rows, err := s.conn.Query(clickhouse.Context(ctx, clickhouse.WithSettings(readSettings)), fmt.Sprintf(
+		"SELECT from_id, argMax(to_id, window_id) FROM %s.distributed_log_pattern_evolutions GROUP BY from_id", s.db))
 	if err != nil {
 		return nil, fmt.Errorf("read changes: %w", err)
 	}
@@ -211,7 +216,7 @@ func (s *clickhouseStore) insert(ctx context.Context, into string, n int, append
 	if n == 0 {
 		return nil
 	}
-	batch, err := s.conn.PrepareBatch(ctx, fmt.Sprintf("INSERT INTO %s.%s", s.db, into))
+	batch, err := s.conn.PrepareBatch(clickhouse.Context(ctx, clickhouse.WithSettings(insertSettings)), fmt.Sprintf("INSERT INTO %s.%s", s.db, into))
 	if err != nil {
 		return fmt.Errorf("prepare insert into %s: %w", into, err)
 	}
