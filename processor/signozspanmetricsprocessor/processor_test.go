@@ -862,14 +862,14 @@ func TestBuildKeyWithDimensions(t *testing.T) {
 			optionalDims: []dimension{
 				{name: "foo", value: &defaultFoo},
 			},
-			wantKey: "ab\u0000c\u0000SPAN_KIND_UNSPECIFIED\u0000STATUS_CODE_UNSET\u0000bar",
+			wantKey: "ab\u0000c\u0000SPAN_KIND_UNSPECIFIED\u0000STATUS_CODE_UNSET\u0000=bar\u0000",
 		},
 		{
 			name: "neither span nor resource contains key, dim provides no default",
 			optionalDims: []dimension{
 				{name: "foo"},
 			},
-			wantKey: "ab\u0000c\u0000SPAN_KIND_UNSPECIFIED\u0000STATUS_CODE_UNSET",
+			wantKey: "ab\u0000c\u0000SPAN_KIND_UNSPECIFIED\u0000STATUS_CODE_UNSET\u0000\u0000",
 		},
 		{
 			name: "span attribute contains dimension",
@@ -879,7 +879,7 @@ func TestBuildKeyWithDimensions(t *testing.T) {
 			spanAttrMap: map[string]interface{}{
 				"foo": 99,
 			},
-			wantKey: "ab\u0000c\u0000SPAN_KIND_UNSPECIFIED\u0000STATUS_CODE_UNSET\u000099",
+			wantKey: "ab\u0000c\u0000SPAN_KIND_UNSPECIFIED\u0000STATUS_CODE_UNSET\u0000=99\u0000",
 		},
 		{
 			name: "resource attribute contains dimension",
@@ -889,7 +889,7 @@ func TestBuildKeyWithDimensions(t *testing.T) {
 			resourceAttrMap: map[string]interface{}{
 				"foo": 99,
 			},
-			wantKey: "ab\u0000c\u0000SPAN_KIND_UNSPECIFIED\u0000STATUS_CODE_UNSET\u000099\u0000resource_",
+			wantKey: "ab\u0000c\u0000SPAN_KIND_UNSPECIFIED\u0000STATUS_CODE_UNSET\u0000=99\u0000=99",
 		},
 		{
 			name: "both span and resource attribute contains dimension, should prefer span attribute",
@@ -902,7 +902,7 @@ func TestBuildKeyWithDimensions(t *testing.T) {
 			resourceAttrMap: map[string]interface{}{
 				"foo": 99,
 			},
-			wantKey: "ab\u0000c\u0000SPAN_KIND_UNSPECIFIED\u0000STATUS_CODE_UNSET\u0000100\u0000resource_",
+			wantKey: "ab\u0000c\u0000SPAN_KIND_UNSPECIFIED\u0000STATUS_CODE_UNSET\u0000=100\u0000=99",
 		},
 		{
 			name: "resource attribute contains instance ID",
@@ -912,7 +912,7 @@ func TestBuildKeyWithDimensions(t *testing.T) {
 			resourceAttrMap: map[string]interface{}{
 				signozID: testID,
 			},
-			wantKey: "ab\u0000c\u0000SPAN_KIND_UNSPECIFIED\u0000STATUS_CODE_UNSET\u0000test-instance-id\u0000resource_",
+			wantKey: "ab\u0000c\u0000SPAN_KIND_UNSPECIFIED\u0000STATUS_CODE_UNSET\u0000=test-instance-id\u0000=test-instance-id",
 		},
 		{
 			name: "http status code with new sem conv",
@@ -922,7 +922,7 @@ func TestBuildKeyWithDimensions(t *testing.T) {
 			spanAttrMap: map[string]interface{}{
 				"http.response.status_code": 200,
 			},
-			wantKey: "ab\u0000c\u0000SPAN_KIND_UNSPECIFIED\u0000STATUS_CODE_UNSET\u0000200",
+			wantKey: "ab\u0000c\u0000SPAN_KIND_UNSPECIFIED\u0000STATUS_CODE_UNSET\u0000=200\u0000",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

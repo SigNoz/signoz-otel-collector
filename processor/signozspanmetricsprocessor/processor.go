@@ -51,7 +51,9 @@ const (
 	statusCodeKey      = "status.code" // OpenTelemetry non-standard constant.
 	tagHTTPStatusCode  = string(conventions.HTTPStatusCodeKey)
 	metricKeySeparator = string(byte(0))
-	traceIDKey         = "trace_id"
+	// The first byte of a metric key slot that has a value.
+	metricKeySlotHasValue = '='
+	traceIDKey            = "trace_id"
 
 	signozID = "signoz.collector.id"
 
@@ -1214,12 +1216,12 @@ func (p *processorImp) buildDimensionKVs(serviceName string, span ptrace.Span, o
 		if d.name == signozID {
 			continue
 		}
-		v, ok, foundInResource := getDimensionValueWithResource(d, span.Attributes(), resourceAttrs)
+		v, ok, resourceValue, foundInResource := getDimensionValueWithResource(d, span.Attributes(), resourceAttrs)
 		if ok {
 			v.CopyTo(dims.PutEmpty(d.name))
 		}
 		if foundInResource {
-			v.CopyTo(dims.PutEmpty(resourcePrefix + d.name))
+			resourceValue.CopyTo(dims.PutEmpty(resourcePrefix + d.name))
 		}
 	}
 	dims.Range(func(k string, v pcommon.Value) bool {
@@ -1247,12 +1249,12 @@ func (p *processorImp) buildCustomDimensionKVs(serviceName string, span ptrace.S
 		if d.name == signozID {
 			continue
 		}
-		v, ok, foundInResource := getDimensionValueWithResource(d, span.Attributes(), resourceAttrs)
+		v, ok, resourceValue, foundInResource := getDimensionValueWithResource(d, span.Attributes(), resourceAttrs)
 		if ok {
 			v.CopyTo(dims.PutEmpty(d.name))
 		}
 		if foundInResource {
-			v.CopyTo(dims.PutEmpty(resourcePrefix + d.name))
+			resourceValue.CopyTo(dims.PutEmpty(resourcePrefix + d.name))
 		}
 	}
 	dims.Range(func(k string, v pcommon.Value) bool {
@@ -1295,18 +1297,7 @@ func (p *processorImp) buildKey(dest *bytes.Buffer, serviceName string, span ptr
 	concatDimensionValue(dest, SpanKindStr(span.Kind()), true)
 	concatDimensionValue(dest, StatusCodeStr(span.Status().Code()), true)
 
-	for _, d := range optionalDims {
-		v, ok, foundInResource := getDimensionValueWithResource(d, span.Attributes(), resourceAttrs)
-		if ok {
-			concatDimensionValue(dest, v.AsString(), true)
-		}
-		// The label set has a resource_ label only when the resource has
-		// the dimension. Without this mark, two spans with the same value
-		// share a key, and the first one decides the label set.
-		if foundInResource {
-			concatDimensionValue(dest, resourcePrefix, true)
-		}
-	}
+	concatDimensionSlots(dest, span, optionalDims, resourceAttrs)
 	if _, ok := p.serviceToOperations[serviceName]; !ok {
 		p.serviceToOperations[serviceName] = make(map[string]struct{})
 	}
@@ -1326,14 +1317,28 @@ func buildCustomKey(dest *bytes.Buffer, serviceName string, span ptrace.Span, op
 		concatDimensionValue(dest, val, true)
 	}
 
-	for _, d := range optionalDims {
-		v, ok, foundInResource := getDimensionValueWithResource(d, span.Attributes(), resourceAttrs)
-		if ok {
-			concatDimensionValue(dest, v.AsString(), true)
-		}
+	concatDimensionSlots(dest, span, optionalDims, resourceAttrs)
+}
 
+// concatDimensionSlots writes two slots for each dimension: one for the value
+// of its label and one for the value of its resource_ label. The number of
+// slots does not depend on the span, and a slot with a value starts with
+// metricKeySlotHasValue, so a label that is not there and a label with an empty
+// value have different slots. Two spans have the same key only when they have
+// the same labels. Without this, the labels of the first span stay for all
+// spans of the key.
+func concatDimensionSlots(dest *bytes.Buffer, span ptrace.Span, dims []dimension, resourceAttrs pcommon.Map) {
+	for _, d := range dims {
+		v, ok, resourceValue, foundInResource := getDimensionValueWithResource(d, span.Attributes(), resourceAttrs)
+		dest.WriteString(metricKeySeparator)
+		if ok {
+			dest.WriteByte(metricKeySlotHasValue)
+			dest.WriteString(v.AsString())
+		}
+		dest.WriteString(metricKeySeparator)
 		if foundInResource {
-			concatDimensionValue(dest, resourcePrefix+v.AsString(), true)
+			dest.WriteByte(metricKeySlotHasValue)
+			dest.WriteString(resourceValue.AsString())
 		}
 	}
 }
@@ -1347,13 +1352,15 @@ func buildCustomKey(dest *bytes.Buffer, serviceName string, span ptrace.Span, op
 // an empty string value from a state where no value was found.
 //
 // The value is the one that semconvfamilies.Value gives for the family of the
-// dimension. foundInResource tells if the resource has a name of the family.
-// Both come from one pass, because this runs for every dimension of every span.
-func getDimensionValueWithResource(d dimension, spanAttr pcommon.Map, resourceAttr pcommon.Map) (v pcommon.Value, ok bool, foundInResource bool) {
+// dimension over the span and the resource. resourceValue is the one that it
+// gives over the resource alone, so a span attribute does not replace the
+// value of the resource_ label. Both come from one pass, because this runs for
+// every dimension of every span.
+func getDimensionValueWithResource(d dimension, spanAttr pcommon.Map, resourceAttr pcommon.Map) (v pcommon.Value, ok bool, resourceValue pcommon.Value, foundInResource bool) {
 	var empty pcommon.Value
-	foundEmpty := false
+	foundEmpty, resourceHasValue := false, false
 	for _, name := range d.members {
-		if ok && foundInResource {
+		if ok && resourceHasValue {
 			break
 		}
 		var candidate pcommon.Value
@@ -1362,33 +1369,40 @@ func getDimensionValueWithResource(d dimension, spanAttr pcommon.Map, resourceAt
 			candidate, exists = spanAttr.Get(name)
 		}
 		readValueFromResource := !ok && !exists
-		if readValueFromResource || !foundInResource {
-			resourceValue, onResource := resourceAttr.Get(name)
-			foundInResource = foundInResource || onResource
+		if readValueFromResource || !resourceHasValue {
+			onResource, resourceHasName := resourceAttr.Get(name)
+			if resourceHasName && !resourceHasValue {
+				resourceValue, foundInResource, resourceHasValue = onResource, true, hasValue(onResource)
+			}
 			if readValueFromResource {
-				candidate, exists = resourceValue, onResource
+				candidate, exists = onResource, resourceHasName
 			}
 		}
 		if ok || !exists {
 			continue
 		}
-		if candidate.Type() != pcommon.ValueTypeStr || candidate.Str() != "" {
+		if hasValue(candidate) {
 			v, ok = candidate, true
 		} else if !foundEmpty {
 			empty, foundEmpty = candidate, true
 		}
 	}
 	if ok {
-		return v, true, foundInResource
+		return v, true, resourceValue, foundInResource
 	}
 	if foundEmpty {
-		return empty, true, foundInResource
+		return empty, true, resourceValue, foundInResource
 	}
 	// Set the default if configured, otherwise this metric will have no value set for the dimension.
 	if d.value != nil {
-		return *d.value, true, false
+		return *d.value, true, resourceValue, foundInResource
 	}
-	return v, false, foundInResource
+	return v, false, resourceValue, foundInResource
+}
+
+// hasValue reports whether an attribute value is other than an empty string.
+func hasValue(value pcommon.Value) bool {
+	return value.Type() != pcommon.ValueTypeStr || value.Str() != ""
 }
 
 // cache the dimension key-value map for the metricKey if there is a cache miss.

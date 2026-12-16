@@ -106,7 +106,7 @@ func TestGetDimensionValueResolvesDeploymentEnvironment(t *testing.T) {
 			resourceAttr := pcommon.NewMap()
 			require.NoError(t, resourceAttr.FromRaw(testCase.resource))
 
-			value, ok, _ := getDimensionValueWithResource(newDimensions([]Dimension{{Name: testCase.requested}})[0], spanAttr, resourceAttr)
+			value, ok, _, _ := getDimensionValueWithResource(newDimensions([]Dimension{{Name: testCase.requested}})[0], spanAttr, resourceAttr)
 			require.True(t, ok)
 			assert.Equal(t, testCase.want, value.Str())
 		})
@@ -119,14 +119,15 @@ func TestGetDimensionValueWithResourceTracksAnOldNameOnTheResource(t *testing.T)
 	resourceAttr := pcommon.NewMap()
 	resourceAttr.PutStr("deployment.environment", "staging")
 
-	value, ok, foundInResource := getDimensionValueWithResource(
+	value, ok, resourceValue, foundInResource := getDimensionValueWithResource(
 		newDimensions([]Dimension{{Name: "deployment.environment.name"}})[0],
 		spanAttr,
 		resourceAttr,
 	)
 	require.True(t, ok)
-	assert.True(t, foundInResource)
+	require.True(t, foundInResource)
 	assert.Equal(t, "production", value.Str())
+	assert.Equal(t, "staging", resourceValue.Str())
 }
 
 func TestBuildDimensionKVsKeepsTheConfiguredLabelKey(t *testing.T) {
@@ -263,12 +264,12 @@ func TestDimensionFamiliesResolveCurrentFirst(t *testing.T) {
 
 			attributes := pcommon.NewMap()
 			attributes.PutStr(members[1], "old")
-			value, ok, _ := getDimensionValueWithResource(newDimensions([]Dimension{{Name: current}})[0], attributes, pcommon.NewMap())
+			value, ok, _, _ := getDimensionValueWithResource(newDimensions([]Dimension{{Name: current}})[0], attributes, pcommon.NewMap())
 			require.True(t, ok)
 			assert.Equal(t, "old", value.Str())
 
 			attributes.PutStr(current, "current")
-			value, ok, _ = getDimensionValueWithResource(newDimensions([]Dimension{{Name: members[1]}})[0], attributes, pcommon.NewMap())
+			value, ok, _, _ = getDimensionValueWithResource(newDimensions([]Dimension{{Name: members[1]}})[0], attributes, pcommon.NewMap())
 			require.True(t, ok)
 			assert.Equal(t, "current", value.Str())
 
@@ -666,6 +667,16 @@ func TestBuildMetricKeyTellsApartSpansWithAndWithoutTheResourceAttribute(t *test
 			wantSecondKV: map[string]any{"deployment.environment": "staging"},
 		},
 		{
+			name:         "SpanValueDoesNotReplaceTheResourceValue",
+			dimension:    "deployment.environment",
+			firstSpan:    map[string]any{"deployment.environment.name": "dev"},
+			firstRes:     map[string]any{"deployment.environment": "production"},
+			secondSpan:   map[string]any{"deployment.environment.name": "dev"},
+			secondRes:    map[string]any{"deployment.environment": "qa"},
+			wantFirstKV:  map[string]any{"deployment.environment": "dev", "resource_deployment.environment": "production"},
+			wantSecondKV: map[string]any{"deployment.environment": "dev", "resource_deployment.environment": "qa"},
+		},
+		{
 			name:         "OldNameAndCurrentNameOnResource_SameKey",
 			dimension:    "deployment.environment",
 			firstRes:     map[string]any{"deployment.environment": "canary"},
@@ -722,19 +733,17 @@ func TestGetDimensionValueWithResourceEqualsTheFamilyValue(t *testing.T) {
 		if position == 2*len(members) {
 			inputs++
 			wantValue, wantOK := semconvfamilies.Value(members, spanAttr, resourceAttr)
-			wantInResource := false
-			for _, name := range members {
-				if _, exists := resourceAttr.Get(name); exists {
-					wantInResource = true
-				}
-			}
+			wantResourceValue, wantInResource := semconvfamilies.Value(members, resourceAttr)
 
-			value, ok, foundInResource := getDimensionValueWithResource(dim, spanAttr, resourceAttr)
+			value, ok, resourceValue, foundInResource := getDimensionValueWithResource(dim, spanAttr, resourceAttr)
 
 			require.Equal(t, wantOK, ok, "span %v resource %v", spanAttr.AsRaw(), resourceAttr.AsRaw())
 			require.Equal(t, wantInResource, foundInResource, "span %v resource %v", spanAttr.AsRaw(), resourceAttr.AsRaw())
 			if ok {
 				require.Equal(t, wantValue.Str(), value.Str(), "span %v resource %v", spanAttr.AsRaw(), resourceAttr.AsRaw())
+			}
+			if foundInResource {
+				require.Equal(t, wantResourceValue.Str(), resourceValue.Str(), "span %v resource %v", spanAttr.AsRaw(), resourceAttr.AsRaw())
 			}
 			return
 		}
@@ -757,4 +766,77 @@ func TestGetDimensionValueWithResourceEqualsTheFamilyValue(t *testing.T) {
 	}
 	fill(0, pcommon.NewMap(), pcommon.NewMap())
 	assert.Equal(t, 729, inputs)
+}
+
+func TestMetricKeysAreEqualOnlyForEqualLabels(t *testing.T) {
+	p := newProcessorImp(&mocks.MetricsExporter{}, &mocks.TracesConsumer{}, nil, cumulative, zaptest.NewLogger(t), []ExcludePattern{})
+	dims := newDimensions([]Dimension{{Name: "deployment.environment"}, {Name: "k8s.namespace.name"}})
+	names := []string{"deployment.environment.name", "deployment.environment", "k8s.namespace.name"}
+
+	testCases := []struct {
+		name   string
+		key    func(span ptrace.Span, resourceAttr pcommon.Map) metricKey
+		labels func(span ptrace.Span, resourceAttr pcommon.Map) pcommon.Map
+	}{
+		{
+			name: "LatencyAndCalls",
+			key: func(span ptrace.Span, resourceAttr pcommon.Map) metricKey {
+				return p.buildMetricKey("checkout", span, dims, resourceAttr)
+			},
+			labels: func(span ptrace.Span, resourceAttr pcommon.Map) pcommon.Map {
+				return p.buildDimensionKVs("checkout", span, dims, resourceAttr)
+			},
+		},
+		{
+			name: "DatabaseAndExternalCalls",
+			key: func(span ptrace.Span, resourceAttr pcommon.Map) metricKey {
+				return p.buildCustomMetricKey("checkout", span, dims, resourceAttr, nil)
+			},
+			labels: func(span ptrace.Span, resourceAttr pcommon.Map) pcommon.Map {
+				return p.buildCustomDimensionKVs("checkout", span, dims, resourceAttr, nil)
+			},
+		},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			labelsOfKey := map[metricKey]string{}
+			keyOfLabels := map[string]metricKey{}
+			span := ptrace.NewSpan()
+			span.SetName("pay")
+			resourceAttr := pcommon.NewMap()
+			var fill func(position int)
+			fill = func(position int) {
+				if position == 2*len(names) {
+					key := testCase.key(span, resourceAttr)
+					labels := fmt.Sprint(testCase.labels(span, resourceAttr).AsRaw())
+					if seen, ok := labelsOfKey[key]; ok {
+						require.Equal(t, seen, labels, "one key for two label sets: span %v resource %v", span.Attributes().AsRaw(), resourceAttr.AsRaw())
+					}
+					if seen, ok := keyOfLabels[labels]; ok {
+						require.Equal(t, seen, key, "two keys for one label set: span %v resource %v", span.Attributes().AsRaw(), resourceAttr.AsRaw())
+					}
+					labelsOfKey[key], keyOfLabels[labels] = labels, key
+					return
+				}
+				name := names[position/2]
+				target := span.Attributes()
+				if position%2 == 1 {
+					target = resourceAttr
+				}
+				// Each name is absent, empty, or has one of two values that
+				// the other names can have too.
+				for _, value := range []string{"absent", "", "prod", "dev"} {
+					target.Remove(name)
+					if value != "absent" {
+						target.PutStr(name, value)
+					}
+					fill(position + 1)
+				}
+				target.Remove(name)
+			}
+			fill(0)
+			assert.Len(t, labelsOfKey, len(keyOfLabels))
+		})
+	}
 }
