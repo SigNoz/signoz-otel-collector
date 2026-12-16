@@ -18,8 +18,6 @@ import (
 	"github.com/SigNoz/signoz-otel-collector/exporter/metadataexporter/internal/fieldvaluestest"
 )
 
-const benchBatch = 1000
-
 // countingWriter counts rows and keeps none, so a benchmark measures the
 // writer and not the memory of the rows.
 type countingWriter struct {
@@ -48,6 +46,8 @@ func newBenchWriter(b testing.TB, signal pipeline.Signal) (*Writer, *countingWri
 	cw := &countingWriter{}
 	w := newWriter(cfg, Settings{Signal: signal, Logger: zap.NewNop(), Telemetry: componenttest.NewNopTelemetrySettings()}, cw, tel)
 	require.NoError(b, w.allocate())
+	// The cache keeps its memory outside the Go heap until Shutdown.
+	b.Cleanup(func() { _ = w.Shutdown() })
 	w.now = func() time.Time { return testDay }
 	return w, cw
 }
@@ -59,7 +59,7 @@ func BenchmarkWriteLogsSteadyState(b *testing.B) {
 	gen := fieldvaluestest.NewGenerator(1, testDay)
 	batches := make([]plog.Logs, 64)
 	for i := range batches {
-		batches[i] = gen.Logs(benchBatch)
+		batches[i] = gen.Logs(1000)
 	}
 	for _, ld := range batches {
 		_ = w.WriteLogs(context.Background(), ld)
@@ -76,8 +76,8 @@ func BenchmarkWriteLogsSteadyState(b *testing.B) {
 			w.flushKeys()
 		}
 	}
-	b.ReportMetric(float64(b.Elapsed().Nanoseconds())/float64(b.N*benchBatch), "ns/record")
-	b.ReportMetric(float64(cw.rows)/float64(b.N*benchBatch), "rows/record")
+	b.ReportMetric(float64(b.Elapsed().Nanoseconds())/float64(b.N*1000), "ns/record")
+	b.ReportMetric(float64(cw.rows)/float64(b.N*1000), "rows/record")
 }
 
 // BenchmarkWriteLogsNewData writes fresh batches: every batch has new user and
@@ -89,7 +89,7 @@ func BenchmarkWriteLogsNewData(b *testing.B) {
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		b.StopTimer()
-		ld := gen.Logs(benchBatch)
+		ld := gen.Logs(1000)
 		b.StartTimer()
 		_ = w.WriteLogs(context.Background(), ld)
 		// The keys loop of a running writer inserts the keys that wait.
@@ -97,8 +97,8 @@ func BenchmarkWriteLogsNewData(b *testing.B) {
 			w.flushKeys()
 		}
 	}
-	b.ReportMetric(float64(b.Elapsed().Nanoseconds())/float64(b.N*benchBatch), "ns/record")
-	b.ReportMetric(float64(cw.rows)/float64(b.N*benchBatch), "rows/record")
+	b.ReportMetric(float64(b.Elapsed().Nanoseconds())/float64(b.N*1000), "ns/record")
+	b.ReportMetric(float64(cw.rows)/float64(b.N*1000), "rows/record")
 }
 
 func BenchmarkWriteTracesNewData(b *testing.B) {
@@ -108,7 +108,7 @@ func BenchmarkWriteTracesNewData(b *testing.B) {
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		b.StopTimer()
-		td := gen.Traces(benchBatch)
+		td := gen.Traces(1000)
 		b.StartTimer()
 		_ = w.WriteTraces(context.Background(), td)
 		// The keys loop of a running writer inserts the keys that wait.
@@ -116,8 +116,8 @@ func BenchmarkWriteTracesNewData(b *testing.B) {
 			w.flushKeys()
 		}
 	}
-	b.ReportMetric(float64(b.Elapsed().Nanoseconds())/float64(b.N*benchBatch), "ns/span")
-	b.ReportMetric(float64(cw.rows)/float64(b.N*benchBatch), "rows/span")
+	b.ReportMetric(float64(b.Elapsed().Nanoseconds())/float64(b.N*1000), "ns/span")
+	b.ReportMetric(float64(cw.rows)/float64(b.N*1000), "rows/span")
 }
 
 func BenchmarkWriteMetricsNewData(b *testing.B) {
@@ -127,17 +127,18 @@ func BenchmarkWriteMetricsNewData(b *testing.B) {
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		b.StopTimer()
-		md := gen.Metrics(benchBatch)
+		md := gen.Metrics(1000)
 		b.StartTimer()
 		_ = w.WriteMetrics(context.Background(), md)
 	}
-	b.ReportMetric(float64(b.Elapsed().Nanoseconds())/float64(b.N*benchBatch), "ns/point")
-	b.ReportMetric(float64(cw.rows)/float64(b.N*benchBatch), "rows/point")
+	b.ReportMetric(float64(b.Elapsed().Nanoseconds())/float64(b.N*1000), "ns/point")
+	b.ReportMetric(float64(cw.rows)/float64(b.N*1000), "rows/point")
 }
 
 func BenchmarkKeyCache(b *testing.B) {
 	c, err := newKeyCache(24*time.Hour, timebucketedset.Config{MaxBuckets: cacheBuckets, MaxBucketSize: 32 << 20, PreWriteWindow: time.Hour}, 0.1, componenttest.NewNopTelemetrySettings())
 	require.NoError(b, err)
+	b.Cleanup(c.shutdown)
 	window, now := uint64(20000)*dayMillis, uint64(20000)*dayMillis+1000
 	c.rotate(window)
 	c.plan(1, window, now)
@@ -204,20 +205,20 @@ func BenchmarkWriteCorrelatedNewData(b *testing.B) {
 				var push func() error
 				switch signal {
 				case pipeline.SignalLogs:
-					ld := gen.Logs(benchBatch)
+					ld := gen.Logs(1000)
 					push = func() error { return w.WriteLogs(context.Background(), ld) }
 				case pipeline.SignalTraces:
-					td := gen.Traces(benchBatch)
+					td := gen.Traces(1000)
 					push = func() error { return w.WriteTraces(context.Background(), td) }
 				default:
-					md := gen.Metrics(benchBatch)
+					md := gen.Metrics(1000)
 					push = func() error { return w.WriteMetrics(context.Background(), md) }
 				}
 				b.StartTimer()
 				_ = push()
 			}
-			b.ReportMetric(float64(b.Elapsed().Nanoseconds())/float64(b.N*benchBatch), "ns/item")
-			b.ReportMetric(float64(cw.rows)/float64(b.N*benchBatch), "rows/item")
+			b.ReportMetric(float64(b.Elapsed().Nanoseconds())/float64(b.N*1000), "ns/item")
+			b.ReportMetric(float64(cw.rows)/float64(b.N*1000), "rows/item")
 		})
 	}
 }

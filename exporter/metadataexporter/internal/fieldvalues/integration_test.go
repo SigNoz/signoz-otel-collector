@@ -413,32 +413,33 @@ func TestIntegrationReadsCanUseTheProjection(t *testing.T) {
 VALUES ('logs', '', '', 'attribute', 'http.method', 'string', 'GET', 1, 1, true, now(), now(), now()),
        ('metrics', '', 'http_requests', 'attribute', 'code', 'string', '200', 1, 1, true, now(), now(), now())`))
 	skip := []clickhouse.GroupSet{{Value: []any{"", "attribute", "user.id"}}, {Value: []any{"", "attribute", "request.id"}}}
-	for _, tc := range []struct {
+	testCases := []struct {
 		name   string
 		query  string
 		args   []any
 		usable bool
 	}{
-		{"fields over the limit", fmt.Sprintf(overLimitQuery, ""), []any{"logs", "", testDate, 100000, 4096, 1024}, true},
-		{"fields over the limit, without the flagged fields", fmt.Sprintf(overLimitQuery, notFlagged), []any{"logs", "", testDate, skip, 100000, 4096, 1024}, true},
-		{"known fields", fmt.Sprintf(knownFieldsQuery, ""), []any{"logs", "", testDate, 100}, true},
-		{"known fields, without the flagged fields", fmt.Sprintf(knownFieldsQuery, notFlagged), []any{"logs", "", testDate, skip, 100}, true},
-		{"values of a field", `SELECT string_value, number_value FROM signoz_metadata.distributed_field_values_sets
+		{"FieldsOverTheLimit", fmt.Sprintf(overLimitQuery, ""), []any{"logs", "", testDate, 100000, 4096, 1024}, true},
+		{"FieldsOverTheLimit_WithoutFlaggedFields", fmt.Sprintf(overLimitQuery, notFlagged), []any{"logs", "", testDate, skip, 100000, 4096, 1024}, true},
+		{"KnownFields", fmt.Sprintf(knownFieldsQuery, ""), []any{"logs", "", testDate, 100}, true},
+		{"KnownFields_WithoutFlaggedFields", fmt.Sprintf(knownFieldsQuery, notFlagged), []any{"logs", "", testDate, skip, 100}, true},
+		{"ValuesOfAField", `SELECT string_value, number_value FROM signoz_metadata.distributed_field_values_sets
 WHERE signal = 'logs' AND source = '' AND metric_name = '' AND field_name = 'http.method' AND field_context = 'attribute'
   AND toDate(last_seen, 'UTC') >= ?
 GROUP BY string_value, number_value LIMIT 2001`, []any{testDate}, true},
-		{"values of a label of all metrics", `SELECT string_value, number_value FROM signoz_metadata.distributed_field_values_sets
+		{"ValuesOfALabelOfAllMetrics", `SELECT string_value, number_value FROM signoz_metadata.distributed_field_values_sets
 WHERE signal = 'metrics' AND source = '' AND field_name = 'code' AND field_context = 'attribute'
   AND toDate(last_seen, 'UTC') >= ?
 GROUP BY string_value, number_value LIMIT 2001`, []any{testDate}, true},
-		{"a condition on last_seen itself", `SELECT string_value FROM signoz_metadata.distributed_field_values_sets
+		{"ConditionOnLastSeenItself", `SELECT string_value FROM signoz_metadata.distributed_field_values_sets
 WHERE signal = 'logs' AND field_name = 'http.method' AND last_seen >= toDateTime(?, 'UTC')
 GROUP BY string_value`, []any{testDate + " 00:00:00"}, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			local := strings.ReplaceAll(tc.query, "distributed_field_values_sets", "field_values_sets")
-			plan := strings.Join(queryStrings(t, conn, "EXPLAIN projections = 1 "+local, tc.args...), "\n")
-			assert.Equal(t, tc.usable, strings.Contains(plan, "p_field_values"), plan)
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			local := strings.ReplaceAll(testCase.query, "distributed_field_values_sets", "field_values_sets")
+			plan := strings.Join(queryStrings(t, conn, "EXPLAIN projections = 1 "+local, testCase.args...), "\n")
+			assert.Equal(t, testCase.usable, strings.Contains(plan, "p_field_values"), plan)
 		})
 	}
 }
