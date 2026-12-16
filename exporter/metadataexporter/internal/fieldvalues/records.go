@@ -32,13 +32,16 @@ func putKeys(keys *[]fieldKey) {
 //   - Resource, scope and event attributes are strings, whatever their type.
 //   - The attributes of a log record or a span keep numbers and bools. All
 //     other types are strings.
-//   - flattenMaps is for spans: the traces exporter stores a map attribute as
-//     one attribute for each leaf, with a dotted name. The logs exporter
-//     stores a map as one JSON string.
+//   - flattenMaps is for the resource and the attributes of a span: the
+//     traces exporter stores a map attribute as one attribute for each leaf,
+//     with a dotted name. The leaves of a resource map are strings. The logs
+//     exporter stores a map as one JSON string.
 func appendAttrKeys(dst []fieldKey, ctx fieldContext, m pcommon.Map, skip string, flattenMaps bool) []fieldKey {
 	m.Range(func(k string, v pcommon.Value) bool {
 		switch {
 		case skip != "" && k == skip:
+		case flattenMaps && ctx == contextResource && v.Type() == pcommon.ValueTypeMap:
+			dst = appendFlatKeys(dst, ctx, k, v)
 		case ctx != contextAttribute:
 			dst = append(dst, fieldKey{ctx: ctx, dataType: typeString, name: k})
 		case flattenMaps && v.Type() == pcommon.ValueTypeMap:
@@ -63,9 +66,9 @@ func attrDataType(v pcommon.Value) dataType {
 	return typeString
 }
 
-// appendFlatKeys gives the leaves of a map attribute of a span, as
-// utils/flatten names them: a dot between the levels, and the index for the
-// items of a slice.
+// appendFlatKeys gives the leaves of a map attribute of a span or of its
+// resource, as utils/flatten names them: a dot between the levels, and the
+// index for the items of a slice.
 func appendFlatKeys(dst []fieldKey, ctx fieldContext, name string, v pcommon.Value) []fieldKey {
 	switch v.Type() {
 	case pcommon.ValueTypeMap:
@@ -81,5 +84,9 @@ func appendFlatKeys(dst []fieldKey, ctx fieldContext, name string, v pcommon.Val
 		}
 		return dst
 	}
-	return append(dst, fieldKey{ctx: ctx, dataType: attrDataType(v), name: name})
+	leafType := typeString
+	if ctx == contextAttribute {
+		leafType = attrDataType(v)
+	}
+	return append(dst, fieldKey{ctx: ctx, dataType: leafType, name: name})
 }

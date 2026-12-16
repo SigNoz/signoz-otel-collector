@@ -23,7 +23,7 @@ func appendTraceKeys(dst []fieldKey, td ptrace.Traces) []fieldKey {
 	rss := td.ResourceSpans()
 	for i := 0; i < rss.Len(); i++ {
 		rs := rss.At(i)
-		dst = appendAttrKeys(dst, contextResource, rs.Resource().Attributes(), "", false)
+		dst = appendAttrKeys(dst, contextResource, rs.Resource().Attributes(), "", true)
 		sss := rs.ScopeSpans()
 		for j := 0; j < sss.Len(); j++ {
 			ss := sss.At(j)

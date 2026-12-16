@@ -146,6 +146,41 @@ func TestSpanKeysHaveTheStoredNames(t *testing.T) {
 	}, w.takeKeys(e))
 }
 
+// The traces exporter stores a map attribute of a resource as one string
+// attribute for each leaf.
+func TestTraceResourceMapKeysHaveTheStoredNames(t *testing.T) {
+	e, w := newTestWriter(t, Settings{Signal: pipeline.SignalTraces})
+	td := ptrace.NewTraces()
+	rs := td.ResourceSpans().AppendEmpty()
+	require.NoError(t, rs.Resource().Attributes().FromRaw(map[string]any{
+		"service.name": "checkout",
+		"deployment": map[string]any{
+			"tier":     "canary",
+			"replicas": int64(1234567),
+			"canary":   true,
+			"zones":    []any{"a", "b"},
+			"owner":    map[string]any{"team": "payments"},
+		},
+	}))
+	rs.ScopeSpans().AppendEmpty().Spans().AppendEmpty()
+	e.WriteTraces(td)
+	var keys []string
+	for _, k := range w.takeKeys(e) {
+		if strings.HasPrefix(k, "resource ") {
+			keys = append(keys, k)
+		}
+	}
+	assert.Equal(t, []string{
+		"resource deployment.canary string",
+		"resource deployment.owner.team string",
+		"resource deployment.replicas string",
+		"resource deployment.tier string",
+		"resource deployment.zones.0 string",
+		"resource deployment.zones.1 string",
+		"resource service.name string",
+	}, keys)
+}
+
 func TestBodyKeysHaveTheTypesOfTheJSONWriter(t *testing.T) {
 	e, w := newTestWriter(t, Settings{Signal: pipeline.SignalLogs, BodyJSON: &BodyJSONLimits{MaxDepthTraverse: 22, MaxArrayElementsAllowed: 100, MaxKeysAtLevel: 1024}})
 	ld := logsOf(t, map[string]any{"service.name": "checkout"}, nil)
