@@ -108,5 +108,5 @@ func TestLoadConfig(t *testing.T) {
 func TestFieldValuesConfigValidate(t *testing.T) {
 	cfg := createDefaultConfig().(*Config)
 	cfg.FieldValues.AsyncInsertBusyTimeout = -time.Second
-	assert.ErrorContains(t, xconfmap.Validate(cfg), "async_insert_busy_timeout must be at least 0")
+	assert.ErrorContains(t, confmap.Validate(cfg), "async_insert_busy_timeout must be at least 0")
 }
