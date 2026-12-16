@@ -35,17 +35,14 @@ func (t TableSettings) ToSQL() string {
 
 // MergeTree represents the MergeTree engine of the table.
 type MergeTree struct {
-	Replicated bool
-	// ReplicatedParams is the quoted Keeper path and replica name used when Replicated,
-	// empty for the server defaults. Only MergeTree and ReplacingMergeTree support it.
+	Replicated       bool
 	ReplicatedParams string
-
-	OrderBy     string
-	PrimaryKey  string
-	PartitionBy string
-	SampleBy    string
-	TTL         string
-	Settings    TableSettings
+	OrderBy          string
+	PrimaryKey       string
+	PartitionBy      string
+	SampleBy         string
+	TTL              string
+	Settings         TableSettings
 }
 
 func (m MergeTree) OnCluster(cluster string) TableEngine {

@@ -758,9 +758,8 @@ ORDER BY name ASC`,
 				Table:    "distributed_log_pattern_mappings",
 				Columns:  logPatternMappingsColumns,
 				Engine: Distributed{
-					Database: "signoz_logs",
-					Table:    "log_pattern_mappings",
-					// Same key as distributed_logs_v2, so a log and its mapping share a shard.
+					Database:    "signoz_logs",
+					Table:       "log_pattern_mappings",
 					ShardingKey: "cityHash64(log_id)",
 				},
 			},
@@ -818,7 +817,6 @@ ORDER BY name ASC`,
 					{Name: "prov_id", Type: ColumnTypeUInt64},
 					{Name: "instance", Type: LowCardinalityColumnType{ColumnTypeString}},
 					{Name: "inserted_at", Type: DateTime64ColumnType{Precision: 3}, Default: "now64(3)"},
-					// 10s windows, set by the server clock so every miner replays a record in the same window.
 					{Name: "window_id", Type: ColumnTypeUInt64, Materialized: "intDiv(toUnixTimestamp(inserted_at), 10)"},
 				},
 				Engine: MergeTree{
@@ -857,7 +855,6 @@ ORDER BY name ASC`,
 	// Next migration id will be 2010
 }
 
-// allNodesReplicatedParams has no {shard} in the Keeper path, so every node holds a full copy.
 const allNodesReplicatedParams = "'/clickhouse/tables/{uuid}/all', '{shard}-{replica}'"
 
 var logPatternMappingsColumns = []Column{
