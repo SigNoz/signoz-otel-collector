@@ -1210,6 +1210,61 @@ func TestPopulateCustomAttrsAndAttrsStatusDoesNotDependOnAttributeOrder(t *testi
 			wantStatus: "429",
 		},
 		{
+			name:       "RPCStatus",
+			attrs:      []attr{{"rpc.status_code", "UNAVAILABLE"}},
+			wantStatus: "UNAVAILABLE",
+		},
+		{
+			name:       "RPCResponseStatus",
+			attrs:      []attr{{"rpc.response.status_code", "DEADLINE_EXCEEDED"}},
+			wantStatus: "DEADLINE_EXCEEDED",
+		},
+		{
+			name:       "RPCStatusAndRPCResponseStatus_RPCStatusWins",
+			attrs:      []attr{{"rpc.status_code", "NOT_FOUND"}, {"rpc.response.status_code", "INTERNAL"}},
+			wantStatus: "NOT_FOUND",
+		},
+		{
+			name:       "EmptyRPCStatus_RPCResponseStatus",
+			attrs:      []attr{{"rpc.status_code", ""}, {"rpc.response.status_code", "ABORTED"}},
+			wantStatus: "ABORTED",
+		},
+		{
+			name:       "HTTPStatusAndRPCStatus_RPCStatusWins",
+			attrs:      []attr{{"http.response.status_code", 200}, {"rpc.status_code", "RESOURCE_EXHAUSTED"}},
+			wantStatus: "RESOURCE_EXHAUSTED",
+		},
+		{
+			name:       "HTTPStatusAndRPCResponseStatus_RPCResponseStatusWins",
+			attrs:      []attr{{"http.status_code", 200}, {"rpc.response.status_code", "PERMISSION_DENIED"}},
+			wantStatus: "PERMISSION_DENIED",
+		},
+		{
+			name:       "GRPCStatusAndRPCResponseStatus_RPCResponseStatusWins",
+			attrs:      []attr{{"rpc.grpc.status_code", 14}, {"rpc.response.status_code", "UNAVAILABLE"}},
+			wantStatus: "UNAVAILABLE",
+		},
+		{
+			name:       "EmptyRPCStatus_GRPCStatus",
+			attrs:      []attr{{"rpc.status_code", ""}, {"rpc.grpc.status_code", 5}},
+			wantStatus: "5",
+		},
+		{
+			name:       "JSONRPCErrorCodeInRPCStatus",
+			attrs:      []attr{{"rpc.status_code", "-32602"}, {"http.response.status_code", 200}},
+			wantStatus: "-32602",
+		},
+		{
+			name:       "EmptyGRPCStatus_JSONRPCErrorCode",
+			attrs:      []attr{{"rpc.grpc.status_code", ""}, {"rpc.jsonrpc.error_code", -32603}},
+			wantStatus: "-32603",
+		},
+		{
+			name:       "EmptyRPCStatusAndHTTPStatus_HTTPStatus",
+			attrs:      []attr{{"rpc.response.status_code", ""}, {"http.response.status_code", 502}},
+			wantStatus: "502",
+		},
+		{
 			name:       "EmptyHTTPStatusAndEmptyGRPCStatus_Zero",
 			attrs:      []attr{{"http.response.status_code", ""}, {"rpc.grpc.status_code", ""}},
 			wantStatus: "0",
@@ -1388,6 +1443,79 @@ func TestPopulateCustomAttrsAndAttrsURLHostDoesNotDependOnAttributeOrder(t *test
 				assert.Equal(t, testCase.wantHTTPURL, span.HttpUrl)
 				assert.Equal(t, testCase.wantExternalHTTPURL, span.ExternalHttpUrl)
 				assert.Equal(t, testCase.wantHTTPHost, span.HttpHost)
+			})
+		}
+	}
+}
+
+func TestPopulateCustomAttrsAndAttrsHTTPHostFromAListHeader(t *testing.T) {
+	type attr struct {
+		name  string
+		value any
+	}
+	testCases := []struct {
+		name     string
+		attrs    []attr
+		wantHost string
+	}{
+		{
+			name:     "ListHeader",
+			attrs:    []attr{{"http.request.header.host", []any{"shop.example"}}},
+			wantHost: "shop.example",
+		},
+		{
+			name:     "ListHeaderBeforePeerName",
+			attrs:    []attr{{"http.request.header.host", []any{"cart.example"}}, {"net.peer.name", "10.4.0.7"}},
+			wantHost: "cart.example",
+		},
+		{
+			name:     "EmptyListHeader_PeerName",
+			attrs:    []attr{{"http.request.header.host", []any{}}, {"net.peer.name", "peer.example"}},
+			wantHost: "peer.example",
+		},
+		{
+			name:     "ListHeaderOfEmptyStrings_PeerName",
+			attrs:    []attr{{"http.request.header.host", []any{"", ""}}, {"net.peer.name", "ledger.example"}},
+			wantHost: "ledger.example",
+		},
+		{
+			name:     "ListHeaderWithEmptyFirstValue_SecondValue",
+			attrs:    []attr{{"http.request.header.host", []any{"", "edge.example"}}},
+			wantHost: "edge.example",
+		},
+		{
+			name:     "ServerAddressBeforeListHeader",
+			attrs:    []attr{{"server.address", "api.example"}, {"http.request.header.host", []any{"lb.example"}}},
+			wantHost: "api.example",
+		},
+		{
+			name:     "TextHeader",
+			attrs:    []attr{{"http.request.header.host", "text.example"}, {"net.peer.name", "10.4.0.9"}},
+			wantHost: "text.example",
+		},
+		{
+			name:     "EmptyServerAddress_ListHeader",
+			attrs:    []attr{{"server.address", ""}, {"http.request.header.host", []any{"mail.example"}}},
+			wantHost: "mail.example",
+		},
+	}
+
+	for _, testCase := range testCases {
+		for _, order := range []string{"AsListed", "Reversed"} {
+			t.Run(testCase.name+"_"+order, func(t *testing.T) {
+				attrs := pcommon.NewMap()
+				for i := range testCase.attrs {
+					a := testCase.attrs[i]
+					if order == "Reversed" {
+						a = testCase.attrs[len(testCase.attrs)-1-i]
+					}
+					require.NoError(t, attrs.PutEmpty(a.name).FromRaw(a.value))
+				}
+				span := &SpanV3{Kind: 2}
+
+				populateCustomAttrsAndAttrs(attrs, span)
+
+				assert.Equal(t, testCase.wantHost, span.HttpHost)
 			})
 		}
 	}

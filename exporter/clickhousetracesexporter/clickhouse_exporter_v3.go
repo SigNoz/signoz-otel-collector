@@ -31,6 +31,10 @@ var possibleHostAttrs = []string{
 	"http.request.header.host", "net.peer.name",
 }
 
+// The current names of the RPC status, in the order to try them. The value is
+// text, for example UNAVAILABLE, and not the number of the old gRPC name.
+var rpcStatusCodeNames = []string{"rpc.status_code", "rpc.response.status_code"}
+
 // The families that every span is read for. They are resolved here and not
 // for each span.
 var (
@@ -103,25 +107,28 @@ func populateCustomAttrsAndAttrs(attributes pcommon.Map, span *SpanV3) {
 	// An RPC status says more than the HTTP status of its transport, so an
 	// RPC status that has a value is kept when the span has both.
 	rpcStatusHasValue := false
-	attributes.Range(func(k string, v pcommon.Value) bool {
-		switch k {
-		case "rpc.grpc.status_code":
-			// Handle both string/int status code in GRPC spans.
-			statusString, err := strconv.Atoi(v.Str())
-			statusInt := v.Int()
-			if err == nil && statusString != 0 {
-				statusInt = int64(statusString)
-			}
-			span.ResponseStatusCode = strconv.FormatInt(statusInt, 10)
-			rpcStatusHasValue = v.Type() != pcommon.ValueTypeStr || v.Str() != ""
-		case "rpc.jsonrpc.error_code":
-			// The convention defines this code as an integer.
-			span.ResponseStatusCode = v.AsString()
-			rpcStatusHasValue = v.AsString() != ""
+	if v, ok := semconvfamilies.Value(rpcStatusCodeNames, attributes); ok && v.AsString() != "" {
+		span.ResponseStatusCode = v.AsString()
+		rpcStatusHasValue = true
+	}
+	// The old names are read in a fixed order, so the result does not depend
+	// on the order of the attributes. A name with no value does not hide the
+	// next name.
+	if v, ok := attributes.Get("rpc.grpc.status_code"); ok && !rpcStatusHasValue {
+		// Handle both string/int status code in GRPC spans.
+		statusString, err := strconv.Atoi(v.Str())
+		statusInt := v.Int()
+		if err == nil && statusString != 0 {
+			statusInt = int64(statusString)
 		}
-		return true
-
-	})
+		span.ResponseStatusCode = strconv.FormatInt(statusInt, 10)
+		rpcStatusHasValue = v.Type() != pcommon.ValueTypeStr || v.Str() != ""
+	}
+	if v, ok := attributes.Get("rpc.jsonrpc.error_code"); ok && !rpcStatusHasValue {
+		// The convention defines this code as an integer.
+		span.ResponseStatusCode = v.AsString()
+		rpcStatusHasValue = v.AsString() != ""
+	}
 
 	if value, ok := semconvfamilies.Value(httpStatusCodeNames, attributes); ok && !rpcStatusHasValue {
 		// Handle both string/int HTTP status codes.
@@ -133,8 +140,22 @@ func populateCustomAttrsAndAttrs(attributes pcommon.Map, span *SpanV3) {
 		span.ResponseStatusCode = strconv.FormatInt(statusInt, 10)
 	}
 
-	if value, ok := semconvfamilies.Value(possibleHostAttrs, attributes); ok {
-		span.HttpHost = value.Str()
+	for _, name := range possibleHostAttrs {
+		value, ok := attributes.Get(name)
+		if !ok {
+			continue
+		}
+		host := value.Str()
+		// The convention defines http.request.header.host as a list of strings.
+		if value.Type() == pcommon.ValueTypeSlice {
+			for i := 0; i < value.Slice().Len() && host == ""; i++ {
+				host = value.Slice().At(i).Str()
+			}
+		}
+		if host != "" {
+			span.HttpHost = host
+			break
+		}
 	}
 	if value, ok := semconvfamilies.Value(urlNames, attributes); ok {
 		span.HttpUrl = value.Str()
