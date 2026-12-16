@@ -172,9 +172,7 @@ func appendLabelPairs(dst []pair, ctx fieldContext, attrs fingerprint.Attributes
 		if strings.HasPrefix(a.Key, "__") && strings.HasSuffix(a.Key, "__") {
 			continue
 		}
-		if a.Value.Val != "" {
-			dst = append(dst, pair{ctx: ctx, typ: typeString, name: a.Key, str: a.Value.Val})
-		}
+		dst = append(dst, pair{ctx: ctx, typ: typeString, name: a.Key, str: a.Value.Val})
 	}
 	return dst
 }
@@ -186,9 +184,7 @@ func appendResourcePairs(dst []pair, attrs fingerprint.Attributes) []pair {
 		if strings.HasPrefix(a.Key, "__") && strings.HasSuffix(a.Key, "__") {
 			continue
 		}
-		if a.Value.Val != "" {
-			dst = append(dst, stringPair(contextResource, a.Key, a.Value.Val))
-		}
+		dst = append(dst, stringPair(contextResource, a.Key, a.Value.Val))
 	}
 	return dst
 }
@@ -220,7 +216,19 @@ func (b *batch) series(s *preparedSeries, labels []pair, res *metricResource, re
 	if known, ahead := b.lookup(sk); !known {
 		b.newSeries(s, labels, rh, sk, seen)
 	} else if ahead {
-		b.emitAhead(sk, s.name, labels, rh, s.id, true)
+		in := b.in[:0]
+		for i := range labels {
+			p := &labels[i]
+			if p.field == 0 {
+				p.setHashes()
+			}
+			b.state.keys.seeAhead(p, s.nameHash, s.name)
+			if p.str != "" {
+				in = append(in, *p)
+			}
+		}
+		b.in = in
+		b.emitAhead(sk, s.name, in, rh, s.id, true)
 	}
 	lk := linkKey(s.nameHash, rh)
 	if lk == b.lastLink {
@@ -235,9 +243,10 @@ func (b *batch) series(s *preparedSeries, labels []pair, res *metricResource, re
 		} else {
 			b.leaveOut(reasonCacheFull, 1)
 		}
-		b.resourceKeys(s, res, resourcePairs)
+		b.resourceKeys(s, res, resourcePairs, false)
 	} else if ahead {
 		b.emitAhead(lk, "", []pair{link}, rh, resourceAttrsHash, false)
+		b.resourceKeys(s, res, resourcePairs, true)
 	}
 }
 
@@ -248,10 +257,16 @@ func (b *batch) series(s *preparedSeries, labels []pair, res *metricResource, re
 // fill the cache with series.
 func (b *batch) newSeries(s *preparedSeries, labels []pair, rh, sk, seen uint64) {
 	in, samples := b.in[:0], b.sampled[:0]
+	// A label with an empty value is a key with no value: it is not a label
+	// that left the set, so the series is still cached.
+	empty := 0
 	for i := range labels {
 		p := &labels[i]
 		if p.field == 0 {
 			p.setHashes()
+		}
+		if p.str == "" {
+			empty++
 		}
 		switch b.decide(p, false, s.nameHash, s.name) {
 		case modeInHash:
@@ -261,7 +276,7 @@ func (b *batch) newSeries(s *preparedSeries, labels []pair, rh, sk, seen uint64)
 		}
 	}
 	b.in, b.sampled = in, samples
-	if len(in) == len(labels) {
+	if len(in) == len(labels)-empty {
 		b.seriesSet(s, in, rh, sk, s.id, seen)
 		return
 	}
@@ -294,16 +309,24 @@ func (b *batch) seriesSet(s *preparedSeries, in []pair, rh, k, ah, seen uint64) 
 }
 
 // resourceKeys records the resource fields of a metric as keys of the metric,
-// when the link of the metric to a resource is new. It runs once per batch
-// for a metric and the field names of a resource, as most resources of a
-// metric have the same fields.
-func (b *batch) resourceKeys(s *preparedSeries, res *metricResource, resourcePairs []pair) {
+// when the link of the metric to a resource is new, or for the next day when
+// the link is written ahead. It runs once per batch for a metric and the
+// field names of a resource, as most resources of a metric have the same
+// fields.
+func (b *batch) resourceKeys(s *preparedSeries, res *metricResource, resourcePairs []pair, ahead bool) {
 	checked := mix64(s.nameHash ^ res.keys)
+	if ahead {
+		checked = mix64(checked ^ 'A')
+	}
 	if _, ok := b.keysChecked[checked]; ok {
 		return
 	}
 	b.keysChecked[checked] = struct{}{}
 	for i := range resourcePairs {
-		b.state.keys.see(&resourcePairs[i], s.nameHash, s.name)
+		if ahead {
+			b.state.keys.seeAhead(&resourcePairs[i], s.nameHash, s.name)
+		} else {
+			b.state.keys.see(&resourcePairs[i], s.nameHash, s.name)
+		}
 	}
 }

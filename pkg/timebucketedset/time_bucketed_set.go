@@ -120,6 +120,16 @@ func (bs *Set) Plan(id []byte, bucketStartUnixMilliseconds int64, unixMillisecon
 	return false, next
 }
 
+// Has reports whether id is registered in the bucket. Unlike Plan, it creates
+// no bucket and counts nothing.
+func (bs *Set) Has(id []byte, bucketStartUnixMilliseconds int64) bool {
+	bs.mtx.RLock()
+	defer bs.mtx.RUnlock()
+
+	bucket, ok := bs.buckets[bucketStartUnixMilliseconds]
+	return ok && bucket.Has(id)
+}
+
 // Apply marks every yielded (id, bucket start) as registered. Ids are only
 // read during the iteration, so the producer may reuse one key buffer across
 // yields. Rows for a bucket that is no longer live are ignored; the next Plan

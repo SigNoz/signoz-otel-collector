@@ -1,10 +1,13 @@
 package fieldvalues
 
 import (
+	"fmt"
 	"strconv"
 	"sync"
 
 	"go.opentelemetry.io/collector/pdata/pcommon"
+
+	"github.com/SigNoz/signoz-otel-collector/utils/flatten"
 )
 
 // The input of a push is built from the pdata before the writer lock is
@@ -78,13 +81,19 @@ func (b *batch) addRecords(in *recordsInput) {
 //   - Resource, scope and event attributes are strings, whatever their type.
 //   - The attributes of a log record or a span keep numbers and bools. All
 //     other types are strings.
-//   - flattenMaps is for spans: the traces exporter stores a map attribute as
-//     one attribute for each leaf, with a dotted name. The logs exporter
-//     stores a map as one JSON string.
+//   - flattenMaps is for the resource and the attributes of a span: the
+//     traces exporter stores a map attribute as one attribute for each leaf,
+//     with a dotted name. The leaves of a resource map are strings in the
+//     format of that exporter, so a whole number can be 1.234567e+06. The
+//     logs exporter stores a map as one JSON string.
 func appendAttrPairs(dst []pair, ctx fieldContext, m pcommon.Map, skip string, flattenMaps bool) []pair {
 	m.Range(func(k string, v pcommon.Value) bool {
 		switch {
 		case skip != "" && k == skip:
+		case flattenMaps && ctx == contextResource && v.Type() == pcommon.ValueTypeMap:
+			for name, leaf := range flatten.FlattenJSON(v.Map().AsRaw(), k) {
+				dst = append(dst, stringPair(ctx, name, fmt.Sprintf("%v", leaf)))
+			}
 		case ctx != contextAttribute:
 			dst = append(dst, stringPair(ctx, k, v.AsString()))
 		case flattenMaps && v.Type() == pcommon.ValueTypeMap:

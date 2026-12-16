@@ -114,6 +114,8 @@ func fieldValuesExpectedConfig() *Config {
 	cfg.FieldValues.Enabled = true
 	cfg.FieldValues.Source = "meter"
 	cfg.FieldValues.Limits.MaxRecordFieldValues = 1000
+	cfg.FieldValues.Limits.MaxTopLevelFieldValues = 2000
+	cfg.FieldValues.Limits.MaxMetricLabelValues = 3000
 	cfg.FieldValues.Cache.Provider = fieldvalues.CacheProviderRedis
 	cfg.FieldValues.Cache.MaxBytes = 512 << 20
 	cfg.FieldValues.Cache.TimeBucketedSet = timebucketedset.Config{MaxBuckets: 3, MaxBucketSize: 64 << 20, PreWriteWindow: 30 * time.Minute}

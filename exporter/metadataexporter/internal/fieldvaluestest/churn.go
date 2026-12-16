@@ -121,7 +121,6 @@ func (c *Cluster) Roll(share float64) int {
 	return rolled
 }
 
-// Pods is the number of pods now.
 func (c *Cluster) Pods() int {
 	return len(c.pods)
 }

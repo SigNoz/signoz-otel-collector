@@ -41,6 +41,28 @@ func TestKeyCacheCountsTheKeysOfTheWindow(t *testing.T) {
 	assert.False(t, c.room(classReserve, 1))
 }
 
+func TestKeyCacheCountsAKeyOfTwoOverlappingPushesOnce(t *testing.T) {
+	c := newTestKeyCache(t)
+	day, next := 20000*dayMillis, 20001*dayMillis
+	c.rotate(day)
+	k1, k2, k3 := mix64(1), mix64(2), mix64(3)
+	write, _ := c.plan(k1, day, day+1000)
+	require.True(t, write, "plan makes the bucket of the window")
+	c.apply(day, map[uint64]cacheClass{k1: classExact}, nil)
+	_, ahead := c.plan(k1, day, next-1)
+	require.True(t, ahead, "plan makes the bucket of the next window")
+
+	// Both pushes planned k2 and k3 before the other one was applied.
+	c.apply(day, map[uint64]cacheClass{k2: classReserve}, map[uint64]struct{}{k3: {}})
+	c.apply(day, map[uint64]cacheClass{k2: classExact}, map[uint64]struct{}{k3: {}})
+	assert.Equal(t, [2]int{1, 1}, c.used)
+	assert.Equal(t, 1, c.nextUsed)
+
+	c.apply(day, map[uint64]cacheClass{mix64(4): classExact}, map[uint64]struct{}{mix64(5): {}})
+	assert.Equal(t, [2]int{2, 1}, c.used)
+	assert.Equal(t, 2, c.nextUsed)
+}
+
 func TestKeyCacheKeysWrittenAheadBecomeTheNextWindow(t *testing.T) {
 	c := newTestKeyCache(t)
 	day, next := 20000*dayMillis, 20001*dayMillis

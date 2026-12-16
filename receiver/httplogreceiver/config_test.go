@@ -3,6 +3,7 @@ package httplogreceiver
 import (
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/SigNoz/signoz-otel-collector/receiver/httplogreceiver/internal/metadata"
 	"github.com/stretchr/testify/assert"
@@ -38,6 +39,9 @@ func TestLoadConfig(t *testing.T) {
 						Endpoint:  "localhost:54321",
 						Transport: "tcp",
 					},
+					ReadHeaderTimeout: time.Minute,
+					WriteTimeout:      30 * time.Second,
+					Keepalive:         configoptional.Some(confighttp.NewDefaultKeepaliveServerConfig()),
 				},
 			},
 		},
@@ -49,6 +53,9 @@ func TestLoadConfig(t *testing.T) {
 						Endpoint:  ":54321",
 						Transport: "tcp",
 					},
+					ReadHeaderTimeout: time.Minute,
+					WriteTimeout:      30 * time.Second,
+					Keepalive:         configoptional.Some(confighttp.NewDefaultKeepaliveServerConfig()),
 					TLS: configoptional.Some(configtls.ServerConfig{
 						Config: configtls.Config{
 							CertFile: "/test.crt",
@@ -66,6 +73,9 @@ func TestLoadConfig(t *testing.T) {
 						Endpoint:  ":54321",
 						Transport: "tcp",
 					},
+					ReadHeaderTimeout: time.Minute,
+					WriteTimeout:      30 * time.Second,
+					Keepalive:         configoptional.Some(confighttp.NewDefaultKeepaliveServerConfig()),
 				},
 				Source: "heroku",
 			},
@@ -78,6 +88,9 @@ func TestLoadConfig(t *testing.T) {
 						Endpoint:  ":54321",
 						Transport: "tcp",
 					},
+					ReadHeaderTimeout: time.Minute,
+					WriteTimeout:      30 * time.Second,
+					Keepalive:         configoptional.Some(confighttp.NewDefaultKeepaliveServerConfig()),
 				},
 				Source: "google",
 			},
@@ -90,6 +103,9 @@ func TestLoadConfig(t *testing.T) {
 						Endpoint:  ":54321",
 						Transport: "tcp",
 					},
+					ReadHeaderTimeout: time.Minute,
+					WriteTimeout:      30 * time.Second,
+					Keepalive:         configoptional.Some(confighttp.NewDefaultKeepaliveServerConfig()),
 				},
 				Source: "json",
 			},

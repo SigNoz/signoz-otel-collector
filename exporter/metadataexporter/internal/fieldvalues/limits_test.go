@@ -177,3 +177,72 @@ func TestCoarseStepKeepsAlwaysIncludeFields(t *testing.T) {
 	assert.Zero(t, inHash["tenant.id"][false], "tenant.id stays in the hash")
 	assert.False(t, rs.overflow)
 }
+
+func TestTopLevelFieldsHaveTheirOwnValueLimit(t *testing.T) {
+	testCases := []struct {
+		name   string
+		signal pipeline.Signal
+		ctx    fieldContext
+		field  string
+		push   func(e *Writer, topLevel, userID string) error
+	}{
+		{
+			name:   "SpanName",
+			signal: pipeline.SignalTraces,
+			ctx:    contextSpan,
+			field:  "name",
+			push: func(e *Writer, topLevel, userID string) error {
+				td := ptrace.NewTraces()
+				rs := td.ResourceSpans().AppendEmpty()
+				rs.Resource().Attributes().PutStr("service.name", "checkout")
+				span := rs.ScopeSpans().AppendEmpty().Spans().AppendEmpty()
+				span.SetName(topLevel)
+				span.SetStartTimestamp(at("10:00"))
+				span.Attributes().PutStr("user.id", userID)
+				return e.WriteTraces(context.Background(), td)
+			},
+		},
+		{
+			name:   "LogSeverityText",
+			signal: pipeline.SignalLogs,
+			ctx:    contextLog,
+			field:  "severity_text",
+			push: func(e *Writer, topLevel, userID string) error {
+				ld := plog.NewLogs()
+				rl := ld.ResourceLogs().AppendEmpty()
+				rl.Resource().Attributes().PutStr("service.name", "payments")
+				lr := rl.ScopeLogs().AppendEmpty().LogRecords().AppendEmpty()
+				lr.SetSeverityText(topLevel)
+				lr.SetTimestamp(at("10:00"))
+				lr.Attributes().PutStr("user.id", userID)
+				return e.WriteLogs(context.Background(), ld)
+			},
+		},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			cfg := testConfig()
+			cfg.Limits.MaxRecordFieldValues = 2
+			cfg.Limits.MaxTopLevelFieldValues = 3
+			e, w := newTestExporter(t, cfg, testCase.signal)
+			for i := 1; i <= 5; i++ {
+				require.NoError(t, testCase.push(e, fmt.Sprintf("t%d", i), fmt.Sprintf("u%d", i)))
+			}
+
+			// A value outside the hash has a trailing "*".
+			values := map[fieldID][]string{}
+			for _, r := range w.take() {
+				v := r.p.str
+				if !r.inHash {
+					v += "*"
+				}
+				values[r.p.field] = append(values[r.p.field], v)
+			}
+			for _, v := range values {
+				sort.Strings(v)
+			}
+			assert.Equal(t, []string{"t1", "t2", "t3", "t4*"}, values[fieldIDOf(testCase.ctx, testCase.field)])
+			assert.Equal(t, []string{"u1", "u2", "u3*"}, values[fieldIDOf(contextAttribute, "user.id")])
+		})
+	}
+}

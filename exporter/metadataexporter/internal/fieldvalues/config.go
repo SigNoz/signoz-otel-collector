@@ -18,12 +18,19 @@ const (
 	CacheProviderRedis    CacheProvider = "redis"
 )
 
-// LimitsConfig holds the limits for logs and traces. Metrics have no limits.
+// LimitsConfig holds the limits for logs and traces. Of these, metrics have
+// only MaxMetricLabelValues, MaxResourceFieldValues and MaxValueBytes.
 type LimitsConfig struct {
 	// MaxRecordFieldValues is the number of distinct values per day above which
 	// a record field leaves the set hash. Each collector still writes up to one
 	// more value per day (the sample).
 	MaxRecordFieldValues uint64 `mapstructure:"max_record_field_values"`
+	// MaxTopLevelFieldValues replaces MaxRecordFieldValues for the fields of
+	// the span and log field contexts, such as the name of a span.
+	MaxTopLevelFieldValues uint64 `mapstructure:"max_top_level_field_values"`
+	// MaxMetricLabelValues replaces MaxRecordFieldValues for the labels and
+	// the scope fields of a metric. The count is for each metric.
+	MaxMetricLabelValues uint64 `mapstructure:"max_metric_label_values"`
 	// MaxResourceFieldValues is the number of distinct values per day above
 	// which a resource field leaves the resource identity. Its values are still
 	// written.
@@ -118,7 +125,9 @@ func DefaultConfig() Config {
 	return Config{
 		Enabled: true,
 		Limits: LimitsConfig{
-			MaxRecordFieldValues:       5000,
+			MaxRecordFieldValues:       1024,
+			MaxTopLevelFieldValues:     4096,
+			MaxMetricLabelValues:       5000,
 			MaxResourceFieldValues:     100000,
 			MaxValueBytes:              256,
 			MaxFieldsPerSignal:         4096,
@@ -141,7 +150,7 @@ func DefaultConfig() Config {
 
 func (c *Config) Validate() error {
 	var errs []error
-	if c.Limits.MaxRecordFieldValues == 0 || c.Limits.MaxResourceFieldValues == 0 {
+	if c.Limits.MaxRecordFieldValues == 0 || c.Limits.MaxTopLevelFieldValues == 0 || c.Limits.MaxMetricLabelValues == 0 || c.Limits.MaxResourceFieldValues == 0 {
 		errs = append(errs, errors.New("field_values.limits: field value limits must be positive"))
 	}
 	if c.Limits.MaxValueBytes <= 0 || c.Limits.MaxFieldsPerSignal <= 0 {

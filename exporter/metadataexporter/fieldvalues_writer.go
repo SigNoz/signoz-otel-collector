@@ -43,8 +43,6 @@ func newFieldValuesWriter(cfg Config, set exporter.Settings, signal pipeline.Sig
 	return fieldvalues.New(cfg.FieldValues, settings)
 }
 
-// fieldValuesLogsWriter runs the field values writer as one of the logs
-// metadata writers.
 type fieldValuesLogsWriter struct {
 	w *fieldvalues.Writer
 }

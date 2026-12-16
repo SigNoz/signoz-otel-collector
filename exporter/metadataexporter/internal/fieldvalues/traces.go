@@ -12,7 +12,7 @@ func (in *recordsInput) addTraces(td ptrace.Traces) {
 		rs := rss.At(i)
 		res := len(in.resources)
 		lo := len(in.pairs)
-		in.pairs = appendAttrPairs(in.pairs, contextResource, rs.Resource().Attributes(), "", false)
+		in.pairs = appendAttrPairs(in.pairs, contextResource, rs.Resource().Attributes(), "", true)
 		in.resources = append(in.resources, pairRange{lo: lo, hi: len(in.pairs)})
 		sss := rs.ScopeSpans()
 		for j := 0; j < sss.Len(); j++ {

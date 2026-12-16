@@ -9,44 +9,44 @@ import (
 )
 
 func TestCalculate(t *testing.T) {
-	tests := []struct {
+	testCases := []struct {
 		name  string
 		kind  int8
 		attrs map[string]any
 		want  Calculated
 	}{
 		{
-			name:  "status code from an int",
+			name:  "StatusCode_FromInt",
 			kind:  2,
 			attrs: map[string]any{"http.status_code": 404},
 			want:  Calculated{ResponseStatusCode: "404"},
 		},
 		{
-			name:  "status code from a string",
+			name:  "StatusCode_FromString",
 			kind:  2,
 			attrs: map[string]any{"http.response.status_code": "503"},
 			want:  Calculated{ResponseStatusCode: "503"},
 		},
 		{
-			name:  "status code from a string that is not a number",
+			name:  "StatusCode_FromStringThatIsNotANumber",
 			kind:  2,
 			attrs: map[string]any{"http.status_code": "OK"},
 			want:  Calculated{ResponseStatusCode: "0"},
 		},
 		{
-			name:  "status code from a double",
+			name:  "StatusCode_FromDouble",
 			kind:  2,
 			attrs: map[string]any{"http.status_code": 200.0},
 			want:  Calculated{ResponseStatusCode: "0"},
 		},
 		{
-			name:  "grpc status code from a string",
+			name:  "GRPCStatusCode_FromString",
 			kind:  2,
 			attrs: map[string]any{"rpc.grpc.status_code": "2"},
 			want:  Calculated{ResponseStatusCode: "2"},
 		},
 		{
-			name:  "client span: external url, host from the url, external method",
+			name:  "ClientSpan_HostFromTheURL",
 			kind:  3,
 			attrs: map[string]any{"url.full": "https://api.example.com:8080/path", "http.request.method": "POST"},
 			want: Calculated{
@@ -55,41 +55,41 @@ func TestCalculate(t *testing.T) {
 			},
 		},
 		{
-			name:  "server span: url and method only",
+			name:  "ServerSpan_URLAndMethodOnly",
 			kind:  2,
 			attrs: map[string]any{"http.url": "https://api.example.com/path", "http.method": "GET"},
 			want:  Calculated{HTTPURL: "https://api.example.com/path", HTTPMethod: "GET"},
 		},
 		{
-			name:  "an explicit host attribute wins over the url host",
+			name:  "HostAttribute_WinsOverTheURLHost",
 			kind:  3,
 			attrs: map[string]any{"server.address": "explicit-host.com", "url.full": "https://url-host.com/path"},
 			want:  Calculated{HTTPHost: "explicit-host.com", HTTPURL: "https://url-host.com/path", ExternalHTTPURL: "url-host.com"},
 		},
 		{
-			name:  "database fields",
+			name:  "DatabaseFields",
 			kind:  3,
 			attrs: map[string]any{"db.namespace": "orders", "db.operation.name": "SELECT"},
 			want:  Calculated{DBName: "orders", DBOperation: "SELECT"},
 		},
 		{
-			name:  "grpc and json-rpc status codes",
+			name:  "GRPCAndJSONRPCStatusCodes",
 			kind:  2,
 			attrs: map[string]any{"rpc.grpc.status_code": 14},
 			want:  Calculated{ResponseStatusCode: "14"},
 		},
 		{
-			name:  "json-rpc error code",
+			name:  "JSONRPCErrorCode",
 			kind:  2,
 			attrs: map[string]any{"rpc.jsonrpc.error_code": "-32600"},
 			want:  Calculated{ResponseStatusCode: "-32600"},
 		},
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
 			attrs := pcommon.NewMap()
-			require.NoError(t, attrs.FromRaw(tt.attrs))
-			assert.Equal(t, tt.want, Calculate(attrs, tt.kind))
+			require.NoError(t, attrs.FromRaw(testCase.attrs))
+			assert.Equal(t, testCase.want, Calculate(attrs, testCase.kind))
 		})
 	}
 }

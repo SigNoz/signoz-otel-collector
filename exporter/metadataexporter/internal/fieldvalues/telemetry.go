@@ -30,13 +30,10 @@ type telemetry struct {
 	keysWritten         metric.Int64Counter
 	keyInsertErrors     metric.Int64Counter
 	keysNotQueued       metric.Int64Counter
-	// keysKnown and keysPending are read by the gauge.
-	keysKnown        atomic.Int64
-	keysPending      atomic.Int64
-	keysWrittenAhead metric.Int64Counter
+	keysKnown           atomic.Int64
+	keysPending         atomic.Int64
+	keysWrittenAhead    metric.Int64Counter
 
-	// cacheUsed, cacheCapacity, trackerUsed and trackerCapacity are read by
-	// the gauges.
 	cacheUsed       [3]atomic.Int64
 	cacheCapacity   [3]atomic.Int64
 	trackerUsed     atomic.Int64

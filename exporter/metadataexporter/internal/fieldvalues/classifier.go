@@ -72,7 +72,7 @@ FROM
     GROUP BY metric_name, field_context, field_name, string_value, number_value
 )
 GROUP BY metric_name, field_context, field_name
-HAVING count() > if(field_context = 'resource', ?, ?)`
+HAVING count() > multiIf(field_context = 'resource', ?, field_context IN ('span', 'log'), ?, ?)`
 
 const notFlagged = `
       AND (metric_name, field_context, field_name) NOT IN (?)`
@@ -92,6 +92,7 @@ type classifier struct {
 	source        string
 	lookbackDays  int
 	recordLimit   uint64
+	topLevelLimit uint64
 	resourceLimit uint64
 	maxFields     int
 	// endedWindow is the time after the start of a UTC day in which the read
@@ -196,7 +197,7 @@ func (c *classifier) valueRows(day uint64, skip map[fieldID]overField) (clause s
 // start of day, without the fields in skip. The result has day as its day.
 func (c *classifier) overLimit(ctx context.Context, day uint64, skip map[fieldID]overField) ([]overField, error) {
 	clause, args := c.valueRows(day, skip)
-	args = append(args, c.resourceLimit, c.recordLimit)
+	args = append(args, c.resourceLimit, c.topLevelLimit, c.recordLimit)
 	rows, err := c.conn.Query(ctx, fmt.Sprintf(overLimitQuery, clause), args...)
 	if err != nil {
 		return nil, fmt.Errorf("query fields over the limit: %w", err)
