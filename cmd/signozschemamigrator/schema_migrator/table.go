@@ -35,7 +35,11 @@ func (t TableSettings) ToSQL() string {
 
 // MergeTree represents the MergeTree engine of the table.
 type MergeTree struct {
-	Replicated  bool
+	Replicated bool
+	// ReplicatedParams is the quoted Keeper path and replica name used when Replicated,
+	// empty for the server defaults. Only MergeTree and ReplacingMergeTree support it.
+	ReplicatedParams string
+
 	OrderBy     string
 	PrimaryKey  string
 	PartitionBy string
@@ -83,9 +87,20 @@ func (m MergeTree) EngineParams() string {
 	return sql.String()
 }
 
+func (m MergeTree) engineArgs(args ...string) string {
+	if m.Replicated && m.ReplicatedParams != "" {
+		args = append([]string{m.ReplicatedParams}, args...)
+	}
+	if len(args) == 0 {
+		return ""
+	}
+	return "(" + strings.Join(args, ", ") + ")"
+}
+
 func (m MergeTree) ToSQL() string {
 	var sql strings.Builder
 	sql.WriteString(m.EngineType())
+	sql.WriteString(m.engineArgs())
 	sql.WriteString(m.EngineParams())
 	return sql.String()
 }
@@ -124,9 +139,9 @@ func (r ReplacingMergeTree) ToSQL() string {
 	var sql strings.Builder
 	sql.WriteString(r.EngineType())
 	if r.Version != "" {
-		sql.WriteString("(")
-		sql.WriteString(r.Version)
-		sql.WriteString(")")
+		sql.WriteString(r.engineArgs(r.Version))
+	} else {
+		sql.WriteString(r.engineArgs())
 	}
 	sql.WriteString(r.EngineParams())
 	return sql.String()
