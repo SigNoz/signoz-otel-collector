@@ -814,7 +814,7 @@ ORDER BY name ASC`,
 				Columns: []Column{
 					{Name: "ts", Type: DateTime64ColumnType{Precision: 9}},
 					{Name: "line", Type: ColumnTypeString, Codec: "ZSTD(1)"},
-					{Name: "prov_id", Type: ColumnTypeUInt64},
+					{Name: "provisional_id", Type: ColumnTypeUInt64},
 					{Name: "instance", Type: LowCardinalityColumnType{ColumnTypeString}},
 					{Name: "inserted_at", Type: DateTime64ColumnType{Precision: 3}, Default: "now64(3)"},
 					{Name: "window_id", Type: ColumnTypeUInt64, Materialized: "intDiv(toUnixTimestamp(inserted_at), 10)"},
