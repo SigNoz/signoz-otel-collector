@@ -2274,9 +2274,9 @@ var TracesMigrations = []SchemaMigrationRecord{
 							countIf(status_code = 2) AS error_count,
 							count(*) AS total_count,
 							toStartOfMinute(timestamp) AS timestamp,
-							if(notEmpty(resources_string['deployment.environment.name']), resources_string['deployment.environment.name'], resources_string['deployment.environment']) AS deployment_environment,
-							resources_string['k8s.cluster.name'] AS k8s_cluster_name,
-							resources_string['k8s.namespace.name'] AS k8s_namespace_name
+							if(notEmpty(resource.deployment.environment.name::String), resource.deployment.environment.name::String, resource.deployment.environment::String) AS deployment_environment,
+							resource.k8s.cluster.name::String AS k8s_cluster_name,
+							resource.k8s.namespace.name::String AS k8s_namespace_name
 						FROM signoz_traces.signoz_index_v3
 						WHERE (dest != '') AND (kind != 2)
 						GROUP BY
@@ -2297,9 +2297,9 @@ var TracesMigrations = []SchemaMigrationRecord{
 							countIf(status_code = 2) AS error_count,
 							count(*) AS total_count,
 							toStartOfMinute(timestamp) AS timestamp,
-							if(notEmpty(resources_string['deployment.environment.name']), resources_string['deployment.environment.name'], resources_string['deployment.environment']) AS deployment_environment,
-							resources_string['k8s.cluster.name'] AS k8s_cluster_name,
-							resources_string['k8s.namespace.name'] AS k8s_namespace_name
+							if(notEmpty(resource.deployment.environment.name::String), resource.deployment.environment.name::String, resource.deployment.environment::String) AS deployment_environment,
+							resource.k8s.cluster.name::String AS k8s_cluster_name,
+							resource.k8s.namespace.name::String AS k8s_namespace_name
 						FROM signoz_traces.signoz_index_v3
 						WHERE (dest != '') AND (kind != 2)
 						GROUP BY
@@ -2310,6 +2310,8 @@ var TracesMigrations = []SchemaMigrationRecord{
 							k8s_cluster_name,
 							k8s_namespace_name`,
 			},
+			// With enable_analyzer = 0, ClickHouse does not resolve B.resource.<path> in a join.
+			// getSubcolumn works with both analyzers.
 			ModifyQueryMaterializedViewOperation{
 				Database: "signoz_traces",
 				ViewName: "dependency_graph_minutes_service_calls_mv_v2",
@@ -2320,9 +2322,9 @@ var TracesMigrations = []SchemaMigrationRecord{
 							countIf(B.status_code = 2) AS error_count,
 							count(*) AS total_count,
 							toStartOfMinute(B.timestamp) AS timestamp,
-							if(notEmpty(B.resources_string['deployment.environment.name']), B.resources_string['deployment.environment.name'], B.resources_string['deployment.environment']) AS deployment_environment,
-							B.resources_string['k8s.cluster.name'] AS k8s_cluster_name,
-							B.resources_string['k8s.namespace.name'] AS k8s_namespace_name
+							if(notEmpty(getSubcolumn(B.resource, 'deployment.environment.name')::String), getSubcolumn(B.resource, 'deployment.environment.name')::String, getSubcolumn(B.resource, 'deployment.environment')::String) AS deployment_environment,
+							getSubcolumn(B.resource, 'k8s.cluster.name')::String AS k8s_cluster_name,
+							getSubcolumn(B.resource, 'k8s.namespace.name')::String AS k8s_namespace_name
 						FROM signoz_traces.signoz_index_v3 AS A, signoz_traces.signoz_index_v3 AS B
 						WHERE (A.resource_string_service$$name != B.resource_string_service$$name) AND (A.span_id = B.parent_span_id)
 							AND B.span_id != '' AND A.span_id != ''
