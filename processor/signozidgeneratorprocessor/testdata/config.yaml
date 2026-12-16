@@ -1,0 +1,14 @@
+signozidgenerator:
+signozidgenerator/logs_observed:
+  logs:
+    timestamp: observed_timestamp
+    attribute: log.record.uid
+signozidgenerator/bad_timestamp:
+  logs:
+    timestamp: start_time
+signozidgenerator/empty_attribute:
+  logs:
+    attribute: ""
+signozidgenerator/unknown:
+  logs:
+    unknown_key: true

@@ -660,7 +660,7 @@ producerIteration:
 						ts = ots
 					}
 
-					id, err := ksuid.NewRandomWithTime(time.Unix(0, int64(ts)))
+					id, err := logID(record, ts)
 					if err != nil {
 						return fmt.Errorf("IdGenError:%w", err)
 					}
@@ -682,10 +682,11 @@ producerIteration:
 					}
 					attrsRaw := record.Attributes().AsRaw()
 					delete(attrsRaw, constants.OriginalBodyAttributeKey)
+					delete(attrsRaw, constants.LogIDAttributeKey)
 					utils.SanitizeJSON(attrsRaw)
-					attributesJSON := e.getAttributesJSON(attrsRaw, id.String())
+					attributesJSON := e.getAttributesJSON(attrsRaw, id)
 					promotedAttrPaths := e.promotedAttributePaths.Load().(map[string]struct{})
-					attributesJSONPromoted := e.getAttributesJSON(utils.BuildPromotedPaths(attrsRaw, promotedAttrPaths), id.String())
+					attributesJSONPromoted := e.getAttributesJSON(utils.BuildPromotedPaths(attrsRaw, promotedAttrPaths), id)
 
 					originalBody, hasOriginalBody := record.Attributes().Get(constants.OriginalBodyAttributeKey)
 					body, bodyJSON, promoted := e.processBody(groupCtx, record.Body(), originalBody, hasOriginalBody)
@@ -694,7 +695,7 @@ producerIteration:
 						resourceFP:             fp,
 						ts:                     ts,
 						ots:                    ots,
-						id:                     id.String(),
+						id:                     id,
 						traceID:                utils.TraceIDToHexOrEmptyString(record.TraceID()),
 						spanID:                 utils.SpanIDToHexOrEmptyString(record.SpanID()),
 						traceFlags:             uint32(record.Flags()),
@@ -1020,12 +1021,23 @@ func (e *clickhouseLogsExporter) addAttrsToTagStatement(
 	return nil
 }
 
+func logID(record plog.LogRecord, ts uint64) (string, error) {
+	if v, ok := record.Attributes().Get(constants.LogIDAttributeKey); ok && v.Str() != "" {
+		return v.Str(), nil
+	}
+	id, err := ksuid.NewRandomWithTime(time.Unix(0, int64(ts)))
+	if err != nil {
+		return "", err
+	}
+	return id.String(), nil
+}
+
 func attributesToMap(attributes pcommon.Map, forceStringValues bool) (response attributeMap) {
 	response.BoolData = map[string]bool{}
 	response.StringData = map[string]string{}
 	response.NumberData = map[string]float64{}
 	attributes.Range(func(k string, v pcommon.Value) bool {
-		if k == constants.OriginalBodyAttributeKey {
+		if k == constants.OriginalBodyAttributeKey || k == constants.LogIDAttributeKey {
 			return true
 		}
 		if forceStringValues {
