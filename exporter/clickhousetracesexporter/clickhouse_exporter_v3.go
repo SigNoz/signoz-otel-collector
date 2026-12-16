@@ -5,8 +5,6 @@ import (
 	"crypto/md5"
 	"errors"
 	"fmt"
-	"net/url"
-	"strconv"
 	"strings"
 
 	"github.com/goccy/go-json"
@@ -23,11 +21,6 @@ import (
 	conventions "go.opentelemetry.io/otel/semconv/v1.27.0"
 	"go.uber.org/zap"
 )
-
-var possibleHostAttr = utils.ToLookUpMap([]string{
-	"http.host", "server.address", "client.address",
-	"http.request.header.host", "net.peer.name",
-})
 
 func makeJaegerProtoReferences(
 	links ptrace.SpanLinkSlice,
@@ -85,57 +78,6 @@ func ServiceNameForResource(resource pcommon.Resource) string {
 	}
 
 	return service.Str()
-}
-
-func populateCustomAttrsAndAttrs(attributes pcommon.Map, span *SpanV3) {
-	attributes.Range(func(k string, v pcommon.Value) bool {
-		if k == "http.status_code" || k == "http.response.status_code" {
-			// Handle both string/int http status codes.
-			statusString, err := strconv.Atoi(v.Str())
-			statusInt := v.Int()
-			if err == nil && statusString != 0 {
-				statusInt = int64(statusString)
-			}
-			span.ResponseStatusCode = strconv.FormatInt(statusInt, 10)
-		} else if (k == "http.url" || k == "url.full") && span.Kind == 3 {
-			value := v.Str()
-			valueUrl, err := url.Parse(value)
-			if err == nil {
-				value = valueUrl.Hostname()
-			}
-			span.ExternalHttpUrl = value
-			span.HttpUrl = v.Str()
-			if span.HttpHost == "" { // skip override if already set using possibleHostAttr
-				span.HttpHost = value
-			}
-		} else if (k == "http.method" || k == "http.request.method") && span.Kind == 3 {
-			span.ExternalHttpMethod = v.Str()
-			span.HttpMethod = v.Str()
-		} else if (k == "http.url" || k == "url.full") && span.Kind != 3 {
-			span.HttpUrl = v.Str()
-		} else if (k == "http.method" || k == "http.request.method") && span.Kind != 3 {
-			span.HttpMethod = v.Str()
-		} else if _, ok := possibleHostAttr[k]; ok {
-			span.HttpHost = v.Str()
-		} else if k == "db.name" || k == "db.namespace" {
-			span.DBName = v.Str()
-		} else if k == "db.operation" || k == "db.operation.name" {
-			span.DBOperation = v.Str()
-		} else if k == "rpc.grpc.status_code" {
-			// Handle both string/int status code in GRPC spans.
-			statusString, err := strconv.Atoi(v.Str())
-			statusInt := v.Int()
-			if err == nil && statusString != 0 {
-				statusInt = int64(statusString)
-			}
-			span.ResponseStatusCode = strconv.FormatInt(statusInt, 10)
-		} else if k == "rpc.jsonrpc.error_code" {
-			span.ResponseStatusCode = v.Str()
-		}
-		return true
-
-	})
-
 }
 
 func populateEventsV3(events ptrace.SpanEventSlice, span *SpanV3, lowCardinalExceptionGrouping bool) {
@@ -356,6 +298,8 @@ func newStructuredSpanV3(bucketStart uint64, fingerprint string, otelSpan ptrace
 
 	billableNumberAttrs := billableNumberAttributes(attrMap.NumberMap)
 
+	columns := tracesschema.NewCalculatedColumns(otelSpan)
+
 	span := &SpanV3{
 		TsBucketStart: bucketStart,
 		FingerPrint:   fingerprint,
@@ -395,17 +339,22 @@ func newStructuredSpanV3(bucketStart uint64, fingerprint string, otelSpan ptrace
 
 		IsRemote: isRemote,
 
+		HasError:           columns.HasError,
+		ResponseStatusCode: columns.ResponseStatusCode,
+		HttpUrl:            columns.HTTPURL,
+		HttpMethod:         columns.HTTPMethod,
+		HttpHost:           columns.HTTPHost,
+		DBName:             columns.DBName,
+		DBOperation:        columns.DBOperation,
+		ExternalHttpUrl:    columns.ExternalHTTPURL,
+		ExternalHttpMethod: columns.ExternalHTTPMethod,
+
 		Tenant: &tenant,
 
 		References:     string(referencesBytes),
 		SpanAttributes: attrMap.SpanAttributes,
 	}
 
-	if otelSpan.Status().Code() == ptrace.StatusCodeError {
-		span.HasError = true
-	}
-
-	populateCustomAttrsAndAttrs(otelSpan.Attributes(), span)
 	populateEventsV3(otelSpan.Events(), span, config.lowCardinalExceptionGrouping)
 	return span, nil
 }
