@@ -15,6 +15,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.uber.org/zap"
 
+	"github.com/SigNoz/signoz-otel-collector/internal/common/semconvfamilies"
 	"github.com/SigNoz/signoz-otel-collector/pkg/metering"
 	v1 "github.com/SigNoz/signoz-otel-collector/pkg/metering/v1"
 	"github.com/google/uuid"
@@ -23,14 +24,15 @@ import (
 // meterConnector records count and size of spans, metrics data points, log records
 // and emits them onto a metrics pipeline.
 type meterConnector struct {
-	logger                 *zap.Logger
-	id                     uuid.UUID
-	config                 Config
-	metricsConsumer        consumer.Metrics
-	logsMeter              metering.Logs
-	tracesMeter            metering.Traces
-	metricsMeter           metering.Metrics
-	dimensions             map[string]struct{}
+	logger          *zap.Logger
+	id              uuid.UUID
+	config          Config
+	metricsConsumer consumer.Metrics
+	logsMeter       metering.Logs
+	tracesMeter     metering.Traces
+	metricsMeter    metering.Metrics
+	// The semantic-convention family of each configured dimension.
+	dimensions             [][]string
 	aggregatedMeterMetrics *aggregatedMeterMetrics
 	started                bool
 	ticker                 *time.Ticker
@@ -39,13 +41,13 @@ type meterConnector struct {
 	telemetry              *meterTelemetry
 }
 
-func newDimensionsMap(cfgDims []Dimension) map[string]struct{} {
-	dimensionsMap := map[string]struct{}{}
+func newDimensionFamilies(cfgDims []Dimension) [][]string {
+	families := make([][]string, 0, len(cfgDims))
 	for _, key := range cfgDims {
-		dimensionsMap[key.Name] = struct{}{}
+		families = append(families, semconvfamilies.Members(key.Name))
 	}
 
-	return dimensionsMap
+	return families
 }
 
 // initialize the signozmeterconnector
@@ -61,7 +63,7 @@ func newConnector(logger *zap.Logger, settings connector.Settings, config compon
 		logger:                 logger,
 		id:                     uuid.New(),
 		config:                 *cfg,
-		dimensions:             newDimensionsMap(cfg.Dimensions),
+		dimensions:             newDimensionFamilies(cfg.Dimensions),
 		logsMeter:              v1.NewLogs(logger),
 		tracesMeter:            v1.NewTraces(logger),
 		metricsMeter:           v1.NewMetrics(logger),
@@ -349,12 +351,17 @@ func (meterconnector *meterConnector) aggregateMeterMetricsFromLogs(logs plog.Lo
 func (meterconnector *meterConnector) buildDimensionsMapFromResourceAttributes(resourceAttributes pcommon.Map) pcommon.Map {
 	dimensionsMap := pcommon.NewMap()
 
-	resourceAttributes.Range(func(k string, v pcommon.Value) bool {
-		if _, ok := meterconnector.dimensions[k]; ok {
-			dimensionsMap.PutStr(k, v.AsString())
+	// A dimension that has an old and a current name gives a label for each
+	// name, with the same value, so a reader of either name finds it.
+	for _, names := range meterconnector.dimensions {
+		value, ok := semconvfamilies.Value(names, resourceAttributes)
+		if !ok {
+			continue
 		}
-		return true
-	})
+		for _, name := range names {
+			dimensionsMap.PutStr(name, value.AsString())
+		}
+	}
 
 	return dimensionsMap
 }
