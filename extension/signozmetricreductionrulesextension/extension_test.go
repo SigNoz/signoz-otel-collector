@@ -66,6 +66,24 @@ func TestRulesExtension_Poll(t *testing.T) {
 			effectiveFrom: 1700000180000, droppedLabel: "pod", keptLabel: "quantile", expectedLen: 1,
 		},
 		{
+			name:          "MatchTypeKeep_KeepsCurrentEnvironmentName",
+			rows:          [][]any{{"signoz_db_latency.count", []string{"service.name"}, "keep", int64(1700000240000), false}},
+			metricName:    "signoz_db_latency.count",
+			effectiveFrom: 1700000240000, droppedLabel: "operation", keptLabel: "deployment.environment.name", expectedLen: 1,
+		},
+		{
+			name: "MatchTypeDrop_CurrentEnvironmentName_RuleIgnored",
+			rows: [][]any{
+				{"signoz_calls_total", []string{"k8s.pod.name", "deployment.environment.name"}, "drop", int64(1700000300000), false},
+				{"signoz_latency.count", []string{"k8s.pod.name"}, "drop", int64(1700000300000), false},
+			},
+			metricName:    "signoz_latency.count",
+			effectiveFrom: 1700000300000, droppedLabel: "k8s.pod.name", keptLabel: "deployment.environment.name", expectedLen: 1,
+			expectedLogs: []map[string]any{
+				{"msg": "ignoring reduction rule that drops a protected label", "metric_name": "signoz_calls_total", "label": "deployment.environment.name"},
+			},
+		},
+		{
 			name: "InvalidRowsAmongValid_OnlyValidLoaded",
 			rows: [][]any{
 				{"zk.duration0.sum", []string{"pod"}, "drop", int64(1700000540000), true},

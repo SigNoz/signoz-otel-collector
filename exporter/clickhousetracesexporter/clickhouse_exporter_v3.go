@@ -81,18 +81,6 @@ func ServiceNameForResource(resource pcommon.Resource) string {
 	return service.Str()
 }
 
-func populateCustomAttrsAndAttrs(attributes pcommon.Map, span *SpanV3) {
-	c := spanfields.Calculate(attributes, span.Kind)
-	span.ResponseStatusCode = c.ResponseStatusCode
-	span.ExternalHttpUrl = c.ExternalHTTPURL
-	span.HttpUrl = c.HTTPURL
-	span.HttpHost = c.HTTPHost
-	span.ExternalHttpMethod = c.ExternalHTTPMethod
-	span.HttpMethod = c.HTTPMethod
-	span.DBName = c.DBName
-	span.DBOperation = c.DBOperation
-}
-
 func populateEventsV3(events ptrace.SpanEventSlice, span *SpanV3, lowCardinalExceptionGrouping bool) {
 	for i := 0; i < events.Len(); i++ {
 		event := Event{}
@@ -304,6 +292,8 @@ func newStructuredSpanV3(bucketStart uint64, fingerprint string, otelSpan ptrace
 
 	billableNumberAttrs := billableNumberAttributes(attrMap.NumberMap)
 
+	columns := tracesschema.NewCalculatedColumns(otelSpan)
+
 	span := &SpanV3{
 		TsBucketStart: bucketStart,
 		FingerPrint:   fingerprint,
@@ -343,17 +333,22 @@ func newStructuredSpanV3(bucketStart uint64, fingerprint string, otelSpan ptrace
 
 		IsRemote: isRemote,
 
+		HasError:           columns.HasError,
+		ResponseStatusCode: columns.ResponseStatusCode,
+		HttpUrl:            columns.HTTPURL,
+		HttpMethod:         columns.HTTPMethod,
+		HttpHost:           columns.HTTPHost,
+		DBName:             columns.DBName,
+		DBOperation:        columns.DBOperation,
+		ExternalHttpUrl:    columns.ExternalHTTPURL,
+		ExternalHttpMethod: columns.ExternalHTTPMethod,
+
 		Tenant: &tenant,
 
 		References:     string(referencesBytes),
 		SpanAttributes: attrMap.SpanAttributes,
 	}
 
-	if otelSpan.Status().Code() == ptrace.StatusCodeError {
-		span.HasError = true
-	}
-
-	populateCustomAttrsAndAttrs(otelSpan.Attributes(), span)
 	populateEventsV3(otelSpan.Events(), span, config.lowCardinalExceptionGrouping)
 	return span, nil
 }
