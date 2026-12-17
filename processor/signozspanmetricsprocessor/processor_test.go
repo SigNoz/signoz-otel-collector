@@ -46,6 +46,7 @@ import (
 	"go.uber.org/zap/zaptest/observer"
 	"google.golang.org/grpc/metadata"
 
+	"github.com/SigNoz/signoz-otel-collector/internal/common/semconvfamilies"
 	"github.com/SigNoz/signoz-otel-collector/processor/signozspanmetricsprocessor/internal/cache"
 	genmetadata "github.com/SigNoz/signoz-otel-collector/processor/signozspanmetricsprocessor/internal/metadata"
 	"github.com/SigNoz/signoz-otel-collector/processor/signozspanmetricsprocessor/mocks"
@@ -443,19 +444,19 @@ func newProcessorImp(mexp *mocks.MetricsExporter, tcon *mocks.TracesConsumer, de
 
 	defaultDimensions := []dimension{
 		// Set nil defaults to force a lookup for the attribute in the span.
-		{stringAttrName, nil},
-		{intAttrName, nil},
-		{doubleAttrName, nil},
-		{boolAttrName, nil},
-		{mapAttrName, nil},
-		{arrayAttrName, nil},
-		{nullAttrName, defaultNullValue},
+		{name: stringAttrName},
+		{name: intAttrName},
+		{name: doubleAttrName},
+		{name: boolAttrName},
+		{name: mapAttrName},
+		{name: arrayAttrName},
+		{name: nullAttrName, value: defaultNullValue},
 		// Add a default value for an attribute that doesn't exist in a span
-		{notInSpanAttrName0, &defaultNotInSpanAttrVal},
+		{name: notInSpanAttrName0, value: &defaultNotInSpanAttrVal},
 		// Leave the default value unset to test that this dimension should not be added to the metric.
-		{notInSpanAttrName1, nil},
+		{name: notInSpanAttrName1},
 		// Add a resource attribute to test "process" attributes like IP, host, region, cluster, etc.
-		{regionResourceAttrName, nil},
+		{name: regionResourceAttrName},
 	}
 
 	defaultCallDimensions := append([]dimension{
@@ -487,7 +488,7 @@ func newProcessorImp(mexp *mocks.MetricsExporter, tcon *mocks.TracesConsumer, de
 
 	mexpArr := []consumer.Metrics{}
 	mexpArr = append(mexpArr, mexp)
-	return &processorImp{
+	p := &processorImp{
 		logger:          logger,
 		config:          Config{AggregationTemporality: temporality},
 		metricsConsumer: mexpArr,
@@ -507,19 +508,19 @@ func newProcessorImp(mexp *mocks.MetricsExporter, tcon *mocks.TracesConsumer, de
 
 		dimensions: []dimension{
 			// Set nil defaults to force a lookup for the attribute in the span.
-			{stringAttrName, nil},
-			{intAttrName, nil},
-			{doubleAttrName, nil},
-			{boolAttrName, nil},
-			{mapAttrName, nil},
-			{arrayAttrName, nil},
-			{nullAttrName, defaultNullValue},
+			{name: stringAttrName},
+			{name: intAttrName},
+			{name: doubleAttrName},
+			{name: boolAttrName},
+			{name: mapAttrName},
+			{name: arrayAttrName},
+			{name: nullAttrName, value: defaultNullValue},
 			// Add a default value for an attribute that doesn't exist in a span
-			{notInSpanAttrName0, &defaultNotInSpanAttrVal},
+			{name: notInSpanAttrName0, value: &defaultNotInSpanAttrVal},
 			// Leave the default value unset to test that this dimension should not be added to the metric.
-			{notInSpanAttrName1, nil},
+			{name: notInSpanAttrName1},
 			// Add a resource attribute to test "process" attributes like IP, host, region, cluster, etc.
-			{regionResourceAttrName, nil},
+			{name: regionResourceAttrName},
 		},
 		callDimensions:         defaultCallDimensions,
 		dbCallDimensions:       dbCallDimensions,
@@ -538,6 +539,12 @@ func newProcessorImp(mexp *mocks.MetricsExporter, tcon *mocks.TracesConsumer, de
 		maxNumberOfOperationsToTrackPerService: maxNumberOfOperationsToTrackPerService,
 		excludePatternRegex:                    excludePatternRegex,
 	}
+	for _, dims := range [][]dimension{p.dimensions, p.callDimensions, p.dbCallDimensions, p.externalCallDimensions} {
+		for i := range dims {
+			dims[i].members = semconvfamilies.Members(dims[i].name)
+		}
+	}
+	return p
 }
 
 // verifyConsumeMetricsInputCumulative expects one accumulation of metrics, and marked as cumulative
@@ -855,14 +862,14 @@ func TestBuildKeyWithDimensions(t *testing.T) {
 			optionalDims: []dimension{
 				{name: "foo", value: &defaultFoo},
 			},
-			wantKey: "ab\u0000c\u0000SPAN_KIND_UNSPECIFIED\u0000STATUS_CODE_UNSET\u0000bar",
+			wantKey: "ab\u0000c\u0000SPAN_KIND_UNSPECIFIED\u0000STATUS_CODE_UNSET\u0000=bar\u0000",
 		},
 		{
 			name: "neither span nor resource contains key, dim provides no default",
 			optionalDims: []dimension{
 				{name: "foo"},
 			},
-			wantKey: "ab\u0000c\u0000SPAN_KIND_UNSPECIFIED\u0000STATUS_CODE_UNSET",
+			wantKey: "ab\u0000c\u0000SPAN_KIND_UNSPECIFIED\u0000STATUS_CODE_UNSET\u0000\u0000",
 		},
 		{
 			name: "span attribute contains dimension",
@@ -872,7 +879,7 @@ func TestBuildKeyWithDimensions(t *testing.T) {
 			spanAttrMap: map[string]interface{}{
 				"foo": 99,
 			},
-			wantKey: "ab\u0000c\u0000SPAN_KIND_UNSPECIFIED\u0000STATUS_CODE_UNSET\u000099",
+			wantKey: "ab\u0000c\u0000SPAN_KIND_UNSPECIFIED\u0000STATUS_CODE_UNSET\u0000=99\u0000",
 		},
 		{
 			name: "resource attribute contains dimension",
@@ -882,7 +889,7 @@ func TestBuildKeyWithDimensions(t *testing.T) {
 			resourceAttrMap: map[string]interface{}{
 				"foo": 99,
 			},
-			wantKey: "ab\u0000c\u0000SPAN_KIND_UNSPECIFIED\u0000STATUS_CODE_UNSET\u000099",
+			wantKey: "ab\u0000c\u0000SPAN_KIND_UNSPECIFIED\u0000STATUS_CODE_UNSET\u0000=99\u0000=99",
 		},
 		{
 			name: "both span and resource attribute contains dimension, should prefer span attribute",
@@ -895,7 +902,7 @@ func TestBuildKeyWithDimensions(t *testing.T) {
 			resourceAttrMap: map[string]interface{}{
 				"foo": 99,
 			},
-			wantKey: "ab\u0000c\u0000SPAN_KIND_UNSPECIFIED\u0000STATUS_CODE_UNSET\u0000100",
+			wantKey: "ab\u0000c\u0000SPAN_KIND_UNSPECIFIED\u0000STATUS_CODE_UNSET\u0000=100\u0000=99",
 		},
 		{
 			name: "resource attribute contains instance ID",
@@ -905,7 +912,7 @@ func TestBuildKeyWithDimensions(t *testing.T) {
 			resourceAttrMap: map[string]interface{}{
 				signozID: testID,
 			},
-			wantKey: "ab\u0000c\u0000SPAN_KIND_UNSPECIFIED\u0000STATUS_CODE_UNSET\u0000test-instance-id",
+			wantKey: "ab\u0000c\u0000SPAN_KIND_UNSPECIFIED\u0000STATUS_CODE_UNSET\u0000=test-instance-id\u0000=test-instance-id",
 		},
 		{
 			name: "http status code with new sem conv",
@@ -915,7 +922,7 @@ func TestBuildKeyWithDimensions(t *testing.T) {
 			spanAttrMap: map[string]interface{}{
 				"http.response.status_code": 200,
 			},
-			wantKey: "ab\u0000c\u0000SPAN_KIND_UNSPECIFIED\u0000STATUS_CODE_UNSET\u0000200",
+			wantKey: "ab\u0000c\u0000SPAN_KIND_UNSPECIFIED\u0000STATUS_CODE_UNSET\u0000=200\u0000",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -924,6 +931,9 @@ func TestBuildKeyWithDimensions(t *testing.T) {
 			span0 := ptrace.NewSpan()
 			assert.NoError(t, span0.Attributes().FromRaw(tc.spanAttrMap))
 			span0.SetName("c")
+			for i := range tc.optionalDims {
+				tc.optionalDims[i].members = semconvfamilies.Members(tc.optionalDims[i].name)
+			}
 			buf := &bytes.Buffer{}
 			p.buildKey(buf, "ab", span0, tc.optionalDims, resAttr)
 			assert.Equal(t, tc.wantKey, buf.String())
@@ -1685,9 +1695,9 @@ func TestGetRemoteAddressPeerService(t *testing.T) {
 			want:  "cassandra",
 		},
 		{
-			name:  "PeerServiceAndServicePeerName_PeerServiceWins",
+			name:  "PeerServiceAndServicePeerName_ServicePeerNameWins",
 			attrs: map[string]any{"peer.service": "postgres", "service.peer.name": "mysql"},
-			want:  "postgres",
+			want:  "mysql",
 		},
 	}
 	for _, testCase := range testCases {

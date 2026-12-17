@@ -30,10 +30,12 @@ func TestTracesMigrationsExactNature(t *testing.T) {
 			TracesMigrations[16],
 			TracesMigrations[17],
 			TracesMigrations[18],
+			TracesMigrations[19],
 		},
 		[]SchemaMigrationRecord{
-			TracesMigrations[1], // 1001 (async)
-			TracesMigrations[3], // 1003 (async)
+			TracesMigrations[1],  // 1001 (async)
+			TracesMigrations[3],  // 1003 (async)
+			TracesMigrations[20], // 1020 (async)
 		},
 	)
 }
