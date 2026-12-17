@@ -96,7 +96,7 @@ func TestLogKeysHaveTheStoredDataTypes(t *testing.T) {
 		"attribute empty string",
 		"attribute http string",
 		"attribute http.method string",
-		"attribute http.status int64",
+		"attribute http.status float64",
 		"attribute long string",
 		"attribute ratio float64",
 		"attribute retried bool",
@@ -130,7 +130,7 @@ func TestSpanKeysHaveTheStoredNames(t *testing.T) {
 	require.NoError(t, ev.Attributes().FromRaw(map[string]any{"exception.code": int64(7), "detail": map[string]any{"a": "b"}}))
 	e.WriteTraces(td)
 	assert.Equal(t, []string{
-		"attribute http.codes.0 int64",
+		"attribute http.codes.0 float64",
 		"attribute http.codes.1 string",
 		"attribute http.method string",
 		"attribute http.route string",

@@ -54,11 +54,11 @@ func appendAttrKeys(dst []fieldKey, ctx fieldContext, m pcommon.Map, skip string
 	return dst
 }
 
+// attrDataType gives float64 for an int: the exporters store the two in one
+// column of Float64.
 func attrDataType(v pcommon.Value) dataType {
 	switch v.Type() {
-	case pcommon.ValueTypeInt:
-		return typeInt64
-	case pcommon.ValueTypeDouble:
+	case pcommon.ValueTypeInt, pcommon.ValueTypeDouble:
 		return typeFloat64
 	case pcommon.ValueTypeBool:
 		return typeBool

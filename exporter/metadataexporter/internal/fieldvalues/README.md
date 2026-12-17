@@ -77,11 +77,13 @@ the values of the fields.
 | `scope` | `scope_name`, `scope_version`, scope attributes | `string` |
 | `log` | `severity_text` | `string` |
 | `log` | `severity_number` | `int64` |
-| `attribute` | Attributes of the log record | `string`, `bool`, `int64`, `float64` |
+| `attribute` | Attributes of the log record | `string`, `bool`, `float64` |
 | `body` | Paths of a JSON body, when the JSON config is enabled | See below |
 
 - The logs exporter stores resource and scope attributes as strings, so their
   keys are `string` whatever the type of the attribute.
+- An int attribute and a double attribute are both `float64`: the logs and
+  traces exporters store the two in one `Float64` column.
 - The logs exporter stores a map or a slice attribute of a record as one JSON
   string, so it is one `string` key.
 - The paths of JSON bodies are the keys that the JSON writer puts in
@@ -101,7 +103,7 @@ the values of the fields.
 | `span` | `kind`, `status_code` | `int64` |
 | `span` | `has_error` | `bool` |
 | `span` | Calculated fields, such as `http_method` and `response_status_code` | `string` |
-| `attribute` | Attributes of the span | `string`, `bool`, `int64`, `float64` |
+| `attribute` | Attributes of the span | `string`, `bool`, `float64` |
 | `event` | `name`, attributes of the span events | `string` |
 
 - The traces exporter stores a map attribute of a span as one attribute for
