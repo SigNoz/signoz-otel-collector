@@ -9,7 +9,6 @@ import (
 	"github.com/knadh/koanf"
 	"github.com/knadh/koanf/parsers/yaml"
 	"github.com/knadh/koanf/providers/file"
-	"github.com/knadh/koanf/providers/rawbytes"
 	"github.com/open-telemetry/opamp-go/protobufs"
 	"go.uber.org/zap"
 )
@@ -59,25 +58,63 @@ func NewDynamicConfig(configPath string, reloader reloadFunc, logger *zap.Logger
 	return remoteControlledConfig, nil
 }
 
-// UpsertInstanceID adds a unique instance id to the config file if it is not present
+const (
+	telemetryResourceKey       = "service::telemetry::resource"
+	telemetryResourceAttrsKey  = telemetryResourceKey + "::attributes"
+	serviceInstanceIDAttribute = "service.instance.id"
+)
+
+// nonLegacyResourceKeys are the keys of service::telemetry::resource that are not
+// legacy inline attributes.
+var nonLegacyResourceKeys = map[string]bool{
+	"attributes":            true,
+	"attributes_list":       true,
+	"schema_url":            true,
+	"detection/development": true,
+}
+
+// UpsertInstanceID adds a unique instance id to the config file if it is not present.
+//
+// The collector rejects a config that sets both resource::attributes and legacy
+// inline resource attributes, so the id is added in the format the config already
+// uses: inline if it has legacy inline attributes, under resource::attributes otherwise.
 func (m *remoteControlledConfig) UpsertInstanceID() error {
 	k := koanf.New("::")
 	// Parse the config file
 	if err := k.Load(file.Provider(m.path), yaml.Parser()); err != nil {
 		return fmt.Errorf("failed to parse config file %s: %w", m.path, err)
 	}
-	instanceID := k.String("service::telemetry::resource::service.instance.id")
+
+	resource, _ := k.Get(telemetryResourceKey).(map[string]interface{})
+	attributes, _ := resource["attributes"].([]interface{})
+	hasLegacyAttributes := false
+	for key := range resource {
+		if !nonLegacyResourceKeys[key] {
+			hasLegacyAttributes = true
+		}
+	}
+
+	instanceID := k.String(telemetryResourceKey + "::" + serviceInstanceIDAttribute)
+	if instanceID == "" {
+		instanceID = instanceIDFromAttributes(attributes)
+	}
 	if instanceID == "" {
 		instanceID = uuid.New().String()
+		if hasLegacyAttributes {
+			if err := k.Set(telemetryResourceKey+"::"+serviceInstanceIDAttribute, instanceID); err != nil {
+				return fmt.Errorf("failed to set service instance id: %w", err)
+			}
+		} else {
+			attributes = append(attributes, map[string]interface{}{
+				"name":  serviceInstanceIDAttribute,
+				"value": instanceID,
+			})
+			if err := k.Set(telemetryResourceAttrsKey, attributes); err != nil {
+				return fmt.Errorf("failed to set service instance id: %w", err)
+			}
+		}
 	}
-	servicePartialConfig := `
-service:
-  telemetry:
-    resource:
-      service.instance.id: ` + instanceID
-	if err := k.Load(rawbytes.Provider([]byte(servicePartialConfig)), yaml.Parser()); err != nil {
-		return fmt.Errorf("failed to parse service instance id config: %w", err)
-	}
+
 	bytes, err := k.Marshal(yaml.Parser())
 	if err != nil {
 		return fmt.Errorf("failed to marshal config: %w", err)
@@ -87,6 +124,20 @@ service:
 	}
 	m.logger.Info("Added instance id to config file", zap.String("instance_id", instanceID))
 	return nil
+}
+
+// instanceIDFromAttributes returns the value of service.instance.id in resource::attributes, if any.
+func instanceIDFromAttributes(attributes []interface{}) string {
+	for _, attribute := range attributes {
+		attr, ok := attribute.(map[string]interface{})
+		if !ok || attr["name"] != serviceInstanceIDAttribute {
+			continue
+		}
+		if value, ok := attr["value"].(string); ok {
+			return value
+		}
+	}
+	return ""
 }
 
 func (m *remoteControlledConfig) UpdateCurrentHash() error {
