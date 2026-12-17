@@ -1,0 +1,67 @@
+resourceMetrics:
+  - resource: {}
+    scopeMetrics:
+      - metrics:
+          - description: Spans with resource attribute including resource.foo as a histogram metric
+            histogram:
+              aggregationTemporality: 1
+              dataPoints:
+                - attributes:
+                    - key: signoz.collector.id
+                      value:
+                        stringValue: 627cc493-f310-47de-96bd-71410b7dec09
+                  bucketCounts:
+                    - "1"
+                    - "0"
+                    - "0"
+                    - "0"
+                    - "0"
+                    - "0"
+                    - "0"
+                    - "0"
+                    - "0"
+                    - "2"
+                    - "2"
+                    - "0"
+                    - "0"
+                    - "0"
+                    - "0"
+                    - "1"
+                    - "1"
+                  count: "7"
+                  explicitBounds:
+                    - 2
+                    - 4
+                    - 6
+                    - 8
+                    - 10
+                    - 50
+                    - 100
+                    - 200
+                    - 400
+                    - 800
+                    - 1000
+                    - 1400
+                    - 2000
+                    - 5000
+                    - 10000
+                    - 15000
+                  sum: 30902
+                  timeUnixNano: "1000000"
+            name: metric.trace.duration
+            unit: ms
+          - description: Spans with resource attribute including resource.foo as a sum metric
+            name: metric.trace.duration
+            sum:
+              aggregationTemporality: 1
+              isMonotonic: true
+              dataPoints:
+                - asInt: "30902"
+                  attributes:
+                    - key: signoz.collector.id
+                      value:
+                        stringValue: 627cc493-f310-47de-96bd-71410b7dec09
+                  timeUnixNano: "1000000"
+            unit: ms
+        scope:
+          name: github.com/SigNoz/signoz-otel-collector/connectors/signozsignaltometricsconnector

@@ -2,6 +2,7 @@ package components
 
 import (
 	"github.com/SigNoz/signoz-otel-collector/connectors/signozmeterconnector"
+	"github.com/SigNoz/signoz-otel-collector/connectors/signozsignaltometricsconnector"
 	"github.com/SigNoz/signoz-otel-collector/exporter/clickhouselogsexporter"
 	"github.com/SigNoz/signoz-otel-collector/exporter/clickhousetracesexporter"
 	"github.com/SigNoz/signoz-otel-collector/exporter/metadataexporter"
@@ -418,6 +419,7 @@ func Components() (otelcol.Factories, error) {
 		spanmetricsconnector.NewFactory(),
 		sumconnector.NewFactory(),
 		signozmeterconnector.NewFactory(),
+		signozsignaltometricsconnector.NewFactory(),
 	}
 
 	factories, err := CoreComponents(

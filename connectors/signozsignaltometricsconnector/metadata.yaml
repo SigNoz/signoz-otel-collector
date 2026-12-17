@@ -1,0 +1,20 @@
+type: signoz_signal_to_metrics
+
+status:
+  class: connector
+  stability:
+    alpha: [traces_to_metrics, logs_to_metrics]
+
+tests:
+  config:
+    spans:
+      - name: span.duration
+        description: Span duration as histogram
+        unit: ns
+        histogram:
+          value: duration_nano
+    logs:
+      - name: logrecord.count
+        description: Count of log records
+        sum:
+          value: "1"
