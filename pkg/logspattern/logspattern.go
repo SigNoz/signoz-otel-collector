@@ -40,6 +40,9 @@ const (
 	KindLine      = "line"
 	KindDeparture = "departure"
 	KindWindowEnd = "window_end"
+	// KindHandoff: a record of a collector that left, sent again after its
+	// departure's window so the others map it.
+	KindHandoff = "handoff"
 )
 
 // Kinds of output rows.
@@ -50,6 +53,10 @@ const (
 	KindEvolution = "evolution"
 	KindSnapshot  = "snapshot"
 )
+
+// A departure also goes from the processor to the exporter on shutdown,
+// with AttrWindow set to the first window the processor didn't apply. The
+// exporter stores that window's start as the departure record's ts.
 
 const BucketSeconds = 1800
 

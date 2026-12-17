@@ -25,6 +25,9 @@ type store interface {
 	firstWindow(ctx context.Context) (uint64, bool, error)
 	// records returns windows from..to in queue order.
 	records(ctx context.Context, from, to uint64) ([]queued, error)
+	// instanceLines returns instance's line records of windows from..to in
+	// queue order.
+	instanceLines(ctx context.Context, instance string, from, to uint64) ([]queued, error)
 	close() error
 }
 
@@ -96,9 +99,13 @@ func (s *clickhouseStore) firstWindow(ctx context.Context) (uint64, bool, error)
 }
 
 func (s *clickhouseStore) records(ctx context.Context, from, to uint64) ([]queued, error) {
-	rows, err := s.conn.Query(s.ctx(ctx), fmt.Sprintf(
+	return s.query(ctx, fmt.Sprintf(
 		"SELECT window_id, kind, line, log_id, resource_fingerprint, instance, ts FROM %s.distributed_log_pattern_miner_records WHERE window_id >= ? AND window_id <= ? AND %s ORDER BY window_id, log_id, cityHash64(line), line, instance", s.db, kindFilter),
 		from, to)
+}
+
+func (s *clickhouseStore) query(ctx context.Context, q string, args ...any) ([]queued, error) {
+	rows, err := s.conn.Query(s.ctx(ctx), q, args...)
 	if err != nil {
 		return nil, fmt.Errorf("read records: %w", err)
 	}
@@ -112,6 +119,12 @@ func (s *clickhouseStore) records(ctx context.Context, from, to uint64) ([]queue
 		out = append(out, q)
 	}
 	return out, rows.Err()
+}
+
+func (s *clickhouseStore) instanceLines(ctx context.Context, instance string, from, to uint64) ([]queued, error) {
+	return s.query(ctx, fmt.Sprintf(
+		"SELECT window_id, kind, line, log_id, resource_fingerprint, instance, ts FROM %s.distributed_log_pattern_miner_records WHERE window_id >= ? AND window_id <= ? AND instance = ? AND kind = 'line' ORDER BY window_id, log_id, cityHash64(line), line", s.db),
+		from, to, instance)
 }
 
 func (s *clickhouseStore) close() error {

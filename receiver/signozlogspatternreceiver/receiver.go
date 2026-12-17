@@ -21,7 +21,9 @@ const (
 
 // logsReceiver reads the pending queue in closed windows and sends it on as
 // shared items: first the latest snapshot as a start item, then each window's
-// records in queue order followed by a window end, empty windows included. It
+// records in queue order followed by a window end, empty windows included. A
+// departure in a window is replaced by the leaver's records from the window
+// on its ts up to this one, sent as handoff items after the window's records. It
 // keeps its cursor in memory and starts again from the snapshot on restart.
 type logsReceiver struct {
 	cfg       *Config
@@ -116,8 +118,23 @@ func (r *logsReceiver) step(ctx context.Context) error {
 	i := 0
 	for w := r.cursor + 1; w <= to; w++ {
 		ld, items := lp.NewBatch(lp.ScopeShared)
+		var departures []queued
 		for ; i < len(recs) && recs[i].window == w; i++ {
-			appendQueued(items, recs[i])
+			if recs[i].kind == lp.KindDeparture {
+				departures = append(departures, recs[i])
+				continue
+			}
+			appendQueued(items, recs[i], recs[i].kind)
+		}
+		for _, d := range departures {
+			from := uint64(d.ts.Unix() / r.windowSec)
+			lines, err := r.store.instanceLines(ctx, d.instance, from, w)
+			if err != nil {
+				return err
+			}
+			for _, q := range lines {
+				appendQueued(items, q, lp.KindHandoff)
+			}
 		}
 		end := items.AppendEmpty()
 		end.Attributes().PutStr(lp.AttrKind, lp.KindWindowEnd)
@@ -170,14 +187,11 @@ func (r *logsReceiver) closable(now time.Time) (uint64, bool) {
 	return uint64(t/r.windowSec) - 1, true
 }
 
-func appendQueued(items plog.LogRecordSlice, q queued) {
+func appendQueued(items plog.LogRecordSlice, q queued, kind string) {
 	lr := items.AppendEmpty()
-	lr.Attributes().PutStr(lp.AttrKind, q.kind)
+	lr.Attributes().PutStr(lp.AttrKind, kind)
 	lr.Attributes().PutStr(lp.AttrInstance, q.instance)
 	lp.PutUint(lr, lp.AttrWindow, q.window)
-	if q.kind != lp.KindLine {
-		return
-	}
 	lr.Body().SetStr(q.line)
 	lr.Attributes().PutStr(lp.AttrLogID, q.logID)
 	lr.Attributes().PutStr(lp.AttrFingerprint, q.fingerprint)

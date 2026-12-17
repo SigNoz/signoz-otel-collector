@@ -159,9 +159,9 @@ func TestShared_SameQueue_SameTree(t *testing.T) {
 	assert.Equal(t, mB["b1"], mappings(sinkA)["a2"])
 }
 
-// When a collector leaves, every other collector maps its pending logs with
-// the IDs they got when applied, so the rows are identical.
-func TestShared_Departure_OthersMapIdentically(t *testing.T) {
+// Handoff items are mapped by every collector with the pattern each line
+// fits once its window is applied.
+func TestShared_Handoff_OthersMapIdentically(t *testing.T) {
 	ctx := context.Background()
 	b, sinkB := newTestProcessor(t, "b", false)
 	c, sinkC := newTestProcessor(t, "c", false)
@@ -171,11 +171,33 @@ func TestShared_Departure_OthersMapIdentically(t *testing.T) {
 	}
 	for _, p := range []*logsProcessor{b, c} {
 		require.NoError(t, p.ConsumeLogs(ctx, sharedBatch(1, true, queue)))
-		require.NoError(t, p.ConsumeLogs(ctx, sharedBatch(2, false, nil, "a")))
+		ld := sharedBatch(1, false, nil)
+		lrs := ld.ResourceLogs().At(0).ScopeLogs().At(0).LogRecords()
+		lrs.RemoveIf(func(plog.LogRecord) bool { return true })
+		for _, it := range queue {
+			lr := lrs.AppendEmpty()
+			lr.Attributes().PutStr(lp.AttrKind, lp.KindHandoff)
+			lr.Attributes().PutStr(lp.AttrLogID, it.logID)
+			lr.Body().SetStr(it.line)
+		}
+		require.NoError(t, p.ConsumeLogs(ctx, ld))
 	}
 	mB, mC := mappings(sinkB), mappings(sinkC)
+	assert.Len(t, rowsOf(sinkB, lp.KindMapping), 2)
 	assert.Equal(t, []string{"a1", "a2"}, keys(mB))
+	assert.Equal(t, mB["a1"], mB["a2"])
 	assert.Equal(t, mB, mC)
+}
+
+func TestShutdown_SendsFirstWindowNotApplied(t *testing.T) {
+	ctx := context.Background()
+	p, sink := newTestProcessor(t, "a", false)
+	require.NoError(t, p.ConsumeLogs(ctx, sharedBatch(7, true, nil)))
+	require.NoError(t, p.Shutdown(ctx))
+	deps := rowsOf(sink, lp.KindDeparture)
+	require.Len(t, deps, 1)
+	assert.Equal(t, uint64(8), lp.Uint(deps[0], lp.AttrWindow))
+	assert.Equal(t, "a", lp.Str(deps[0], lp.AttrInstance))
 }
 
 func TestShared_Widening_WritesEvolutionAndSnapshot(t *testing.T) {
@@ -211,4 +233,3 @@ func keys(m map[string]uint64) []string {
 	sort.Strings(out)
 	return out
 }
-

@@ -21,24 +21,13 @@ import (
 
 const (
 	windowSeconds = 10
-	// keepWindows covers the time from a record's window to a departure
-	// record that follows it.
-	keepWindows = 30
-	snapshotV1  = 1
+	snapshotV1    = 1
 )
 
 type snapshotState struct {
 	Version int               `json:"version"`
 	Miner   json.RawMessage   `json:"miner"`
 	Forward map[uint64]uint64 `json:"forward"`
-}
-
-type applied struct {
-	instance    string
-	logID       string
-	fingerprint string
-	ts          uint64
-	patternID   uint64
 }
 
 // logsProcessor holds the pattern tree. Local items only read it; shared
@@ -56,8 +45,8 @@ type logsProcessor struct {
 	forward    map[uint64]uint64
 	reverse    map[uint64][]uint64
 	changes    map[uint64]uint64
-	recent     map[uint64][]applied
-	departed   []string
+	started    bool
+	applied    uint64
 	lastBucket uint64
 }
 
@@ -83,7 +72,26 @@ func (p *logsProcessor) Capabilities() consumer.Capabilities {
 
 func (p *logsProcessor) Start(context.Context, component.Host) error { return nil }
 
-func (p *logsProcessor) Shutdown(context.Context) error { return nil }
+// Shutdown runs after the receiver has stopped. It tells the exporter the
+// first window this collector didn't apply, so the departure record lets the
+// other collectors map this collector's logs still in the queue.
+func (p *logsProcessor) Shutdown(ctx context.Context) error {
+	if p.cfg.WidenLocal {
+		return nil
+	}
+	p.mu.Lock()
+	from := uint64(0)
+	if p.started {
+		from = p.applied + 1
+	}
+	p.mu.Unlock()
+	out, rows := lp.NewBatch(lp.ScopeOut)
+	lr := rows.AppendEmpty()
+	lr.Attributes().PutStr(lp.AttrKind, lp.KindDeparture)
+	lr.Attributes().PutStr(lp.AttrInstance, p.instance)
+	lp.PutUint(lr, lp.AttrWindow, from)
+	return p.next.ConsumeLogs(ctx, out)
+}
 
 func (p *logsProcessor) ConsumeLogs(ctx context.Context, ld plog.Logs) error {
 	out, rows := lp.NewBatch(lp.ScopeOut)
@@ -149,26 +157,18 @@ func (p *logsProcessor) consumeShared(lrs plog.LogRecordSlice, rows plog.LogReco
 			if err := p.reset(lr.Body().Str()); err != nil {
 				return err
 			}
+			p.started = true
 		case lp.KindLine:
 			pat, ch := (*p.miner.Load()).Process(lr.Body().Str())
 			if ch != nil {
 				p.onChange(rows, pat, ch)
 			}
-			a := applied{
-				instance:    lp.Str(lr, lp.AttrInstance),
-				logID:       lp.Str(lr, lp.AttrLogID),
-				fingerprint: lp.Str(lr, lp.AttrFingerprint),
-				ts:          uint64(lr.Timestamp()),
-				patternID:   pat.ID,
+			if lp.Str(lr, lp.AttrInstance) == p.instance {
+				appendMapping(rows, lp.Str(lr, lp.AttrLogID), lp.Str(lr, lp.AttrFingerprint), uint64(lr.Timestamp()), pat.ID)
 			}
-			w := lp.Uint(lr, lp.AttrWindow)
-			p.recent[w] = append(p.recent[w], a)
-			if a.instance == p.instance {
-				appendMapping(rows, a.logID, a.fingerprint, a.ts, a.patternID)
-			}
-		case lp.KindDeparture:
-			if inst := lp.Str(lr, lp.AttrInstance); inst != p.instance {
-				p.departed = append(p.departed, inst)
+		case lp.KindHandoff:
+			if pat, ok := (*p.miner.Load()).Match(lr.Body().Str()); ok {
+				appendMapping(rows, lp.Str(lr, lp.AttrLogID), lp.Str(lr, lp.AttrFingerprint), uint64(lr.Timestamp()), pat.ID)
 			}
 		case lp.KindWindowEnd:
 			if err := p.endWindow(rows, lp.Uint(lr, lp.AttrWindow)); err != nil {
@@ -179,28 +179,10 @@ func (p *logsProcessor) consumeShared(lrs plog.LogRecordSlice, rows plog.LogReco
 	return nil
 }
 
-// endWindow writes the window's changes, maps the pending logs of
-// collectors that left in it, and snapshots the tree. Departures wait for the
-// window's end because a departure record sorts ahead of the leaver's last
-// records in its window. Every collector writes the same rows; the mappings
-// table collapses them.
+// endWindow writes the window's changes and snapshots the tree.
 func (p *logsProcessor) endWindow(rows plog.LogRecordSlice, w uint64) error {
 	p.writeChanges(rows, w)
-	for _, inst := range p.departed {
-		for _, as := range p.recent {
-			for _, a := range as {
-				if a.instance == inst {
-					appendMapping(rows, a.logID, a.fingerprint, a.ts, a.patternID)
-				}
-			}
-		}
-	}
-	p.departed = p.departed[:0]
-	for rw := range p.recent {
-		if rw+keepWindows <= w {
-			delete(p.recent, rw)
-		}
-	}
+	p.applied = w
 	if w%uint64(p.cfg.SnapshotEvery) != 0 {
 		return nil
 	}
@@ -240,8 +222,6 @@ func (p *logsProcessor) reset(state string) error {
 		p.reverse[to] = append(p.reverse[to], from)
 	}
 	p.changes = map[uint64]uint64{}
-	p.recent = map[uint64][]applied{}
-	p.departed = nil
 	p.lastBucket = 0
 	return nil
 }

@@ -48,6 +48,16 @@ func (s *fakeStore) records(_ context.Context, from, to uint64) ([]queued, error
 	return out, nil
 }
 
+func (s *fakeStore) instanceLines(_ context.Context, instance string, from, to uint64) ([]queued, error) {
+	var out []queued
+	for _, r := range s.recs {
+		if r.kind == lp.KindLine && r.instance == instance && r.window >= from && r.window <= to {
+			out = append(out, r)
+		}
+	}
+	return out, nil
+}
+
 func (s *fakeStore) close() error { return nil }
 
 func kinds(sink *consumertest.LogsSink) []string {
@@ -70,8 +80,18 @@ func TestStep(t *testing.T) {
 	}{
 		{
 			name:      "NoSnapshot_StartsAtOldestRecord",
-			recs:      []queued{{window: 100, kind: lp.KindLine, line: "a"}, {window: 101, kind: lp.KindDeparture, instance: "x"}},
-			wantKinds: []string{lp.KindStart, lp.KindLine, lp.KindWindowEnd, lp.KindDeparture, lp.KindWindowEnd},
+			recs:      []queued{{window: 100, kind: lp.KindLine, line: "a", instance: "y"}, {window: 101, kind: lp.KindLine, line: "b", instance: "y"}},
+			wantKinds: []string{lp.KindStart, lp.KindLine, lp.KindWindowEnd, lp.KindLine, lp.KindWindowEnd},
+		},
+		{
+			name: "Departure_LeaverLinesFromItsWindow_SentAsHandoff",
+			recs: []queued{
+				{window: 99, kind: lp.KindLine, line: "a", instance: "x"},
+				{window: 100, kind: lp.KindLine, line: "b", instance: "x"},
+				{window: 101, kind: lp.KindDeparture, instance: "x", ts: time.Unix(1000, 0)},
+				{window: 101, kind: lp.KindLine, line: "c", instance: "x"},
+			},
+			wantKinds: []string{lp.KindStart, lp.KindLine, lp.KindWindowEnd, lp.KindLine, lp.KindWindowEnd, lp.KindLine, lp.KindHandoff, lp.KindHandoff, lp.KindWindowEnd},
 		},
 		{
 			name:      "Snapshot_SkipsRecordsBeforeIt_SendsEmptyWindows",

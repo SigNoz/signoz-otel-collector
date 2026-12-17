@@ -17,7 +17,7 @@ Four components mine log bodies into Drain3 patterns and write one `(log_id, pat
 - **Queue order:** windows of 10 s by server insert time (`window_id`), read 30 s after they end, ordered by `window_id, log_id`. `log_id` alone can't be the cursor: it is a KSUID from the log's own timestamp.
 - **Start:** the receiver sends the latest snapshot first, then the windows after it. Logs arriving before that go to the queue and are mapped when they come back.
 - **Snapshots:** every `snapshot_every` windows the tree (and the evolution map) is written to `log_pattern_miner_snapshots`; every collector writes the same row.
-- **Graceful shutdown:** the connector drains, the exporter writes what is left and then a `departure` record. Every other collector, at the end of that window, writes the mappings of the leaver's recent records with the IDs they got when applied; the rows are identical, so a ReplacingMergeTree collapses them.
+- **Graceful shutdown:** the connector drains; the processor sends the first window it didn't apply; the exporter writes what is left and then a `departure` record whose `ts` is that window's start. Every other receiver, on reading it, re-reads the leaver's records from that window up to the departure's and sends them as handoff items after the window; every processor maps them with the pattern they fit. The leaver mapped none of them, so each log gets one row. Nothing is kept in memory for this.
 - **Crash:** logs in memory and the leaver's pending records get no mapping.
 - **Without the receiver (V0):** set `widen_local: true` on the processor; each collector then mines on its own.
 

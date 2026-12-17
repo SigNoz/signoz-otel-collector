@@ -90,6 +90,10 @@ func TestExporter_RoutesRows_RetriesRecords_DepartsOnShutdown(t *testing.T) {
 	ev.Attributes().PutStr(lp.AttrKind, lp.KindEvolution)
 	lp.PutUint(ev, lp.AttrFromID, 1)
 	lp.PutUint(ev, lp.AttrToID, 2)
+	d := rows.AppendEmpty()
+	d.Attributes().PutStr(lp.AttrKind, lp.KindDeparture)
+	d.Attributes().PutStr(lp.AttrInstance, "c1")
+	lp.PutUint(d, lp.AttrWindow, 5)
 	require.NoError(t, e.ConsumeLogs(ctx, ld))
 
 	assert.Error(t, e.flush(ctx))
@@ -99,6 +103,6 @@ func TestExporter_RoutesRows_RetriesRecords_DepartsOnShutdown(t *testing.T) {
 	assert.Equal(t, mappingRow{bucket: 3600, patternID: 7, ts: 3_600_000_000_000, logID: "l1"}, st.mappings[0])
 	require.Len(t, st.records, 2)
 	assert.Equal(t, lp.KindLine, st.records[0].kind)
-	assert.Equal(t, recordRow{ts: st.records[1].ts, instance: "c1", kind: lp.KindDeparture}, st.records[1])
+	assert.Equal(t, recordRow{ts: 50_000_000_000, instance: "c1", kind: lp.KindDeparture}, st.records[1])
 	assert.Equal(t, []evolutionRow{{from: 1, to: 2}}, st.evolutions)
 }

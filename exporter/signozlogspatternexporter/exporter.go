@@ -17,6 +17,7 @@ import (
 )
 
 const (
+	windowSeconds = 10
 	flushInterval = time.Second
 	flushTimeout  = 30 * time.Second
 	// maxRows caps each kind of row waiting while ClickHouse is unreachable;
@@ -32,19 +33,20 @@ type buffers struct {
 	snapshots  []snapshotRow
 }
 
-// logsExporter writes the processor's rows from memory every second, pending
-// queue records first. On shutdown it writes what is left and then a
-// departure record, so the other collectors map this collector's logs still
-// in the queue.
+// logsExporter writes the processor's rows every second, pending queue
+// records first. On shutdown it writes what is left and then the departure
+// record the processor sent, so the other collectors map this collector's
+// logs still in the queue.
 type logsExporter struct {
 	cfg      *Config
 	logger   *zap.Logger
 	store    store
 	instance string
 
-	mu      sync.Mutex
-	buf     buffers
-	dropped int
+	mu        sync.Mutex
+	buf       buffers
+	dropped   int
+	departure *recordRow
 
 	cancel context.CancelFunc
 	done   chan struct{}
@@ -83,6 +85,7 @@ func (e *logsExporter) Start(_ context.Context, _ component.Host) error {
 
 func (e *logsExporter) ConsumeLogs(_ context.Context, ld plog.Logs) error {
 	var b buffers
+	var departure *recordRow
 	rls := ld.ResourceLogs()
 	for i := 0; i < rls.Len(); i++ {
 		sls := rls.At(i).ScopeLogs()
@@ -92,12 +95,24 @@ func (e *logsExporter) ConsumeLogs(_ context.Context, ld plog.Logs) error {
 			}
 			lrs := sls.At(j).LogRecords()
 			for k := 0; k < lrs.Len(); k++ {
-				addRow(&b, lrs.At(k))
+				lr := lrs.At(k)
+				if lp.Str(lr, lp.AttrKind) == lp.KindDeparture {
+					departure = &recordRow{
+						ts:       lp.Uint(lr, lp.AttrWindow) * windowSeconds * uint64(time.Second),
+						instance: lp.Str(lr, lp.AttrInstance),
+						kind:     lp.KindDeparture,
+					}
+					continue
+				}
+				addRow(&b, lr)
 			}
 		}
 	}
 	e.mu.Lock()
 	e.add(b)
+	if departure != nil {
+		e.departure = departure
+	}
 	e.mu.Unlock()
 	return nil
 }
@@ -216,9 +231,13 @@ func (e *logsExporter) Shutdown(ctx context.Context) error {
 	if err != nil {
 		e.logger.Warn("logs pattern exporter: final write failed", zap.Error(err))
 	}
-	departure := recordRow{ts: uint64(time.Now().UnixNano()), instance: e.instance, kind: lp.KindDeparture}
-	if err := e.store.insertRecords(ctx, []recordRow{departure}); err != nil {
-		e.logger.Warn("logs pattern exporter: departure record failed", zap.Error(err))
+	e.mu.Lock()
+	departure := e.departure
+	e.mu.Unlock()
+	if departure != nil {
+		if err := e.store.insertRecords(ctx, []recordRow{*departure}); err != nil {
+			e.logger.Warn("logs pattern exporter: departure record failed", zap.Error(err))
+		}
 	}
 	return e.store.close()
 }
