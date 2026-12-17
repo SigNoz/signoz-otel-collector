@@ -3,7 +3,7 @@ package fieldvalues
 import (
 	"go.opentelemetry.io/collector/pdata/ptrace"
 
-	"github.com/SigNoz/signoz-otel-collector/internal/common/spanfields"
+	tracesschema "github.com/SigNoz/signoz-otel-collector/pkg/schema/traces"
 )
 
 // spanKeys are the fields that every span has.
@@ -14,6 +14,7 @@ var spanKeys = [...]fieldKey{
 	{ctx: contextSpan, dataType: typeString, name: "status_code_string"},
 	{ctx: contextSpan, dataType: typeInt64, name: "status_code"},
 	{ctx: contextSpan, dataType: typeBool, name: "has_error"},
+	{ctx: contextSpan, dataType: typeString, name: "is_remote"},
 }
 
 func appendTraceKeys(dst []fieldKey, td ptrace.Traces) []fieldKey {
@@ -54,7 +55,7 @@ func appendTraceKeys(dst []fieldKey, td ptrace.Traces) []fieldKey {
 // from attributes and flags. A span has the key only when it has a value for
 // the field.
 func appendCalculatedKeys(dst []fieldKey, span ptrace.Span) []fieldKey {
-	c := spanfields.Calculate(span.Attributes(), int8(span.Kind()))
+	c := tracesschema.NewCalculatedColumns(span)
 	for _, f := range [...]struct{ name, value string }{
 		{"http_method", c.HTTPMethod},
 		{"http_host", c.HTTPHost},
@@ -64,7 +65,6 @@ func appendCalculatedKeys(dst []fieldKey, span ptrace.Span) []fieldKey {
 		{"db_operation", c.DBOperation},
 		{"external_http_method", c.ExternalHTTPMethod},
 		{"external_http_url", c.ExternalHTTPURL},
-		{"is_remote", spanfields.IsRemote(span.Flags())},
 	} {
 		if f.value != "" {
 			dst = append(dst, fieldKey{ctx: contextSpan, dataType: typeString, name: f.name})

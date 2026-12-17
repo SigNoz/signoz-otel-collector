@@ -100,7 +100,7 @@ the values of the fields.
 |---|---|---|
 | `resource` | Resource attributes | `string` |
 | `scope` | `scope.name`, `scope.version`, scope attributes | `string` |
-| `span` | `name`, `kind_string`, `status_code_string` | `string` |
+| `span` | `name`, `kind_string`, `status_code_string`, `is_remote` | `string` |
 | `span` | `kind`, `status_code` | `int64` |
 | `span` | `has_error` | `bool` |
 | `span` | Calculated fields, such as `http_method` and `response_status_code` | `string` |
@@ -111,8 +111,8 @@ the values of the fields.
   each leaf, with a dotted name and the index for the items of a slice. The
   keys are the leaves.
 - A span has the key of a calculated field only when it has a value for the
-  field. `internal/common/spanfields` computes them for the traces exporter
-  and for this package.
+  field. `pkg/schema/traces` computes them for the traces exporter and for
+  this package.
 
 ### Rules
 
