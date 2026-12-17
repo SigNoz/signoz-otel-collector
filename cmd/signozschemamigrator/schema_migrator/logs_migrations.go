@@ -811,53 +811,8 @@ ORDER BY name ASC`,
 					ShardingKey: "cityHash64(from_id)",
 				},
 			},
-			CreateTableOperation{
-				Database: "signoz_logs",
-				Table:    "log_pattern_miner_records",
-				Columns:  logPatternMinerRecordsColumns,
-				Engine: MergeTree{
-					OrderBy: "(window_id, ts, cityHash64(line))",
-					TTL:     "toDateTime(inserted_at) + INTERVAL 1 DAY",
-				},
-			},
-			CreateTableOperation{
-				Database: "signoz_logs",
-				Table:    "distributed_log_pattern_miner_records",
-				Columns:  logPatternMinerRecordsColumns,
-				Engine: Distributed{
-					Database:    "signoz_logs",
-					Table:       "log_pattern_miner_records",
-					ShardingKey: "rand()",
-				},
-			},
-			CreateTableOperation{
-				Database: "signoz_logs",
-				Table:    "log_pattern_miner_snapshots",
-				Columns:  logPatternMinerSnapshotsColumns,
-				Engine: ReplacingMergeTree{
-					MergeTree: MergeTree{
-						OrderBy: "window_id",
-						TTL:     "created_at + INTERVAL 2 DAY",
-					},
-					Version: "created_at",
-				},
-			},
-			CreateTableOperation{
-				Database: "signoz_logs",
-				Table:    "distributed_log_pattern_miner_snapshots",
-				Columns:  logPatternMinerSnapshotsColumns,
-				Engine: Distributed{
-					Database:    "signoz_logs",
-					Table:       "log_pattern_miner_snapshots",
-					ShardingKey: "cityHash64(window_id)",
-				},
-			},
 		},
 		DownItems: []Operation{
-			DropTableOperation{Database: "signoz_logs", Table: "distributed_log_pattern_miner_snapshots"},
-			DropTableOperation{Database: "signoz_logs", Table: "log_pattern_miner_snapshots"},
-			DropTableOperation{Database: "signoz_logs", Table: "distributed_log_pattern_miner_records"},
-			DropTableOperation{Database: "signoz_logs", Table: "log_pattern_miner_records"},
 			DropTableOperation{Database: "signoz_logs", Table: "distributed_log_pattern_evolutions"},
 			DropTableOperation{Database: "signoz_logs", Table: "log_pattern_evolutions"},
 			DropTableOperation{Database: "signoz_logs", Table: "distributed_log_pattern_templates"},
@@ -896,19 +851,4 @@ var logPatternEvolutionsColumns = []Column{
 	{Name: "updated_at", Type: DateTime64ColumnType{Precision: 3}, Default: "now64(3)"},
 	{Name: "_retention_days", Type: ColumnTypeUInt16, Default: "15"},
 	{Name: "_retention_days_cold", Type: ColumnTypeUInt16, Default: "0"},
-}
-
-var logPatternMinerRecordsColumns = []Column{
-	{Name: "ts", Type: DateTime64ColumnType{Precision: 9}},
-	{Name: "line", Type: ColumnTypeString, Codec: "ZSTD(1)"},
-	{Name: "provisional_id", Type: ColumnTypeUInt64},
-	{Name: "instance", Type: LowCardinalityColumnType{ColumnTypeString}},
-	{Name: "inserted_at", Type: DateTime64ColumnType{Precision: 3}, Default: "now64(3)"},
-	{Name: "window_id", Type: ColumnTypeUInt64, Materialized: "intDiv(toUnixTimestamp(inserted_at), 10)"},
-}
-
-var logPatternMinerSnapshotsColumns = []Column{
-	{Name: "window_id", Type: ColumnTypeUInt64},
-	{Name: "state", Type: ColumnTypeString, Codec: "ZSTD(3)"},
-	{Name: "created_at", Type: DateTimeColumnType{}, Default: "now()"},
 }
