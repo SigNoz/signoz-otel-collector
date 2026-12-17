@@ -14,9 +14,6 @@ attributes:
     description: Signal of the exporter.
     type: string
     enum: [logs, traces]
-  source:
-    description: Space inside the signal, from field_values.source. Empty for the default space.
-    type: string
 
 telemetry:
   metrics:
@@ -31,7 +28,7 @@ telemetry:
         value_type: int
         monotonic: false
         async: true
-      attributes: [field_key_state, signal, source]
+      attributes: [field_key_state, signal]
 
     metadataexporter.field_key.insert.errors:
       enabled: true
@@ -43,7 +40,7 @@ telemetry:
       sum:
         value_type: int
         monotonic: true
-      attributes: [signal, source]
+      attributes: [signal]
 
     metadataexporter.field_key.not_queued:
       enabled: true
@@ -55,7 +52,7 @@ telemetry:
       sum:
         value_type: int
         monotonic: true
-      attributes: [signal, source]
+      attributes: [signal]
 
     metadataexporter.field_key.writes:
       enabled: true
@@ -67,4 +64,4 @@ telemetry:
       sum:
         value_type: int
         monotonic: true
-      attributes: [signal, source]
+      attributes: [signal]

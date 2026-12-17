@@ -83,7 +83,6 @@ func TestLoadConfig(t *testing.T) {
 				},
 				FieldValues: fieldvalues.Config{
 					Enabled:                true,
-					Source:                 "audit",
 					AsyncInsertBusyTimeout: 2 * time.Second,
 				},
 			},

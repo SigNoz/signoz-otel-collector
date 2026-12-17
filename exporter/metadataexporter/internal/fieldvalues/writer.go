@@ -63,11 +63,11 @@ type Writer struct {
 }
 
 func New(cfg Config, set Settings) (*Writer, error) {
-	tel, err := newTelemetry(set.Telemetry, set.Signal.String(), cfg.Source)
+	tel, err := newTelemetry(set.Telemetry, set.Signal.String())
 	if err != nil {
 		return nil, err
 	}
-	rows := &clickhouseWriter{conn: set.Conn, signal: set.Signal.String(), source: cfg.Source, asyncTimeout: cfg.AsyncInsertBusyTimeout}
+	rows := &clickhouseWriter{conn: set.Conn, signal: set.Signal.String(), asyncTimeout: cfg.AsyncInsertBusyTimeout}
 	return newWriter(set, rows, tel), nil
 }
 

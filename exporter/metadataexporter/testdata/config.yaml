@@ -20,5 +20,4 @@ metadataexporter:
     enabled: true
   field_values:
     enabled: true
-    source: audit
     async_insert_busy_timeout: 2s

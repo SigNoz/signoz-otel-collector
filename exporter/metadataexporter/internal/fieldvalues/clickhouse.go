@@ -8,7 +8,7 @@ import (
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 )
 
-const keysInsertQuery = "INSERT INTO signoz_metadata.distributed_field_keys_v2 (signal, source, field_context, field_name, field_data_type, last_seen)"
+const keysInsertQuery = "INSERT INTO signoz_metadata.distributed_field_keys_v2 (signal, field_context, field_name, field_data_type, last_seen)"
 
 type rowWriter interface {
 	// writeKeys returns only after the server has the keys, or with an error.
@@ -18,7 +18,6 @@ type rowWriter interface {
 type clickhouseWriter struct {
 	conn   driver.Conn
 	signal string
-	source string
 	// asyncTimeout is the busy timeout of async inserts, or 0 for sync
 	// inserts.
 	asyncTimeout time.Duration
@@ -44,7 +43,7 @@ func (w *clickhouseWriter) writeKeys(ctx context.Context, keys []fieldKey, seen 
 	}
 	defer func() { _ = stmt.Close() }()
 	for _, k := range keys {
-		if err := stmt.Append(w.signal, w.source, k.ctx.String(), k.name, k.dataType.String(), seen); err != nil {
+		if err := stmt.Append(w.signal, k.ctx.String(), k.name, k.dataType.String(), seen); err != nil {
 			return err
 		}
 	}

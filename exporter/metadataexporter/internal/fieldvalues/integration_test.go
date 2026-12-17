@@ -60,17 +60,14 @@ func TestIntegrationKeysAreInTheTableWhenTheFlushReturns(t *testing.T) {
 		}
 	}
 
-	newWriter := func(signal pipeline.Signal, source string, body *BodyJSONLimits) *Writer {
-		cfg := DefaultConfig()
-		cfg.Source = source
-		e, err := New(cfg, Settings{Signal: signal, Conn: conn, Logger: zap.NewNop(), Telemetry: componenttest.NewNopTelemetrySettings(), BodyJSON: body})
+	newWriter := func(signal pipeline.Signal, body *BodyJSONLimits) *Writer {
+		e, err := New(DefaultConfig(), Settings{Signal: signal, Conn: conn, Logger: zap.NewNop(), Telemetry: componenttest.NewNopTelemetrySettings(), BodyJSON: body})
 		require.NoError(t, err)
 		t.Cleanup(e.Shutdown)
 		return e
 	}
-	logs := newWriter(pipeline.SignalLogs, "", &BodyJSONLimits{MaxDepthTraverse: 22, MaxArrayElementsAllowed: 100, MaxKeysAtLevel: 1024})
-	audit := newWriter(pipeline.SignalLogs, "audit", nil)
-	traces := newWriter(pipeline.SignalTraces, "", nil)
+	logs := newWriter(pipeline.SignalLogs, &BodyJSONLimits{MaxDepthTraverse: 22, MaxArrayElementsAllowed: 100, MaxKeysAtLevel: 1024})
+	traces := newWriter(pipeline.SignalTraces, nil)
 
 	read := func() []string {
 		if replicated {
@@ -99,8 +96,6 @@ GROUP BY signal, source, metric_name, field_context, field_name, field_data_type
 			"logs   body items[].sku string",
 			"logs   body message string",
 			"logs   resource service.name string",
-			"logs audit  attribute principal.id string",
-			"logs audit  resource service.name string",
 			"traces   attribute http.method string",
 			"traces   resource service.name string",
 			"traces   span has_error bool",
@@ -118,7 +113,7 @@ GROUP BY signal, source, metric_name, field_context, field_name, field_data_type
 		return keys
 	}
 	push := func(at time.Time) {
-		for _, e := range []*Writer{logs, audit, traces} {
+		for _, e := range []*Writer{logs, traces} {
 			e.now = func() time.Time { return at }
 		}
 		ld := logsOf(t, map[string]any{"service.name": "checkout"}, map[string]any{"http.method": "GET", "http.status": int64(200)})
@@ -127,13 +122,12 @@ GROUP BY signal, source, metric_name, field_context, field_name, field_data_type
 			"items":   []any{map[string]any{"sku": "a1"}},
 		}))
 		logs.WriteLogs(ld)
-		audit.WriteLogs(logsOf(t, map[string]any{"service.name": "iam"}, map[string]any{"principal.id": "u1"}))
 		td := ptrace.NewTraces()
 		rs := td.ResourceSpans().AppendEmpty()
 		rs.Resource().Attributes().PutStr("service.name", "checkout")
 		rs.ScopeSpans().AppendEmpty().Spans().AppendEmpty().Attributes().PutStr("http.method", "GET")
 		traces.WriteTraces(td)
-		for _, e := range []*Writer{logs, audit, traces} {
+		for _, e := range []*Writer{logs, traces} {
 			e.flushKeys(context.Background(), keysFlushTimeout)
 		}
 	}

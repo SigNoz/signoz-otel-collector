@@ -29,9 +29,8 @@ TTL last_seen + toIntervalDay(90)
 ```
 
 - `signal` is `logs` or `traces`.
-- `source` is a space inside the signal, from `field_values.source`. It is
-  empty for the default space. A second exporter with `source: audit` in the
-  pipeline of the audit logs keeps the audit keys apart from the log keys.
+- `source` is a space inside the signal, such as the audit logs. This package
+  writes the default space only, so it is empty.
 - `metric_name` is empty. It is in the sort key for the keys of metrics, which
   this package does not write yet.
 - `last_seen` is the time of the insert. A key is written once per UTC day,
@@ -60,8 +59,6 @@ exporters:
     enabled: true
     field_values:
       enabled: true
-      # Space inside the signal. Empty for the default space.
-      source: ""
       # The server joins the inserts of this time into one part per shard.
       # 0 sends sync inserts.
       async_insert_busy_timeout: 1s
@@ -146,8 +143,8 @@ wait, and once more when the collector stops.
 
 ## Telemetry
 
-`metadata.yaml` of the exporter declares the metrics. All have the attributes
-`signal` and `source`.
+`metadata.yaml` of the exporter declares the metrics. All have the attribute
+`signal`.
 
 | Metric | Meaning |
 |---|---|

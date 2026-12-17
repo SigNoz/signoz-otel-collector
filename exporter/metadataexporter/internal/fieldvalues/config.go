@@ -8,9 +8,6 @@ import (
 // Config is the field_values section of the metadata exporter.
 type Config struct {
 	Enabled bool `mapstructure:"enabled"`
-	// Source is the space inside the signal, such as "audit" for logs. It is
-	// empty for the default space.
-	Source string `mapstructure:"source"`
 
 	// AsyncInsertBusyTimeout turns on async inserts: the server joins the
 	// inserts that arrive in this time into one part per shard. The writer

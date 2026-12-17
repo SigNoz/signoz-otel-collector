@@ -20,7 +20,6 @@ Field keys in memory. [Alpha]
 | ---- | ----------- | ------ |
 | state | State of a field key in memory. written: it has a row of today. waiting: no insert of it has passed yet. | Str: ``written``, ``waiting`` |
 | signal | Signal of the exporter. | Str: ``logs``, ``traces`` |
-| source | Space inside the signal, from field_values.source. Empty for the default space. | Any Str |
 
 ### otelcol.metadataexporter.field_key.insert.errors
 
@@ -35,7 +34,6 @@ Failed inserts of field keys. The keys wait and are inserted again. [Alpha]
 | Name | Description | Values |
 | ---- | ----------- | ------ |
 | signal | Signal of the exporter. | Str: ``logs``, ``traces`` |
-| source | Space inside the signal, from field_values.source. Empty for the default space. | Any Str |
 
 ### otelcol.metadataexporter.field_key.not_queued
 
@@ -50,7 +48,6 @@ Field keys seen while the list of waiting keys was full. Such a key has no row u
 | Name | Description | Values |
 | ---- | ----------- | ------ |
 | signal | Signal of the exporter. | Str: ``logs``, ``traces`` |
-| source | Space inside the signal, from field_values.source. Empty for the default space. | Any Str |
 
 ### otelcol.metadataexporter.field_key.writes
 
@@ -65,4 +62,3 @@ Rows written to field_keys_v2. Each key is written once a day. [Alpha]
 | Name | Description | Values |
 | ---- | ----------- | ------ |
 | signal | Signal of the exporter. | Str: ``logs``, ``traces`` |
-| source | Space inside the signal, from field_values.source. Empty for the default space. | Any Str |

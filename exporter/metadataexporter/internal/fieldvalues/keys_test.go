@@ -58,7 +58,7 @@ func (w *fakeWriter) takeKeys(e *Writer) []string {
 func newTestWriter(t *testing.T, set Settings) (*Writer, *fakeWriter) {
 	t.Helper()
 	set.Logger = zap.NewNop()
-	tel, err := newTelemetry(componenttest.NewNopTelemetrySettings(), set.Signal.String(), "")
+	tel, err := newTelemetry(componenttest.NewNopTelemetrySettings(), set.Signal.String())
 	require.NoError(t, err)
 	rows := &fakeWriter{}
 	e := newWriter(set, rows, tel)

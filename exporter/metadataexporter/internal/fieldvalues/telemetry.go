@@ -20,18 +20,18 @@ type telemetry struct {
 	keysPending atomic.Int64
 }
 
-func newTelemetry(set component.TelemetrySettings, signal, source string) (*telemetry, error) {
+func newTelemetry(set component.TelemetrySettings, signal string) (*telemetry, error) {
 	builder, err := metadata.NewTelemetryBuilder(set)
 	if err != nil {
 		return nil, err
 	}
-	signalAttr, sourceAttr := attribute.String("signal", signal), attribute.String("source", source)
+	signalAttr := attribute.String("signal", signal)
 	t := &telemetry{
 		builder: builder,
-		attrs:   metric.WithAttributeSet(attribute.NewSet(signalAttr, sourceAttr)),
+		attrs:   metric.WithAttributeSet(attribute.NewSet(signalAttr)),
 	}
-	written := metric.WithAttributeSet(attribute.NewSet(signalAttr, sourceAttr, attribute.String("state", "written")))
-	waiting := metric.WithAttributeSet(attribute.NewSet(signalAttr, sourceAttr, attribute.String("state", "waiting")))
+	written := metric.WithAttributeSet(attribute.NewSet(signalAttr, attribute.String("state", "written")))
+	waiting := metric.WithAttributeSet(attribute.NewSet(signalAttr, attribute.String("state", "waiting")))
 	err = builder.RegisterMetadataexporterFieldKeyCountCallback(func(_ context.Context, o metric.Int64Observer) error {
 		o.Observe(t.keysKnown.Load(), written)
 		o.Observe(t.keysPending.Load(), waiting)
