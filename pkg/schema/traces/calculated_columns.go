@@ -16,8 +16,31 @@ var possibleHostAttrs = []string{
 }
 
 // The current names of the RPC status, in the order to try them. The value is
-// text, for example UNAVAILABLE, and not the number of the old gRPC name.
+// text, for example UNAVAILABLE or -32602.
 var rpcStatusCodeNames = []string{"rpc.status_code", "rpc.response.status_code"}
+
+// The gRPC status names, as gRPC spells them, and their numbers. The old
+// name rpc.grpc.status_code carries the number, and the readers of
+// response_status_code compare it as a number.
+var grpcStatusCodeNumbers = map[string]string{
+	"OK":                  "0",
+	"CANCELLED":           "1",
+	"UNKNOWN":             "2",
+	"INVALID_ARGUMENT":    "3",
+	"DEADLINE_EXCEEDED":   "4",
+	"NOT_FOUND":           "5",
+	"ALREADY_EXISTS":      "6",
+	"PERMISSION_DENIED":   "7",
+	"RESOURCE_EXHAUSTED":  "8",
+	"FAILED_PRECONDITION": "9",
+	"ABORTED":             "10",
+	"OUT_OF_RANGE":        "11",
+	"UNIMPLEMENTED":       "12",
+	"INTERNAL":            "13",
+	"UNAVAILABLE":         "14",
+	"DATA_LOSS":           "15",
+	"UNAUTHENTICATED":     "16",
+}
 
 // Read for every span, so the families are resolved one time.
 var (
@@ -52,6 +75,9 @@ func NewCalculatedColumns(span ptrace.Span) CalculatedColumns {
 	rpcStatusHasValue := false
 	if v, ok := semconvfamilies.Value(rpcStatusCodeNames, attributes); ok && v.AsString() != "" {
 		columns.ResponseStatusCode = v.AsString()
+		if number, ok := grpcStatusCodeNumbers[columns.ResponseStatusCode]; ok {
+			columns.ResponseStatusCode = number
+		}
 		rpcStatusHasValue = true
 	}
 	// A name with no value does not hide the next name.
