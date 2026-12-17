@@ -13,6 +13,7 @@ import (
 	"github.com/SigNoz/signoz-otel-collector/extension/signozmetricreductionrulesextension"
 	_ "github.com/SigNoz/signoz-otel-collector/pkg/parser/grok"
 	"github.com/SigNoz/signoz-otel-collector/processor/signozidgeneratorprocessor"
+	"github.com/SigNoz/signoz-otel-collector/processor/signozjsonsanitizerprocessor"
 	"github.com/SigNoz/signoz-otel-collector/processor/signozllmpricingprocessor"
 	"github.com/SigNoz/signoz-otel-collector/processor/signozlogsnormalizerprocessor"
 	"github.com/SigNoz/signoz-otel-collector/processor/signozlogspipelineprocessor"
@@ -397,6 +398,7 @@ func Components() (otelcol.Factories, error) {
 		signozlogspipelineprocessor.NewFactory(),
 		signozlogsnormalizerprocessor.NewFactory(),
 		signozidgeneratorprocessor.NewFactory(),
+		signozjsonsanitizerprocessor.NewFactory(),
 		signozspanmapperprocessor.NewFactory(),
 		signozllmpricingprocessor.NewFactory(),
 	}
