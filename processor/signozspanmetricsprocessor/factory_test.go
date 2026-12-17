@@ -52,8 +52,8 @@ func TestNewProcessor(t *testing.T) {
 			},
 			wantLatencyHistogramBuckets: []float64{2},
 			wantDimensions: []dimension{
-				{name: "http.method", value: &defaultMethodValue},
-				{"http.status_code", nil},
+				{name: "http.method", value: &defaultMethodValue, members: []string{"http.request.method", "http.method"}},
+				{name: "http.status_code", members: []string{"http.response.status_code", "http.status_code"}},
 			},
 		},
 	} {
