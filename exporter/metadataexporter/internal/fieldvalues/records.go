@@ -5,6 +5,8 @@ import (
 	"sync"
 
 	"go.opentelemetry.io/collector/pdata/pcommon"
+
+	"github.com/SigNoz/signoz-otel-collector/constants"
 )
 
 // maxPooledKeys keeps the list of a large push out of the pool, so that a
@@ -27,7 +29,7 @@ func putKeys(keys *[]fieldKey) {
 // appendAttrKeys lists the keys of attributes, with the names and the types
 // under which the exporter of the signal stores them. A reader asks for a
 // field by the name and the data type of its key, so they must be the same
-// here. A top-level key equal to skip is left out.
+// here.
 //
 //   - Resource, scope and event attributes are strings, whatever their type.
 //   - The attributes of a log record or a span keep numbers and bools. All
@@ -36,10 +38,12 @@ func putKeys(keys *[]fieldKey) {
 //     traces exporter stores a map attribute as one attribute for each leaf,
 //     with a dotted name. The leaves of a resource map are strings. The logs
 //     exporter stores a map as one JSON string.
-func appendAttrKeys(dst []fieldKey, ctx fieldContext, m pcommon.Map, skip string, flattenMaps bool) []fieldKey {
+//   - skipInternal is for the attributes of a log record: the logs exporter
+//     does not store the original body and the log id as attributes.
+func appendAttrKeys(dst []fieldKey, ctx fieldContext, m pcommon.Map, skipInternal bool, flattenMaps bool) []fieldKey {
 	m.Range(func(k string, v pcommon.Value) bool {
 		switch {
-		case skip != "" && k == skip:
+		case skipInternal && (k == constants.OriginalBodyAttributeKey || k == constants.LogIDAttributeKey):
 		case flattenMaps && ctx == contextResource && v.Type() == pcommon.ValueTypeMap:
 			dst = appendFlatKeys(dst, ctx, k, v)
 		case ctx != contextAttribute:

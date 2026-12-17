@@ -24,7 +24,7 @@ func appendTraceKeys(dst []fieldKey, td ptrace.Traces) []fieldKey {
 	rss := td.ResourceSpans()
 	for i := 0; i < rss.Len(); i++ {
 		rs := rss.At(i)
-		dst = appendAttrKeys(dst, contextResource, rs.Resource().Attributes(), "", true)
+		dst = appendAttrKeys(dst, contextResource, rs.Resource().Attributes(), false, true)
 		sss := rs.ScopeSpans()
 		for j := 0; j < sss.Len(); j++ {
 			ss := sss.At(j)
@@ -34,16 +34,16 @@ func appendTraceKeys(dst []fieldKey, td ptrace.Traces) []fieldKey {
 			if ss.Scope().Version() != "" {
 				dst = append(dst, fieldKey{ctx: contextScope, dataType: typeString, name: "scope.version"})
 			}
-			dst = appendAttrKeys(dst, contextScope, ss.Scope().Attributes(), "", false)
+			dst = appendAttrKeys(dst, contextScope, ss.Scope().Attributes(), false, false)
 			spans := ss.Spans()
 			for k := 0; k < spans.Len(); k++ {
 				span := spans.At(k)
 				dst = appendCalculatedKeys(dst, span)
-				dst = appendAttrKeys(dst, contextAttribute, span.Attributes(), "", true)
+				dst = appendAttrKeys(dst, contextAttribute, span.Attributes(), false, true)
 				events := span.Events()
 				for e := 0; e < events.Len(); e++ {
 					dst = append(dst, fieldKey{ctx: contextEvent, dataType: typeString, name: "name"})
-					dst = appendAttrKeys(dst, contextEvent, events.At(e).Attributes(), "", false)
+					dst = appendAttrKeys(dst, contextEvent, events.At(e).Attributes(), false, false)
 				}
 			}
 		}

@@ -109,6 +109,21 @@ func TestLogKeysHaveTheStoredDataTypes(t *testing.T) {
 	}, w.takeKeys(e), "a key needs no value that can be stored; a map is one JSON string, and resource and scope fields are strings")
 }
 
+// The logs exporter takes the original body and the log id out of the
+// attributes of a record before it stores them.
+func TestLogKeysLeaveOutTheAttributesThatAreNotStored(t *testing.T) {
+	e, w := newTestWriter(t, Settings{Signal: pipeline.SignalLogs})
+	e.WriteLogs(logsOf(t, map[string]any{"service.name": "checkout"}, map[string]any{
+		"signoz.__internal__.original_body": "order placed",
+		"signoz.__internal__.log_id":        "2ZqXkYh0Jv3mP7cRt9wL1sNbA4e",
+		"http.method":                       "GET",
+	}))
+	assert.Equal(t, []string{
+		"attribute http.method string",
+		"resource service.name string",
+	}, w.takeKeys(e))
+}
+
 // The traces exporter stores a map attribute of a span as one attribute for
 // each leaf, and the attributes of events and resources as strings.
 func TestSpanKeysHaveTheStoredNames(t *testing.T) {

@@ -5,7 +5,6 @@ import (
 	"time"
 )
 
-// Config is the field_values section of the metadata exporter.
 type Config struct {
 	Enabled bool `mapstructure:"enabled"`
 

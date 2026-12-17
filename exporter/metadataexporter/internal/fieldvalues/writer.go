@@ -26,7 +26,6 @@ const (
 	warnInterval    = time.Minute
 )
 
-// Settings are what the metadata exporter gives the writer.
 type Settings struct {
 	Signal pipeline.Signal
 	Conn   driver.Conn
@@ -35,7 +34,6 @@ type Settings struct {
 	BodyJSON *BodyJSONLimits
 }
 
-// Writer writes the field keys of one signal.
 type Writer struct {
 	signal   pipeline.Signal
 	logger   *zap.Logger
@@ -76,7 +74,6 @@ func newWriter(set Settings, rows rowWriter) *Writer {
 	}
 }
 
-// Start begins the inserts of the keys.
 func (w *Writer) Start() {
 	ctx, cancel := context.WithCancel(context.Background())
 	w.cancelFlush = cancel

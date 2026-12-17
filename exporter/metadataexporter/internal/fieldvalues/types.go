@@ -77,7 +77,6 @@ func (d dataType) String() string {
 	return ""
 }
 
-// fieldKey is one row of field_keys_v2.
 type fieldKey struct {
 	ctx      fieldContext
 	dataType dataType
