@@ -19,6 +19,9 @@ var protectedLabels = map[string]struct{}{
 	"__name__":               {},
 	"__temporality__":        {},
 	"deployment.environment": {},
+	// The current name of deployment.environment. The env column takes it
+	// first.
+	"deployment.environment.name": {},
 }
 
 const rulesPollTimeout = 30 * time.Second

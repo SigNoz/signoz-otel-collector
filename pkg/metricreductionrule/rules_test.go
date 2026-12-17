@@ -46,6 +46,7 @@ func TestReductionRule_Drop(t *testing.T) {
 		{name: "Keep_UnlistedName", keep: true, labels: nil, key: "__name__", expected: false},
 		{name: "Keep_UnlistedTemporality", keep: true, labels: nil, key: "__temporality__", expected: false},
 		{name: "Keep_UnlistedDeploymentEnvironment", keep: true, labels: nil, key: "deployment.environment", expected: false},
+		{name: "Keep_UnlistedDeploymentEnvironmentName", keep: true, labels: []string{"service.name"}, key: "deployment.environment.name", expected: false},
 	}
 
 	for _, testCase := range testCases {

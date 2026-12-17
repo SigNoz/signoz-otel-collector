@@ -229,6 +229,50 @@ func Test_reductionCollapsesAcrossResources(t *testing.T) {
 	assert.Equal(t, batch.samples[0].reducedFingerprint, batch.samples[1].reducedFingerprint)
 }
 
+func Test_reductionKeepModeKeepsEnvironmentsApart(t *testing.T) {
+	testCases := []struct {
+		name         string
+		label        string
+		wantDistinct bool
+	}{
+		{name: "OldEnvironmentName_Distinct", label: "deployment.environment", wantDistinct: true},
+		{name: "CurrentEnvironmentName_Distinct", label: "deployment.environment.name", wantDistinct: true},
+		{name: "UnprotectedLabel_Merged", label: "k8s.cluster.name", wantDistinct: false},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			metrics := pmetric.NewMetrics()
+			sm := metrics.ResourceMetrics().AppendEmpty().ScopeMetrics().AppendEmpty()
+			sm.Scope().SetName("signozspanmetricsprocessor")
+			m := sm.Metrics().AppendEmpty()
+			m.SetName("signoz_calls_total")
+			gauge := m.SetEmptyGauge()
+			for _, value := range []string{"production", "staging"} {
+				dp := gauge.DataPoints().AppendEmpty()
+				dp.SetTimestamp(pcommon.NewTimestampFromTime(time.UnixMilli(1727286182000)))
+				dp.SetIntValue(7)
+				dp.Attributes().PutStr("service.name", "cart")
+				dp.Attributes().PutStr(testCase.label, value)
+			}
+			exp := newReductionExporter(t, ruleSet{
+				"signoz_calls_total": {keys: labelSet("service.name"), keep: true},
+			})
+
+			batch := exp.prepareBatch(context.Background(), metrics)
+
+			require.Equal(t, 2, len(batch.samples))
+			assert.NotZero(t, batch.samples[0].reducedFingerprint)
+			assert.NotEqual(t, batch.samples[0].fingerprint, batch.samples[1].fingerprint)
+			if testCase.wantDistinct {
+				assert.NotEqual(t, batch.samples[0].reducedFingerprint, batch.samples[1].reducedFingerprint)
+			} else {
+				assert.Equal(t, batch.samples[0].reducedFingerprint, batch.samples[1].reducedFingerprint)
+			}
+		})
+	}
+}
+
 func Test_reductionHistogramFlattenedRules(t *testing.T) {
 	// rules are keyed by the flattened metric name: only the listed derived
 	// metrics (.bucket and .count here) are reduced; .sum/.min/.max pass through.

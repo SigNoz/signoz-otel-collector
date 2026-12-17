@@ -176,13 +176,13 @@ func TestBuildDimensionsMapFromResourceAttributes(t *testing.T) {
 			Name:               "partial_missing_dimensions",
 			Dimensions:         []Dimension{{Name: "service.name"}, {Name: "deployment.environment"}},
 			ResourceAttributes: map[string]any{"deployment.environment": "my_dev_deployment"},
-			expected:           map[string]any{"deployment.environment": "my_dev_deployment"},
+			expected:           map[string]any{"deployment.environment": "my_dev_deployment", "deployment.environment.name": "my_dev_deployment"},
 		},
 		{
 			Name:               "all_missing_dimensions",
 			Dimensions:         []Dimension{{Name: "service.name"}, {Name: "deployment.environment"}},
 			ResourceAttributes: map[string]any{"service.name": "my_dev_service", "deployment.environment": "my_dev_deployment"},
-			expected:           map[string]any{"service.name": "my_dev_service", "deployment.environment": "my_dev_deployment"},
+			expected:           map[string]any{"service.name": "my_dev_service", "deployment.environment": "my_dev_deployment", "deployment.environment.name": "my_dev_deployment"},
 		},
 	}
 
@@ -201,6 +201,83 @@ func TestBuildDimensionsMapFromResourceAttributes(t *testing.T) {
 		dimensionsMap := connector.buildDimensionsMapFromResourceAttributes(resourceAttrMap)
 		equal := dimensionsMap.Equal(expectedDimensionsMap)
 		assert.True(t, equal)
+	}
+}
+
+func TestBuildDimensionsMapFromResourceAttributesWritesEachNameOfAFamily(t *testing.T) {
+	testCases := []struct {
+		name               string
+		dimensions         []Dimension
+		resourceAttributes map[string]any
+		want               map[string]any
+	}{
+		{
+			name:               "OldName_BothLabels",
+			dimensions:         []Dimension{{Name: "deployment.environment"}},
+			resourceAttributes: map[string]any{"deployment.environment": "staging"},
+			want:               map[string]any{"deployment.environment": "staging", "deployment.environment.name": "staging"},
+		},
+		{
+			name:               "CurrentName_BothLabels",
+			dimensions:         []Dimension{{Name: "deployment.environment"}},
+			resourceAttributes: map[string]any{"deployment.environment.name": "production"},
+			want:               map[string]any{"deployment.environment": "production", "deployment.environment.name": "production"},
+		},
+		{
+			name:               "BothNames_CurrentValue",
+			dimensions:         []Dimension{{Name: "deployment.environment"}},
+			resourceAttributes: map[string]any{"deployment.environment": "qa", "deployment.environment.name": "canary"},
+			want:               map[string]any{"deployment.environment": "canary", "deployment.environment.name": "canary"},
+		},
+		{
+			name:               "EmptyCurrentName_OldValue",
+			dimensions:         []Dimension{{Name: "deployment.environment"}},
+			resourceAttributes: map[string]any{"deployment.environment": "dev", "deployment.environment.name": ""},
+			want:               map[string]any{"deployment.environment": "dev", "deployment.environment.name": "dev"},
+		},
+		{
+			name:               "CurrentNameConfigured_BothLabels",
+			dimensions:         []Dimension{{Name: "deployment.environment.name"}},
+			resourceAttributes: map[string]any{"deployment.environment": "preview"},
+			want:               map[string]any{"deployment.environment": "preview", "deployment.environment.name": "preview"},
+		},
+		{
+			name:               "BothNamesConfigured_BothLabels",
+			dimensions:         []Dimension{{Name: "deployment.environment"}, {Name: "deployment.environment.name"}},
+			resourceAttributes: map[string]any{"deployment.environment.name": "sandbox"},
+			want:               map[string]any{"deployment.environment": "sandbox", "deployment.environment.name": "sandbox"},
+		},
+		{
+			name:               "NoEnvironmentName_NoLabel",
+			dimensions:         []Dimension{{Name: "service.name"}, {Name: "deployment.environment"}},
+			resourceAttributes: map[string]any{"service.name": "cart"},
+			want:               map[string]any{"service.name": "cart"},
+		},
+		{
+			name:               "NameWithNoFamily_OneLabel",
+			dimensions:         []Dimension{{Name: "host.name"}},
+			resourceAttributes: map[string]any{"host.name": "node-7", "host.id": "i-0f3"},
+			want:               map[string]any{"host.name": "node-7"},
+		},
+		{
+			name:               "IntegerValue_Text",
+			dimensions:         []Dimension{{Name: "service.instance.id"}},
+			resourceAttributes: map[string]any{"service.instance.id": 42},
+			want:               map[string]any{"service.instance.id": "42"},
+		},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			connector, err := newConnector(zaptest.NewLogger(t), connectortest.NewNopSettings(typ), &Config{Dimensions: testCase.dimensions, MetricsFlushInterval: time.Second})
+			require.NoError(t, err)
+			resourceAttributes := pcommon.NewMap()
+			require.NoError(t, resourceAttributes.FromRaw(testCase.resourceAttributes))
+
+			dimensions := connector.buildDimensionsMapFromResourceAttributes(resourceAttributes)
+
+			assert.Equal(t, testCase.want, dimensions.AsRaw())
+		})
 	}
 }
 
