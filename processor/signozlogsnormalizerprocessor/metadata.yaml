@@ -27,8 +27,7 @@ telemetry:
   metrics:
     signozlogsnormalizer.field.inferences:
       enabled: true
-      stability:
-        level: alpha
+      stability: alpha
       prefix: otelcol.
       description: Top level fields inferred, by target, the field read and where it was found.
       unit: "{field}"
@@ -40,8 +39,7 @@ telemetry:
 
     signozlogsnormalizer.message.flattenings:
       enabled: true
-      stability:
-        level: alpha
+      stability: alpha
       prefix: otelcol.
       description: Object messages lifted to the top level of the body.
       unit: "{message}"
@@ -52,8 +50,7 @@ telemetry:
 
     signozlogsnormalizer.message.nested_promotions:
       enabled: true
-      stability:
-        level: alpha
+      stability: alpha
       prefix: otelcol.
       description: Flattened messages whose own message field became the message.
       unit: "{message}"
@@ -64,8 +61,7 @@ telemetry:
 
     signozlogsnormalizer.message.promotions:
       enabled: true
-      stability:
-        level: alpha
+      stability: alpha
       prefix: otelcol.
       description: Messages promoted from a configured message field, by field.
       unit: "{message}"
@@ -77,8 +73,7 @@ telemetry:
 
     signozlogsnormalizer.message.stringifications:
       enabled: true
-      stability:
-        level: alpha
+      stability: alpha
       prefix: otelcol.
       description: Messages neither text nor an object, stringified on storage by the typed body_v2.message path.
       unit: "{message}"
@@ -89,8 +84,7 @@ telemetry:
 
     signozlogsnormalizer.records:
       enabled: true
-      stability:
-        level: alpha
+      stability: alpha
       prefix: otelcol.
       description: Log records normalized, by body type.
       unit: "{record}"

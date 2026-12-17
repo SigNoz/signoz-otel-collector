@@ -9,7 +9,6 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
 	"github.com/stretchr/testify/require"
-
 	"go.opentelemetry.io/collector/confmap"
 	"go.opentelemetry.io/collector/confmap/confmaptest"
 )
@@ -21,17 +20,37 @@ func TestMetricsBuilderConfig(t *testing.T) {
 	}{
 		{
 			name: "default",
-			want: DefaultMetricsBuilderConfig(),
+			want: NewDefaultMetricsBuilderConfig(),
 		},
 		{
 			name: "all_set",
 			want: MetricsBuilderConfig{
 				Metrics: MetricsConfig{
-					ClickhouseViewRefreshException:      MetricConfig{Enabled: true},
-					ClickhouseViewRefreshLastDuration:   MetricConfig{Enabled: true},
-					ClickhouseViewRefreshLastSuccessAge: MetricConfig{Enabled: true},
-					ClickhouseViewRefreshProgress:       MetricConfig{Enabled: true},
-					ClickhouseViewRefreshRetry:          MetricConfig{Enabled: true},
+					ClickhouseViewRefreshException: ClickhouseViewRefreshExceptionMetricConfig{
+						Enabled:             true,
+						AggregationStrategy: AggregationStrategyAvg,
+						EnabledAttributes:   []ClickhouseViewRefreshExceptionMetricAttributeKey{ClickhouseViewRefreshExceptionMetricAttributeKeyDatabase, ClickhouseViewRefreshExceptionMetricAttributeKeyView},
+					},
+					ClickhouseViewRefreshLastDuration: ClickhouseViewRefreshLastDurationMetricConfig{
+						Enabled:             true,
+						AggregationStrategy: AggregationStrategyAvg,
+						EnabledAttributes:   []ClickhouseViewRefreshLastDurationMetricAttributeKey{ClickhouseViewRefreshLastDurationMetricAttributeKeyDatabase, ClickhouseViewRefreshLastDurationMetricAttributeKeyView},
+					},
+					ClickhouseViewRefreshLastSuccessAge: ClickhouseViewRefreshLastSuccessAgeMetricConfig{
+						Enabled:             true,
+						AggregationStrategy: AggregationStrategyAvg,
+						EnabledAttributes:   []ClickhouseViewRefreshLastSuccessAgeMetricAttributeKey{ClickhouseViewRefreshLastSuccessAgeMetricAttributeKeyDatabase, ClickhouseViewRefreshLastSuccessAgeMetricAttributeKeyView},
+					},
+					ClickhouseViewRefreshProgress: ClickhouseViewRefreshProgressMetricConfig{
+						Enabled:             true,
+						AggregationStrategy: AggregationStrategyAvg,
+						EnabledAttributes:   []ClickhouseViewRefreshProgressMetricAttributeKey{ClickhouseViewRefreshProgressMetricAttributeKeyDatabase, ClickhouseViewRefreshProgressMetricAttributeKeyView},
+					},
+					ClickhouseViewRefreshRetry: ClickhouseViewRefreshRetryMetricConfig{
+						Enabled:             true,
+						AggregationStrategy: AggregationStrategyAvg,
+						EnabledAttributes:   []ClickhouseViewRefreshRetryMetricAttributeKey{ClickhouseViewRefreshRetryMetricAttributeKeyDatabase, ClickhouseViewRefreshRetryMetricAttributeKeyView},
+					},
 				},
 				ResourceAttributes: ResourceAttributesConfig{
 					ClickhouseHostname: ResourceAttributeConfig{Enabled: true},
@@ -42,11 +61,31 @@ func TestMetricsBuilderConfig(t *testing.T) {
 			name: "none_set",
 			want: MetricsBuilderConfig{
 				Metrics: MetricsConfig{
-					ClickhouseViewRefreshException:      MetricConfig{Enabled: false},
-					ClickhouseViewRefreshLastDuration:   MetricConfig{Enabled: false},
-					ClickhouseViewRefreshLastSuccessAge: MetricConfig{Enabled: false},
-					ClickhouseViewRefreshProgress:       MetricConfig{Enabled: false},
-					ClickhouseViewRefreshRetry:          MetricConfig{Enabled: false},
+					ClickhouseViewRefreshException: ClickhouseViewRefreshExceptionMetricConfig{
+						Enabled:             false,
+						AggregationStrategy: AggregationStrategyAvg,
+						EnabledAttributes:   []ClickhouseViewRefreshExceptionMetricAttributeKey{ClickhouseViewRefreshExceptionMetricAttributeKeyDatabase, ClickhouseViewRefreshExceptionMetricAttributeKeyView},
+					},
+					ClickhouseViewRefreshLastDuration: ClickhouseViewRefreshLastDurationMetricConfig{
+						Enabled:             false,
+						AggregationStrategy: AggregationStrategyAvg,
+						EnabledAttributes:   []ClickhouseViewRefreshLastDurationMetricAttributeKey{ClickhouseViewRefreshLastDurationMetricAttributeKeyDatabase, ClickhouseViewRefreshLastDurationMetricAttributeKeyView},
+					},
+					ClickhouseViewRefreshLastSuccessAge: ClickhouseViewRefreshLastSuccessAgeMetricConfig{
+						Enabled:             false,
+						AggregationStrategy: AggregationStrategyAvg,
+						EnabledAttributes:   []ClickhouseViewRefreshLastSuccessAgeMetricAttributeKey{ClickhouseViewRefreshLastSuccessAgeMetricAttributeKeyDatabase, ClickhouseViewRefreshLastSuccessAgeMetricAttributeKeyView},
+					},
+					ClickhouseViewRefreshProgress: ClickhouseViewRefreshProgressMetricConfig{
+						Enabled:             false,
+						AggregationStrategy: AggregationStrategyAvg,
+						EnabledAttributes:   []ClickhouseViewRefreshProgressMetricAttributeKey{ClickhouseViewRefreshProgressMetricAttributeKeyDatabase, ClickhouseViewRefreshProgressMetricAttributeKeyView},
+					},
+					ClickhouseViewRefreshRetry: ClickhouseViewRefreshRetryMetricConfig{
+						Enabled:             false,
+						AggregationStrategy: AggregationStrategyAvg,
+						EnabledAttributes:   []ClickhouseViewRefreshRetryMetricAttributeKey{ClickhouseViewRefreshRetryMetricAttributeKeyDatabase, ClickhouseViewRefreshRetryMetricAttributeKeyView},
+					},
 				},
 				ResourceAttributes: ResourceAttributesConfig{
 					ClickhouseHostname: ResourceAttributeConfig{Enabled: false},
@@ -57,10 +96,69 @@ func TestMetricsBuilderConfig(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			cfg := loadMetricsBuilderConfig(t, tt.name)
-			diff := cmp.Diff(tt.want, cfg, cmpopts.IgnoreUnexported(MetricConfig{}, ResourceAttributeConfig{}))
+			diff := cmp.Diff(tt.want, cfg, cmpopts.IgnoreUnexported(ClickhouseViewRefreshExceptionMetricConfig{}, ClickhouseViewRefreshLastDurationMetricConfig{}, ClickhouseViewRefreshLastSuccessAgeMetricConfig{}, ClickhouseViewRefreshProgressMetricConfig{}, ClickhouseViewRefreshRetryMetricConfig{}, ResourceAttributeConfig{}))
 			require.Emptyf(t, diff, "Config mismatch (-expected +actual):\n%s", diff)
 		})
 	}
+}
+func TestClickhouseViewRefreshExceptionMetricsConfig_Validate(t *testing.T) {
+	cfg := DefaultMetricsConfig().ClickhouseViewRefreshException
+	require.NoError(t, cfg.Validate())
+
+	cfg.EnabledAttributes = []ClickhouseViewRefreshExceptionMetricAttributeKey{"invalid"}
+	require.ErrorContains(t, cfg.Validate(), "metric clickhouse.view_refresh.exception doesn't have an attribute invalid, valid attributes: [database, view]")
+
+	cfg = DefaultMetricsConfig().ClickhouseViewRefreshException
+	cfg.AggregationStrategy = "invalid"
+	require.ErrorContains(t, cfg.Validate(), "invalid aggregation strategy")
+}
+
+func TestClickhouseViewRefreshLastDurationMetricsConfig_Validate(t *testing.T) {
+	cfg := DefaultMetricsConfig().ClickhouseViewRefreshLastDuration
+	require.NoError(t, cfg.Validate())
+
+	cfg.EnabledAttributes = []ClickhouseViewRefreshLastDurationMetricAttributeKey{"invalid"}
+	require.ErrorContains(t, cfg.Validate(), "metric clickhouse.view_refresh.last_duration doesn't have an attribute invalid, valid attributes: [database, view]")
+
+	cfg = DefaultMetricsConfig().ClickhouseViewRefreshLastDuration
+	cfg.AggregationStrategy = "invalid"
+	require.ErrorContains(t, cfg.Validate(), "invalid aggregation strategy")
+}
+
+func TestClickhouseViewRefreshLastSuccessAgeMetricsConfig_Validate(t *testing.T) {
+	cfg := DefaultMetricsConfig().ClickhouseViewRefreshLastSuccessAge
+	require.NoError(t, cfg.Validate())
+
+	cfg.EnabledAttributes = []ClickhouseViewRefreshLastSuccessAgeMetricAttributeKey{"invalid"}
+	require.ErrorContains(t, cfg.Validate(), "metric clickhouse.view_refresh.last_success_age doesn't have an attribute invalid, valid attributes: [database, view]")
+
+	cfg = DefaultMetricsConfig().ClickhouseViewRefreshLastSuccessAge
+	cfg.AggregationStrategy = "invalid"
+	require.ErrorContains(t, cfg.Validate(), "invalid aggregation strategy")
+}
+
+func TestClickhouseViewRefreshProgressMetricsConfig_Validate(t *testing.T) {
+	cfg := DefaultMetricsConfig().ClickhouseViewRefreshProgress
+	require.NoError(t, cfg.Validate())
+
+	cfg.EnabledAttributes = []ClickhouseViewRefreshProgressMetricAttributeKey{"invalid"}
+	require.ErrorContains(t, cfg.Validate(), "metric clickhouse.view_refresh.progress doesn't have an attribute invalid, valid attributes: [database, view]")
+
+	cfg = DefaultMetricsConfig().ClickhouseViewRefreshProgress
+	cfg.AggregationStrategy = "invalid"
+	require.ErrorContains(t, cfg.Validate(), "invalid aggregation strategy")
+}
+
+func TestClickhouseViewRefreshRetryMetricsConfig_Validate(t *testing.T) {
+	cfg := DefaultMetricsConfig().ClickhouseViewRefreshRetry
+	require.NoError(t, cfg.Validate())
+
+	cfg.EnabledAttributes = []ClickhouseViewRefreshRetryMetricAttributeKey{"invalid"}
+	require.ErrorContains(t, cfg.Validate(), "metric clickhouse.view_refresh.retry doesn't have an attribute invalid, valid attributes: [database, view]")
+
+	cfg = DefaultMetricsConfig().ClickhouseViewRefreshRetry
+	cfg.AggregationStrategy = "invalid"
+	require.ErrorContains(t, cfg.Validate(), "invalid aggregation strategy")
 }
 
 func loadMetricsBuilderConfig(t *testing.T, name string) MetricsBuilderConfig {
@@ -68,7 +166,7 @@ func loadMetricsBuilderConfig(t *testing.T, name string) MetricsBuilderConfig {
 	require.NoError(t, err)
 	sub, err := cm.Sub(name)
 	require.NoError(t, err)
-	cfg := DefaultMetricsBuilderConfig()
+	cfg := NewDefaultMetricsBuilderConfig()
 	require.NoError(t, sub.Unmarshal(&cfg, confmap.WithIgnoreUnused()))
 	return cfg
 }

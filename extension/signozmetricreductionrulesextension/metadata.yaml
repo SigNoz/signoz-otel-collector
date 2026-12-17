@@ -17,8 +17,7 @@ telemetry:
   metrics:
     signozmetricreductionrules.polls:
       enabled: true
-      stability:
-        level: alpha
+      stability: alpha
       prefix: otelcol.
       description: Polls of the rules table. A failed poll has error.type and keeps the last loaded rules.
       unit: "{poll}"
@@ -29,8 +28,7 @@ telemetry:
 
     signozmetricreductionrules.rule.count:
       enabled: true
-      stability:
-        level: alpha
+      stability: alpha
       prefix: otelcol.
       description: Active reduction rules after the last successful poll.
       unit: "{rule}"

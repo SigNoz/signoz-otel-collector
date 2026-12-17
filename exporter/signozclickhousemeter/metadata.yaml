@@ -1,5 +1,8 @@
 type: signozclickhousemeter
 
+sending_queue:
+  support: default
+
 status:
   class: exporter
   stability:

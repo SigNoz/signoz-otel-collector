@@ -1,4 +1,8 @@
 type: clickhousetraces
+
+sending_queue:
+  support: default
+
 status:
   class: exporter
   stability:
@@ -12,3 +16,4 @@ tests:
       top:
         - "go.opencensus.io/stats/view.(*worker).start"
         - "go.opencensus.io/metric/metricexport.(*IntervalReader).startInternal"
+        - "github.com/jellydator/ttlcache/v3.(*Cache[...]).Start"

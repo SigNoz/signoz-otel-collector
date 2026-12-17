@@ -61,13 +61,13 @@ func NewTelemetryBuilder(settings component.TelemetrySettings, options ...Teleme
 	var err, errs error
 	builder.ConnectorProducedItemsCount, err = builder.meter.Int64Counter(
 		"otelcol_connector.produced.items.count",
-		metric.WithDescription("Number of items produced from connector"),
+		metric.WithDescription("Number of items produced from connector [Alpha]"),
 		metric.WithUnit("1"),
 	)
 	errs = errors.Join(errs, err)
 	builder.ConnectorReceivedItemsCount, err = builder.meter.Int64Counter(
 		"otelcol_connector.received.items.count",
-		metric.WithDescription("Number of items received from the upstream pipeline"),
+		metric.WithDescription("Number of items received from the upstream pipeline [Alpha]"),
 		metric.WithUnit("1"),
 	)
 	errs = errors.Join(errs, err)
