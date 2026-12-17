@@ -76,6 +76,95 @@ func sanitizeJSON(v any, depth, arrayDepth int, limitDepth bool) any {
 	}
 }
 
+// SanitizeMap applies SanitizeJSON to m in place, but leaves floats outside the Int64 range as doubles:
+// their exponent form only exists in JSON text. NaN/Inf map entries are removed; NaN/Inf slice elements become empty values.
+func SanitizeMap(m pcommon.Map) {
+	sanitizeMap(m, 0)
+}
+
+// SanitizeValue is SanitizeMap for a single value. A NaN/Inf v becomes an empty value.
+func SanitizeValue(v pcommon.Value) {
+	sanitizeValue(v, 0, 0)
+}
+
+const linearDuplicateScanLimit = 32
+
+func sanitizeMap(m pcommon.Map, depth int) {
+	removeDuplicateKeys(m)
+	m.RemoveIf(func(_ string, v pcommon.Value) bool {
+		if v.Type() == pcommon.ValueTypeDouble && !IsValidFloat(v.Double()) {
+			return true
+		}
+		sanitizeValue(v, depth+1, 0)
+		return false
+	})
+}
+
+func removeDuplicateKeys(m pcommon.Map) {
+	if !hasDuplicateKeys(m) {
+		return
+	}
+	last := make(map[string]int, m.Len())
+	i := 0
+	for k := range m.All() {
+		last[k] = i
+		i++
+	}
+	i = 0
+	m.RemoveIf(func(k string, _ pcommon.Value) bool {
+		remove := last[k] != i
+		i++
+		return remove
+	})
+}
+
+func hasDuplicateKeys(m pcommon.Map) bool {
+	n := m.Len()
+	if n < 2 {
+		return false
+	}
+	if n <= linearDuplicateScanLimit {
+		for k, v := range m.All() {
+			if first, _ := m.Get(k); first != v {
+				return true
+			}
+		}
+		return false
+	}
+	seen := make(map[string]struct{}, n)
+	for k := range m.All() {
+		if _, ok := seen[k]; ok {
+			return true
+		}
+		seen[k] = struct{}{}
+	}
+	return false
+}
+
+func sanitizeValue(v pcommon.Value, depth, arrayDepth int) {
+	switch v.Type() {
+	case pcommon.ValueTypeDouble:
+		if !IsValidFloat(v.Double()) {
+			pcommon.NewValueEmpty().CopyTo(v)
+		}
+	case pcommon.ValueTypeMap:
+		if depth >= maxJSONDepth {
+			v.SetStr(jsonText(v.Map().AsRaw()))
+			return
+		}
+		sanitizeMap(v.Map(), depth)
+	case pcommon.ValueTypeSlice:
+		if depth >= maxJSONDepth || arrayDepth >= maxJSONArrayDepth {
+			v.SetStr(jsonText(v.Slice().AsRaw()))
+			return
+		}
+		s := v.Slice()
+		for i := 0; i < s.Len(); i++ {
+			sanitizeValue(s.At(i), depth+1, arrayDepth+1)
+		}
+	}
+}
+
 func jsonText(v any) string {
 	b, err := json.Marshal(sanitizeJSON(v, 0, 0, false))
 	if err != nil {

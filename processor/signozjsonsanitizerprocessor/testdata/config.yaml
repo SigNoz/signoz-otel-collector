@@ -1,0 +1,21 @@
+signozjsonsanitizer:
+signozjsonsanitizer/logs_body_only:
+  logs:
+    fields: [body]
+signozjsonsanitizer/traces_scope_only:
+  traces:
+    fields: [scope]
+signozjsonsanitizer/none:
+  logs:
+    fields: []
+  traces:
+    fields: []
+signozjsonsanitizer/logs_scope:
+  logs:
+    fields: [scope]
+signozjsonsanitizer/traces_body:
+  traces:
+    fields: [body]
+signozjsonsanitizer/unknown:
+  logs:
+    unknown_key: true
