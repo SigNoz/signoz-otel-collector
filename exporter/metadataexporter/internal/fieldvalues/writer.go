@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
-	"go.opentelemetry.io/collector/component"
 	"go.opentelemetry.io/collector/pdata/plog"
 	"go.opentelemetry.io/collector/pdata/ptrace"
 	"go.opentelemetry.io/collector/pipeline"
@@ -29,10 +28,9 @@ const (
 
 // Settings are what the metadata exporter gives the writer.
 type Settings struct {
-	Signal    pipeline.Signal
-	Conn      driver.Conn
-	Logger    *zap.Logger
-	Telemetry component.TelemetrySettings
+	Signal pipeline.Signal
+	Conn   driver.Conn
+	Logger *zap.Logger
 	// BodyJSON enables the keys of JSON log bodies, or is nil.
 	BodyJSON *BodyJSONLimits
 }
@@ -43,7 +41,6 @@ type Writer struct {
 	logger   *zap.Logger
 	rows     rowWriter
 	bodyJSON *BodyJSONLimits
-	tel      *telemetry
 	now      func() time.Time
 
 	mu   sync.Mutex
@@ -58,26 +55,20 @@ type Writer struct {
 	wg          sync.WaitGroup
 
 	// lastWarn limits the warnings of failed inserts to one per warnInterval,
-	// so a missing table cannot flood the log. Telemetry counts every failure.
+	// so a missing table cannot flood the log.
 	lastWarn atomic.Int64
 }
 
-func New(cfg Config, set Settings) (*Writer, error) {
-	tel, err := newTelemetry(set.Telemetry, set.Signal.String())
-	if err != nil {
-		return nil, err
-	}
-	rows := &clickhouseWriter{conn: set.Conn, signal: set.Signal.String(), asyncTimeout: cfg.AsyncInsertBusyTimeout}
-	return newWriter(set, rows, tel), nil
+func New(cfg Config, set Settings) *Writer {
+	return newWriter(set, &clickhouseWriter{conn: set.Conn, signal: set.Signal.String(), asyncTimeout: cfg.AsyncInsertBusyTimeout})
 }
 
-func newWriter(set Settings, rows rowWriter, tel *telemetry) *Writer {
+func newWriter(set Settings, rows rowWriter) *Writer {
 	return &Writer{
 		signal:   set.Signal,
 		logger:   set.Logger,
 		rows:     rows,
 		bodyJSON: set.BodyJSON,
-		tel:      tel,
 		now:      time.Now,
 		keys:     newFieldKeys(),
 		keysNow:  make(chan struct{}, 1),
@@ -102,7 +93,6 @@ func (w *Writer) Shutdown() {
 		}
 	})
 	w.wg.Wait()
-	w.tel.builder.Shutdown()
 }
 
 // keysLoop inserts the keys that wait: at each interval, when many wait, and
@@ -138,25 +128,19 @@ func (w *Writer) flushKeys(ctx context.Context, timeout time.Duration) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	if notQueued > 0 {
-		w.tel.builder.MetadataexporterFieldKeyNotQueued.Add(ctx, int64(notQueued), w.tel.attrs)
+		w.warn("the list of field keys that wait for an insert is full", zap.Int("keys_not_queued", notQueued))
 	}
 	for len(keys) > 0 {
 		n := min(len(keys), keysInsertRows)
 		if err := w.rows.writeKeys(ctx, keys[:n], now); err != nil {
-			w.tel.builder.MetadataexporterFieldKeyInsertErrors.Add(ctx, 1, w.tel.attrs)
 			w.warn("failed to insert field keys", zap.Int("keys", len(keys)), zap.Error(err))
 			break
 		}
-		w.tel.builder.MetadataexporterFieldKeyWrites.Add(ctx, int64(n), w.tel.attrs)
 		w.mu.Lock()
 		w.keys.confirm(ids[:n], day)
 		w.mu.Unlock()
 		ids, keys = ids[n:], keys[n:]
 	}
-	w.mu.Lock()
-	w.tel.keysKnown.Store(int64(len(w.keys.known)))
-	w.tel.keysPending.Store(int64(len(w.keys.pending)))
-	w.mu.Unlock()
 }
 
 func utcDay(t time.Time) uint64 {

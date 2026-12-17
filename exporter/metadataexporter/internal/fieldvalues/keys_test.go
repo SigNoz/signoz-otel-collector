@@ -11,7 +11,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.opentelemetry.io/collector/component/componenttest"
 	"go.opentelemetry.io/collector/pdata/pcommon"
 	"go.opentelemetry.io/collector/pdata/plog"
 	"go.opentelemetry.io/collector/pdata/ptrace"
@@ -58,10 +57,8 @@ func (w *fakeWriter) takeKeys(e *Writer) []string {
 func newTestWriter(t *testing.T, set Settings) (*Writer, *fakeWriter) {
 	t.Helper()
 	set.Logger = zap.NewNop()
-	tel, err := newTelemetry(componenttest.NewNopTelemetrySettings(), set.Signal.String())
-	require.NoError(t, err)
 	rows := &fakeWriter{}
-	e := newWriter(set, rows, tel)
+	e := newWriter(set, rows)
 	t.Cleanup(e.Shutdown)
 	return e, rows
 }

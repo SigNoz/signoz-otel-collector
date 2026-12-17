@@ -239,7 +239,7 @@ func newMetadataExporter(ctx context.Context, cfg Config, set exporter.Settings,
 	}
 
 	if cfg.Enabled && cfg.FieldValues.Enabled && signal != pipeline.SignalMetrics {
-		settings := fieldvalues.Settings{Signal: signal, Conn: conn, Logger: set.Logger, Telemetry: set.TelemetrySettings}
+		settings := fieldvalues.Settings{Signal: signal, Conn: conn, Logger: set.Logger}
 		// Body keys follow the JSON config, so they are written only where
 		// the JSON writer runs.
 		if signal == pipeline.SignalLogs && cfg.JSON.Enabled {
@@ -249,10 +249,7 @@ func newMetadataExporter(ctx context.Context, cfg Config, set exporter.Settings,
 				MaxKeysAtLevel:          *cfg.JSON.MaxKeysAtLevel,
 			}
 		}
-		e.fieldKeys, err = fieldvalues.New(cfg.FieldValues, settings)
-		if err != nil {
-			return nil, errors.Wrap(err, "failed to create field keys writer")
-		}
+		e.fieldKeys = fieldvalues.New(cfg.FieldValues, settings)
 	}
 
 	return e, nil

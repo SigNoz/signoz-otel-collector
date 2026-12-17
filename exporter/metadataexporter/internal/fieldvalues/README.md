@@ -136,19 +136,7 @@ wait, and once more when the collector stops.
 - **The memory is bounded.** The writer remembers about one million written
   keys; past that, a key is written again in each flush in which it is seen.
   About four million keys can wait for an insert. A key that finds the list
-  full is counted and waits for its next record.
+  full waits for its next record, and the writer logs a warning.
 - **The last flush at the stop of the collector has 5 seconds.**
 - **A key is identified by a 64-bit hash** of its field context, name and
   data type. Two keys with the same hash would be written as one.
-
-## Telemetry
-
-`metadata.yaml` of the exporter declares the metrics. All have the attribute
-`signal`.
-
-| Metric | Meaning |
-|---|---|
-| `otelcol.metadataexporter.field_key.writes` | Rows written to `field_keys_v2` |
-| `otelcol.metadataexporter.field_key.insert.errors` | Failed inserts of keys |
-| `otelcol.metadataexporter.field_key.not_queued` | Keys seen while the list of waiting keys was full |
-| `otelcol.metadataexporter.field_key.count` | Keys in memory, by `state`: `written` and `waiting` |
