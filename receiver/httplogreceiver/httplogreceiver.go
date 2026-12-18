@@ -7,7 +7,6 @@ import (
 	"io"
 	"net/http"
 	"sync"
-	"time"
 
 	"github.com/SigNoz/signoz-otel-collector/receiver/httplogreceiver/bodyparser"
 	"github.com/SigNoz/signoz-otel-collector/receiver/httplogreceiver/internal/metadata"
@@ -15,7 +14,6 @@ import (
 	"go.opentelemetry.io/collector/component"
 	"go.opentelemetry.io/collector/component/componentstatus"
 	"go.opentelemetry.io/collector/config/confighttp"
-	"go.opentelemetry.io/collector/config/confignet"
 	"go.opentelemetry.io/collector/consumer"
 	"go.opentelemetry.io/collector/receiver"
 	"go.opentelemetry.io/collector/receiver/receiverhelper"
@@ -24,8 +22,6 @@ import (
 const (
 	// Default endpoints to bind to.
 	defaultEndpoint = ":54321"
-
-	defaultServerTimeout = 20 * time.Second
 )
 
 // NewFactory creates a factory for httplogreceiver
@@ -35,14 +31,12 @@ func NewFactory() receiver.Factory {
 
 // CreateDefaultConfig creates a config with type and version
 func createDefaultConfig() component.Config {
+	serverConfig := confighttp.NewDefaultServerConfig()
+	serverConfig.NetAddr.Endpoint = defaultEndpoint
+
 	return &Config{
-		ServerConfig: confighttp.ServerConfig{
-			NetAddr: confignet.AddrConfig{
-				Endpoint:  defaultEndpoint,
-				Transport: "tcp",
-			},
-		},
-		Source: "",
+		ServerConfig: serverConfig,
+		Source:       "",
 	}
 }
 
@@ -139,11 +133,6 @@ func (r *httplogreceiver) Start(ctx context.Context, host component.Host) error 
 	if err != nil {
 		return err
 	}
-
-	// TODO: Evaluate what properties should be configurable, for now
-	//		set some hard-coded values.
-	r.server.ReadHeaderTimeout = defaultServerTimeout
-	r.server.WriteTimeout = defaultServerTimeout
 
 	r.shutdownWG.Add(1)
 	go func() {
