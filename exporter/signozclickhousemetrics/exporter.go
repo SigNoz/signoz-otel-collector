@@ -1287,7 +1287,7 @@ func (c *clickhouseMetricsExporter) collectUsageForSample(s *sample) bool {
 	if strings.HasPrefix(s.metricName, "signoz") || strings.HasPrefix(s.metricName, "otelcol") {
 		return false
 	}
-	if s.reducedFingerprint != 0 || c.ruleFor(s.metricName) != nil {
+	if s.reducedFingerprint != 0 {
 		return false
 	}
 	return true

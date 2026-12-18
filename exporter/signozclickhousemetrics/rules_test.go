@@ -417,8 +417,11 @@ func Test_reductionRoutedMatchesMeter(t *testing.T) {
 
 	batch := exp.prepareBatch(context.Background(), metrics)
 
-	var samples, reduced int
+	var samples, reduced, usage int
 	for _, sample := range batch.samples {
+		if exp.collectUsageForSample(&sample) {
+			usage++
+		}
 		if strings.HasPrefix(sample.metricName, "signoz") || strings.HasPrefix(sample.metricName, "otelcol") {
 			continue
 		}
@@ -451,6 +454,7 @@ func Test_reductionRoutedMatchesMeter(t *testing.T) {
 	assert.Equal(t, 13, routed)
 	assert.Equal(t, count, samples)
 	assert.Equal(t, routed, reduced)
+	assert.Equal(t, count-routed, usage)
 }
 
 func Test_collectUsageForSample(t *testing.T) {
@@ -468,8 +472,8 @@ func Test_collectUsageForSample(t *testing.T) {
 	// reduced
 	assert.False(t, exp.collectUsageForSample(&sample{metricName: "anything", reducedFingerprint: 42}))
 
-	// ruled metric is skipped
-	assert.False(t, exp.collectUsageForSample(&sample{metricName: "http.server.duration0.bucket"}))
+	// ruled metric before the rule applies is stored raw, so it is counted
+	assert.True(t, exp.collectUsageForSample(&sample{metricName: "http.server.duration0.bucket"}))
 
 	disabledExp, err := NewClickHouseExporter(
 		WithLogger(zap.NewNop()),
