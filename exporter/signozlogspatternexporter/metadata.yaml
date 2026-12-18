@@ -1,0 +1,85 @@
+type: signozlogspatternexporter
+github_project: SigNoz/signoz-otel-collector
+
+status:
+  class: exporter
+  stability:
+    development: [logs]
+
+tests:
+  skip_lifecycle: true
+
+attributes:
+  change_kind:
+    name_override: kind
+    description: "new: a pattern was created. widened: a pattern's template gained a wildcard and its ID changed."
+    type: string
+    enum: [new, widened]
+  row_kind:
+    name_override: kind
+    description: Table the row goes to.
+    type: string
+    enum: [mapping, template, evolution]
+  row_result:
+    name_override: result
+    description: "written: inserted. failed: insert failed; mappings are retried by the caller, templates and evolutions with the next batch."
+    type: string
+    enum: [written, failed]
+
+telemetry:
+  metrics:
+    signozlogspatternexporter.flush.duration:
+      enabled: true
+      stability: alpha
+      prefix: otelcol.
+      description: Time to write one batch's rows to ClickHouse.
+      unit: s
+      histogram:
+        value_type: double
+        bucket_boundaries: [0.01, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30]
+
+    signozlogspatternexporter.lines:
+      enabled: true
+      stability: alpha
+      prefix: otelcol.
+      description: Lines mined. A retried line counts once per attempt.
+      unit: "{line}"
+      sum:
+        value_type: int
+        monotonic: true
+        async: true
+
+    signozlogspatternexporter.pattern.changes:
+      enabled: true
+      stability: alpha
+      prefix: otelcol.
+      description: Patterns created or widened.
+      unit: "{change}"
+      sum:
+        value_type: int
+        monotonic: true
+        async: true
+      attributes: [change_kind]
+
+    signozlogspatternexporter.pattern.count:
+      enabled: true
+      stability: alpha
+      prefix: otelcol.
+      description: Patterns in this collector's tree.
+      unit: "{pattern}"
+      sum:
+        value_type: int
+        monotonic: false
+        async: true
+
+    signozlogspatternexporter.rows:
+      enabled: true
+      stability: alpha
+      prefix: otelcol.
+      description: Rows given to an insert, by outcome. A retried row counts once per attempt.
+      unit: "{row}"
+      sum:
+        value_type: int
+        monotonic: true
+        async: true
+      attributes: [row_kind, row_result]
