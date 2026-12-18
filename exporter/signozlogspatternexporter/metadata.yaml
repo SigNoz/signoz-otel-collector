@@ -22,7 +22,7 @@ attributes:
     enum: [mapping, template, evolution]
   row_result:
     name_override: result
-    description: "written: inserted. failed: insert failed; mappings are retried by the caller, templates and evolutions with the next batch."
+    description: "written: inserted. failed: insert failed; mappings are retried by the caller; templates and evolutions are retried here, then dropped."
     type: string
     enum: [written, failed]
 

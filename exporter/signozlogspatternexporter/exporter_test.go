@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -193,10 +192,16 @@ func TestPush_InsertFails(t *testing.T) {
 			wantFailed:   [kindCount]int64{2, 0, 0},
 		},
 		{
-			name:          "TemplateInsertFails_NoError_TemplateWrittenWithNextBatch",
+			name:          "TemplateInsertFailsOnce_Retried",
 			failTemplates: 1,
 			wantMappings:  map[string]string{"up-1": "queue drained", "up-2": "queue drained"},
 			wantWritten:   [kindCount]int64{2, 1, 0},
+		},
+		{
+			name:          "TemplateInsertKeepsFailing_NoError_Dropped",
+			failTemplates: insertRetries + 1,
+			wantMappings:  map[string]string{"up-1": "", "up-2": ""},
+			wantWritten:   [kindCount]int64{2, 0, 0},
 			wantFailed:    [kindCount]int64{0, 1, 0},
 		},
 	}
@@ -223,38 +228,6 @@ func TestPush_InsertFails(t *testing.T) {
 			metadatatest.AssertEqualSignozlogspatternexporterRows(t, tt, rowPoints(testCase.wantWritten, testCase.wantFailed), metricdatatest.IgnoreTimestamp())
 		})
 	}
-}
-
-// A widening written by another consumer while a failed evolution insert
-// was in flight wins over the failed row when it is put back.
-func TestWritePending_FailedEvolution_PutBackWithCurrentTarget(t *testing.T) {
-	ctx := context.Background()
-	st := &failOnceEvolutionStore{}
-	e, err := newExporter(createDefaultConfig(), componenttest.NewNopTelemetrySettings(), st)
-	require.NoError(t, err)
-	e.link(1, 2)
-	st.during = func() {
-		e.mu.Lock()
-		e.link(2, 3)
-		clear(e.changes)
-		e.mu.Unlock()
-	}
-	e.writePending(ctx, time.Unix(100, 0))
-	assert.Equal(t, map[uint64]uint64{1: 3}, e.changes)
-}
-
-type failOnceEvolutionStore struct {
-	fakeStore
-	during func()
-}
-
-func (s *failOnceEvolutionStore) insertEvolutions(ctx context.Context, rows []evolutionRow) error {
-	if s.during == nil {
-		return s.fakeStore.insertEvolutions(ctx, rows)
-	}
-	s.during()
-	s.during = nil
-	return errors.New("clickhouse unavailable")
 }
 
 // Every evolution points at a pattern nothing else points away from, so a

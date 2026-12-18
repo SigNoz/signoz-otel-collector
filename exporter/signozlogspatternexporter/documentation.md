@@ -57,4 +57,4 @@ Rows given to an insert, by outcome. A retried row counts once per attempt.
 | Name | Description | Values | Semantic Convention |
 | ---- | ----------- | ------ | ------------------- |
 | kind | Table the row goes to. | Str: ``mapping``, ``template``, ``evolution`` | - |
-| result | written: inserted. failed: insert failed; mappings are retried by the caller, templates and evolutions with the next batch. | Str: ``written``, ``failed`` | - |
+| result | written: inserted. failed: insert failed; mappings are retried by the caller; templates and evolutions are retried here, then dropped. | Str: ``written``, ``failed`` | - |

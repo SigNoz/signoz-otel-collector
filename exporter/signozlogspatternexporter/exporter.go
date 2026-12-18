@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/SigNoz/baseplate.go/drain3miner"
+	"github.com/cenkalti/backoff/v4"
 	"go.opentelemetry.io/collector/component"
 	"go.opentelemetry.io/collector/pdata/plog"
 
@@ -16,6 +17,10 @@ import (
 
 // windowSeconds versions evolution rows: a later row for the same old ID wins.
 const windowSeconds = 10
+
+// insertRetries is how often a failed template or evolution insert is retried
+// before its rows are dropped.
+const insertRetries = 3
 
 type templateKey struct {
 	bucket uint64
@@ -39,7 +44,7 @@ type logsExporter struct {
 	mu      sync.Mutex
 	forward map[uint64]uint64
 	reverse map[uint64][]uint64
-	// changes and templates wait here until an insert writes them.
+	// changes and templates wait here for the next insert.
 	changes    map[uint64]uint64
 	templates  map[templateKey]string
 	lastBucket uint64
@@ -87,7 +92,8 @@ func (e *logsExporter) shutdown(ctx context.Context) error {
 }
 
 // push returns an error only when mappings fail, so the caller's retry mines
-// the logs again. Templates and evolutions that fail wait for the next push.
+// the logs again. Templates and evolutions that still fail after
+// insertRetries retries are dropped.
 func (e *logsExporter) push(ctx context.Context, ld plog.Logs) error {
 	now := time.Now()
 	var mappings []mappingRow
@@ -153,9 +159,7 @@ func (e *logsExporter) mine(lr plog.LogRecord, fp string, now time.Time, late ma
 	return mappingRow{bucket: b, patternID: pat.ID, fingerprint: fp, ts: ts, logID: id}, true
 }
 
-// writePending writes the waiting templates and evolutions, and puts back
-// what fails. A failed evolution is put back with its current target, which
-// a later link may have moved.
+// writePending writes the waiting templates and evolutions.
 func (e *logsExporter) writePending(ctx context.Context, now time.Time) {
 	e.mu.Lock()
 	templates, changes := e.templates, e.changes
@@ -171,27 +175,15 @@ func (e *logsExporter) writePending(ctx context.Context, now time.Time) {
 	for from, to := range changes {
 		eRows = append(eRows, evolutionRow{from: from, to: to, window: window})
 	}
-	tErr := e.store.insertTemplates(ctx, tRows)
-	eErr := e.store.insertEvolutions(ctx, eRows)
+	tErr := retry(ctx, func() error { return e.store.insertTemplates(ctx, tRows) })
+	eErr := retry(ctx, func() error { return e.store.insertEvolutions(ctx, eRows) })
 	e.count(kindTemplate, len(tRows), tErr)
 	e.count(kindEvolution, len(eRows), eErr)
-	if tErr == nil && eErr == nil {
-		return
-	}
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if tErr != nil {
-		for k, t := range templates {
-			if _, ok := e.templates[k]; !ok {
-				e.templates[k] = t
-			}
-		}
-	}
-	if eErr != nil {
-		for from := range changes {
-			e.changes[from] = e.forward[from]
-		}
-	}
+}
+
+func retry(ctx context.Context, insert func() error) error {
+	b := backoff.WithContext(backoff.WithMaxRetries(backoff.NewExponentialBackOff(), insertRetries), ctx)
+	return backoff.Retry(insert, b)
 }
 
 func (e *logsExporter) count(kind, n int, err error) {

@@ -5,7 +5,7 @@ Mines log bodies into Drain3 patterns (`github.com/SigNoz/baseplate.go/drain3min
 | Component | Type | Role |
 |---|---|---|
 | `signozforward` (SigNoz/signoz-otel-collector#1046) | connector (logs → logs) | Forwards each batch unchanged to the next pipeline with an exporter's `sending_queue`, `timeout` and `retry_on_failure` (same defaults), so the logs pipeline only enqueues. Batches that don't fit are dropped (`otelcol_exporter_enqueue_failed_log_records`); it never fails the logs pipeline. Not specific to patterns. |
-| `signozlogspatternexporter` | exporter | Mines each log's `body_v2.message` (the body, or its `message` key when the body is a map) into this collector's tree and writes a mapping per log, a template per new or wider pattern, and an evolution (old → new ID) when a pattern widens. Has no queue of its own: a failed mapping insert returns an error, so the connector retries the batch; failed templates and evolutions are written with the next batch. |
+| `signozlogspatternexporter` | exporter | Mines each log's `body_v2.message` (the body, or its `message` key when the body is a map) into this collector's tree and writes a mapping per log, a template per new or wider pattern, and an evolution (old → new ID) when a pattern widens. Has no queue of its own: a failed mapping insert returns an error, so the connector retries the batch; a failed template or evolution insert is retried 3 times, then its rows are dropped. |
 
 - **Log ID:** set by `signozidgenerator` as `signoz.__internal__.log_id`, the same ID the logs exporter stores. Logs without it get no mapping.
 - **Resource fingerprint:** computed as the logs exporter computes `resource_fingerprint`.
