@@ -2,6 +2,7 @@ package signozforwardconnector
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"time"
 
@@ -61,13 +62,26 @@ func TestConsumeLogs(t *testing.T) {
 			c, err := createLogsToLogs(ctx, connectortest.NewNopSettings(NewFactory().Type()), cfg, sink)
 			require.NoError(t, err)
 			require.NoError(t, c.Start(ctx, componenttest.NewNopHost()))
+			var release sync.Once
+			t.Cleanup(func() { release.Do(func() { close(sink.release) }) })
 
-			assert.NoError(t, c.ConsumeLogs(ctx, testCase.batches[0]))
-			<-sink.entered
+			first := make(chan error, 1)
+			go func() { first <- c.ConsumeLogs(ctx, testCase.batches[0]) }()
+			select {
+			case err := <-first:
+				assert.NoError(t, err)
+			case <-time.After(5 * time.Second):
+				require.FailNow(t, "ConsumeLogs waited for the next consumer")
+			}
+			select {
+			case <-sink.entered:
+			case <-time.After(5 * time.Second):
+				require.FailNow(t, "first batch never reached the next consumer")
+			}
 			for _, b := range testCase.batches[1:] {
 				assert.NoError(t, c.ConsumeLogs(ctx, b))
 			}
-			close(sink.release)
+			release.Do(func() { close(sink.release) })
 			require.NoError(t, c.Shutdown(ctx))
 			assert.Eventually(t, func() bool { return sink.LogRecordCount() == testCase.wantLines }, 5*time.Second, 10*time.Millisecond)
 		})
