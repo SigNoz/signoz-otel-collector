@@ -85,7 +85,7 @@ The names a program can read are the columns of the traces and logs tables, decl
 
 An integer `value` is read as int64 and a float as float64.
 
-A program that fails on a span or log record, or a `value` that does not return a number, skips it for that definition and logs the error.
+A program that fails on a span or log record, or a `value` that does not return a number, skips it for that definition. Each batch logs one warning per such definition, with the number skipped and the first error.
 
 ## Metrics produced
 

@@ -34,6 +34,10 @@ type aggregator struct {
 	// fingerprintBuffer is reused by every buildFingerprint call, so that
 	// looking up a resource or a data point allocates nothing.
 	fingerprintBuffer []byte
+
+	// definitionToSkippedSpansOrLogs has every definition whose program
+	// failed on a span or log record.
+	definitionToSkippedSpansOrLogs map[*compiledDefinition]*skippedSpansOrLogs
 }
 
 // producedResource is a resource in the metrics the aggregator produces.
@@ -50,6 +54,13 @@ type producedMetric struct {
 	pointFingerprintToDataPointIndex map[string]int
 }
 
+// skippedSpansOrLogs is the spans or log records a definition skipped because
+// one of its programs failed on them.
+type skippedSpansOrLogs struct {
+	count      int
+	firstError error
+}
+
 func newAggregator(definitions []compiledDefinition, collectorIDAttribute attribute.KeyValue, logger *zap.Logger) *aggregator {
 	return &aggregator{
 		definitions:                           definitions,
@@ -58,6 +69,7 @@ func newAggregator(definitions []compiledDefinition, collectorIDAttribute attrib
 		metrics:                               pmetric.NewMetrics(),
 		timestamp:                             pcommon.NewTimestampFromTime(time.Now()),
 		resourceFingerprintToProducedResource: map[string]*producedResource{},
+		definitionToSkippedSpansOrLogs:        map[*compiledDefinition]*skippedSpansOrLogs{},
 	}
 }
 
@@ -73,7 +85,7 @@ func (a *aggregator) aggregateOneIntoMetrics(env any, spanOrLogAttributes, spanO
 
 		matched, err := definition.condition.Match(env)
 		if err != nil {
-			a.logger.Error("failed to evaluate condition, skipping", zap.String("name", definition.identity.name), zap.Error(err))
+			a.countSkippedSpanOrLog(definition, err)
 			continue
 		}
 		if !matched {
@@ -82,11 +94,33 @@ func (a *aggregator) aggregateOneIntoMetrics(env any, spanOrLogAttributes, spanO
 
 		value, err := definition.value.Eval(env)
 		if err != nil {
-			a.logger.Error("failed to evaluate value, skipping", zap.String("name", definition.identity.name), zap.Error(err))
+			a.countSkippedSpanOrLog(definition, err)
 			continue
 		}
 
 		a.addValueToMetricDataPoint(definition, spanOrLogAttributes, spanOrLogResourceAttributes, value)
+	}
+}
+
+func (a *aggregator) countSkippedSpanOrLog(definition *compiledDefinition, programError error) {
+	skipped, ok := a.definitionToSkippedSpansOrLogs[definition]
+	if !ok {
+		skipped = &skippedSpansOrLogs{firstError: programError}
+		a.definitionToSkippedSpansOrLogs[definition] = skipped
+	}
+	skipped.count++
+}
+
+// logSkippedSpansOrLogs logs once per definition, however many spans or log
+// records it skipped.
+func (a *aggregator) logSkippedSpansOrLogs() {
+	for definition, skipped := range a.definitionToSkippedSpansOrLogs {
+		a.logger.Warn(
+			"program failed, skipped spans or log records",
+			zap.String("name", definition.identity.name),
+			zap.Int("skipped", skipped.count),
+			zap.NamedError("first_error", skipped.firstError),
+		)
 	}
 }
 

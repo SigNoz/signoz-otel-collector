@@ -4,7 +4,6 @@
 package config
 
 import (
-	"fmt"
 	"path/filepath"
 	"testing"
 
@@ -34,72 +33,72 @@ func TestConfig(t *testing.T) {
 			name:  "WithoutName",
 			entry: "without_name",
 			errorMsgs: []string{
-				formatValidationError(t, "spans", "missing required metric name"),
-				formatValidationError(t, "logs", "missing required metric name"),
+				`failed to validate spans[0] "": missing required metric name`,
+				`failed to validate logs[0] "": missing required metric name`,
 			},
 		},
 		{
 			name:  "AttributeWithoutKey",
 			entry: "no_key_attributes",
 			errorMsgs: []string{
-				formatValidationError(t, "spans", "attributes validation failed: attribute key missing"),
-				formatValidationError(t, "logs", "attributes validation failed: attribute key missing"),
+				`failed to validate spans[0] "span.sum": attributes validation failed: attribute key missing`,
+				`failed to validate logs[0] "log.sum": attributes validation failed: attribute key missing`,
 			},
 		},
 		{
 			name:  "DuplicateAttributes",
 			entry: "duplicate_attributes",
 			errorMsgs: []string{
-				formatValidationError(t, "spans", "attributes validation failed: duplicate key found in attributes config: key.1"),
-				formatValidationError(t, "logs", "attributes validation failed: duplicate key found in attributes config: key.1"),
+				`failed to validate spans[0] "span.sum": attributes validation failed: duplicate key found in attributes config: key.1`,
+				`failed to validate logs[0] "log.sum": attributes validation failed: duplicate key found in attributes config: key.1`,
 			},
 		},
 		{
 			name:  "HistogramWithoutValue",
 			entry: "invalid_histogram",
 			errorMsgs: []string{
-				formatValidationError(t, "spans", "histogram validation failed: value program is required"),
-				formatValidationError(t, "logs", "histogram validation failed: value program is required"),
+				`failed to validate spans[0] "span.histogram": histogram validation failed: value program is required`,
+				`failed to validate logs[0] "log.histogram": histogram validation failed: value program is required`,
 			},
 		},
 		{
 			name:  "SumWithoutValue",
 			entry: "invalid_sum",
 			errorMsgs: []string{
-				formatValidationError(t, "spans", "sum validation failed: value program is required"),
-				formatValidationError(t, "logs", "sum validation failed: value program is required"),
+				`failed to validate spans[0] "span.sum": sum validation failed: value program is required`,
+				`failed to validate logs[0] "log.sum": sum validation failed: value program is required`,
 			},
 		},
 		{
 			name:  "MultipleMetrics",
 			entry: "multiple_metric",
 			errorMsgs: []string{
-				formatValidationError(t, "spans", "exactly one of the metrics must be defined, 2 found"),
-				formatValidationError(t, "logs", "exactly one of the metrics must be defined, 2 found"),
+				`failed to validate spans[0] "span.sum": exactly one of the metrics must be defined, 2 found`,
+				`failed to validate logs[0] "log.sum": exactly one of the metrics must be defined, 2 found`,
 			},
 		},
 		{
 			name:  "ValueProgram_UnknownFunction",
 			entry: "invalid_value_program",
 			errorMsgs: []string{
-				formatValidationError(t, "spans", "sum validation failed: failed to compile value program"),
-				formatValidationError(t, "logs", "sum validation failed: failed to compile value program"),
+				`failed to validate spans[0] "span.sum": sum validation failed: failed to compile value program`,
+				`failed to validate logs[0] "log.sum": sum validation failed: failed to compile value program`,
 			},
 		},
 		{
 			name:  "Condition_UnknownName",
 			entry: "invalid_condition",
 			errorMsgs: []string{
-				formatValidationError(t, "spans", "failed to compile condition"),
-				formatValidationError(t, "logs", "failed to compile condition"),
+				`failed to validate spans[0] "span.sum": failed to compile condition`,
+				`failed to validate logs[0] "log.sum": failed to compile condition`,
 			},
 		},
 		{
 			name:  "FieldOfOtherSignal",
 			entry: "other_signal_fields",
 			errorMsgs: []string{
-				formatValidationError(t, "spans", "failed to compile condition"),
-				formatValidationError(t, "logs", "sum validation failed: failed to compile value program"),
+				`failed to validate spans[0] "span.sum": failed to compile condition`,
+				`failed to validate logs[0] "log.sum": sum validation failed: failed to compile value program`,
 			},
 		},
 		{
@@ -172,16 +171,5 @@ func TestConfig(t *testing.T) {
 			assert.NoError(t, err)
 			assert.Equal(t, testCase.expected, cfg)
 		})
-	}
-}
-
-func formatValidationError(t *testing.T, signal, errMsg string) string {
-	t.Helper()
-
-	switch signal {
-	case "spans", "logs":
-		return fmt.Sprintf("failed to validate %s configuration: %s", signal, errMsg)
-	default:
-		panic("unhandled signal type")
 	}
 }

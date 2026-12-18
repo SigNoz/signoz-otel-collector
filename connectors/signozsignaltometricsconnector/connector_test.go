@@ -107,26 +107,23 @@ func TestConnectorWithLogs(t *testing.T) {
 
 func TestConnectorRunTimeError(t *testing.T) {
 	testCases := []struct {
-		name        string
-		definition  config.MetricDefinition
-		expectedLog string
+		name       string
+		definition config.MetricDefinition
 	}{
 		{
-			name: "ValueFails_SkipsSpan",
+			name: "ValueFails_SkipsSpans_LogsOnce",
 			definition: config.MetricDefinition{
 				Name: "retry.count.sum",
 				Sum:  configoptional.Some(config.Sum{Value: "float(attributes['retry.count'])"}),
 			},
-			expectedLog: "failed to evaluate value, skipping",
 		},
 		{
-			name: "ConditionFails_SkipsSpan",
+			name: "ConditionFails_SkipsSpans_LogsOnce",
 			definition: config.MetricDefinition{
 				Name:      "retried.retry.count.sum",
 				Condition: "float(attributes['retry.count']) > 1",
 				Sum:       configoptional.Some(config.Sum{Value: "float(attributes['retry.count'])"}),
 			},
-			expectedLog: "failed to evaluate condition, skipping",
 		},
 	}
 
@@ -142,12 +139,19 @@ func TestConnectorRunTimeError(t *testing.T) {
 			traces := ptrace.NewTraces()
 			spans := traces.ResourceSpans().AppendEmpty().ScopeSpans().AppendEmpty().Spans()
 			spans.AppendEmpty().Attributes().PutStr("retry.count", "not-a-number")
+			spans.AppendEmpty().Attributes().PutStr("retry.count", "many")
 			spans.AppendEmpty().Attributes().PutStr("retry.count", "3")
 			spans.AppendEmpty().Attributes().PutInt("retry.count", 4)
 
 			require.NoError(t, connector.ConsumeTraces(t.Context(), traces))
 
-			assert.Equal(t, 1, observedLogs.FilterMessage(testCase.expectedLog).Len())
+			require.Equal(t, 1, observedLogs.Len())
+			logged := observedLogs.All()[0]
+			assert.Equal(t, zap.WarnLevel, logged.Level)
+			assert.Equal(t, "program failed, skipped spans or log records", logged.Message)
+			assert.Equal(t, testCase.definition.Name, logged.ContextMap()["name"])
+			assert.EqualValues(t, 2, logged.ContextMap()["skipped"])
+			assert.Contains(t, logged.ContextMap()["first_error"], "float(not-a-number)")
 			require.Len(t, next.AllMetrics(), 1)
 			metrics := next.AllMetrics()[0]
 			require.Equal(t, 1, metrics.MetricCount())

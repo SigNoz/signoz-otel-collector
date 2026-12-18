@@ -74,6 +74,8 @@ func (c *signalToMetricsConnector) aggregateSpansIntoMetrics(traces ptrace.Trace
 		}
 	}
 
+	aggregator.logSkippedSpansOrLogs()
+
 	return aggregator.metrics
 }
 
@@ -106,6 +108,8 @@ func (c *signalToMetricsConnector) aggregateLogsIntoMetrics(logs plog.Logs) pmet
 			}
 		}
 	}
+
+	aggregator.logSkippedSpansOrLogs()
 
 	return aggregator.metrics
 }

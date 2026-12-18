@@ -65,13 +65,15 @@ type Sum struct {
 func (c *Config) Validate() error {
 	var errs error
 	for i := range c.SpanToMetricDefinitions {
-		if err := validateMetricDefinition[program.Span](&c.SpanToMetricDefinitions[i]); err != nil {
-			errs = errors.Join(errs, fmt.Errorf("failed to validate spans configuration: %w", err))
+		definition := &c.SpanToMetricDefinitions[i]
+		if err := validateMetricDefinition[program.Span](definition); err != nil {
+			errs = errors.Join(errs, fmt.Errorf("failed to validate spans[%d] %q: %w", i, definition.Name, err))
 		}
 	}
 	for i := range c.LogToMetricDefinitions {
-		if err := validateMetricDefinition[program.Log](&c.LogToMetricDefinitions[i]); err != nil {
-			errs = errors.Join(errs, fmt.Errorf("failed to validate logs configuration: %w", err))
+		definition := &c.LogToMetricDefinitions[i]
+		if err := validateMetricDefinition[program.Log](definition); err != nil {
+			errs = errors.Join(errs, fmt.Errorf("failed to validate logs[%d] %q: %w", i, definition.Name, err))
 		}
 	}
 	return errs
