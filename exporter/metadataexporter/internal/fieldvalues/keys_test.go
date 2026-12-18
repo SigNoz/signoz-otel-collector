@@ -110,12 +110,14 @@ func TestLogKeysHaveTheStoredDataTypes(t *testing.T) {
 }
 
 // The logs exporter takes the original body and the log id out of the
-// attributes of a record before it stores them.
-func TestLogKeysLeaveOutTheAttributesThatAreNotStored(t *testing.T) {
+// attributes of a record before it stores them. Each attribute with the
+// internal prefix is left out, so a new one needs no change here.
+func TestLogKeysLeaveOutTheInternalAttributes(t *testing.T) {
 	e, w := newTestWriter(t, Settings{Signal: pipeline.SignalLogs})
 	e.WriteLogs(logsOf(t, map[string]any{"service.name": "checkout"}, map[string]any{
 		"signoz.__internal__.original_body": "order placed",
 		"signoz.__internal__.log_id":        "2ZqXkYh0Jv3mP7cRt9wL1sNbA4e",
+		"signoz.__internal__.pipeline_step": int64(3),
 		"http.method":                       "GET",
 	}))
 	assert.Equal(t, []string{

@@ -2,6 +2,7 @@ package fieldvalues
 
 import (
 	"strconv"
+	"strings"
 	"sync"
 
 	"go.opentelemetry.io/collector/pdata/pcommon"
@@ -38,12 +39,13 @@ func putKeys(keys *[]fieldKey) {
 //     traces exporter stores a map attribute as one attribute for each leaf,
 //     with a dotted name. The leaves of a resource map are strings. The logs
 //     exporter stores a map as one JSON string.
-//   - skipInternal is for the attributes of a log record: the logs exporter
-//     does not store the original body and the log id as attributes.
+//   - skipInternal is for the attributes of a log record: an attribute with
+//     the internal prefix, such as the original body and the log id, is not
+//     a field of the user.
 func appendAttrKeys(dst []fieldKey, ctx fieldContext, m pcommon.Map, skipInternal bool, flattenMaps bool) []fieldKey {
 	m.Range(func(k string, v pcommon.Value) bool {
 		switch {
-		case skipInternal && (k == constants.OriginalBodyAttributeKey || k == constants.LogIDAttributeKey):
+		case skipInternal && strings.HasPrefix(k, constants.SignozInternalAttrPrefix):
 		case flattenMaps && ctx == contextResource && v.Type() == pcommon.ValueTypeMap:
 			dst = appendFlatKeys(dst, ctx, k, v)
 		case ctx != contextAttribute:
