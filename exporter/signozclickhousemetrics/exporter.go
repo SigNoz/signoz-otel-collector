@@ -34,6 +34,7 @@ import (
 	"go.uber.org/zap"
 
 	pkgfingerprint "github.com/SigNoz/signoz-otel-collector/internal/common/fingerprint"
+	"github.com/SigNoz/signoz-otel-collector/pkg/metering"
 	"github.com/SigNoz/signoz-otel-collector/pkg/metricreductionrule"
 	"github.com/SigNoz/signoz-otel-collector/pkg/timebucketedset"
 )
@@ -72,7 +73,7 @@ type clickhouseMetricsExporter struct {
 	timeSeriesSQL string
 	metadataSQL   string
 
-	meterDimensionNames []string
+	meterDimensionFamilies [][]string
 
 	processMetricsDuration metricapi.Float64Histogram
 	exportMetricsDuration  metricapi.Float64Histogram
@@ -263,9 +264,7 @@ func NewClickHouseExporter(opts ...ExporterOption) (*clickhouseMetricsExporter, 
 	chExporter.samplesSQL = fmt.Sprintf(samplesSQLTmpl, chExporter.cfg.Database, chExporter.cfg.SamplesTable)
 	chExporter.timeSeriesSQL = fmt.Sprintf(timeSeriesSQLTmpl, chExporter.cfg.Database, chExporter.cfg.TimeSeriesTable)
 	chExporter.metadataSQL = fmt.Sprintf(metadataSQLTmpl, chExporter.cfg.Database, chExporter.cfg.MetadataTable)
-	for _, dimension := range chExporter.cfg.MeterDimensions {
-		chExporter.meterDimensionNames = append(chExporter.meterDimensionNames, dimension.Name)
-	}
+	chExporter.meterDimensionFamilies = metering.DimensionFamilies(chExporter.cfg.MeterDimensions)
 
 	var err error
 	chExporter.processMetricsDuration, err = chExporter.meter.Float64Histogram(

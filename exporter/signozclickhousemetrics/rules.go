@@ -4,7 +4,10 @@ import (
 	"encoding/json"
 	"hash/fnv"
 
+	"go.opentelemetry.io/collector/pdata/pcommon"
+
 	pkgfingerprint "github.com/SigNoz/signoz-otel-collector/internal/common/fingerprint"
+	"github.com/SigNoz/signoz-otel-collector/pkg/metering"
 	"github.com/SigNoz/signoz-otel-collector/pkg/metricreductionrule"
 )
 
@@ -19,9 +22,9 @@ type reducer struct {
 	reducedResource *pkgfingerprint.Fingerprint
 	reducedScope    *pkgfingerprint.Fingerprint
 
-	meterDimensionNames []string
-	meterFingerprint    uint64
-	meterDimensions     string
+	meterDimensionFamilies [][]string
+	meterFingerprint       uint64
+	meterDimensions        string
 
 	// scratch backs the *reducedSeries handed to each call site, reused to avoid a
 	// per-datapoint heap allocation.
@@ -57,10 +60,10 @@ func (c *clickhouseMetricsExporter) newReducerFor(metricName string, resourceFin
 		return nil
 	}
 	return &reducer{
-		rule:                rule,
-		resourceFingerprint: resourceFingerprint,
-		scopeFingerprint:    scopeFingerprint,
-		meterDimensionNames: c.meterDimensionNames,
+		rule:                   rule,
+		resourceFingerprint:    resourceFingerprint,
+		scopeFingerprint:       scopeFingerprint,
+		meterDimensionFamilies: c.meterDimensionFamilies,
 	}
 }
 
@@ -75,7 +78,7 @@ func (r *reducer) reduce(pointFingerprint *pkgfingerprint.Fingerprint, nameWithS
 	if r.reducedResource == nil {
 		r.reducedResource = r.resourceFingerprint.Reduced(pkgfingerprint.InitialOffset, r.rule.Drop)
 		r.reducedScope = r.scopeFingerprint.Reduced(r.reducedResource.Hash(), r.rule.Drop)
-		r.meterDimensions = meterDimensionsJSON(r.meterDimensionNames, r.reducedResource.AttributesAsMap())
+		r.meterDimensions = meterDimensionsJSON(r.meterDimensionFamilies, r.reducedResource.AttributesAsMap())
 		r.meterFingerprint = meterFingerprint(r.meterDimensions)
 	}
 	reducedPoint := pointFingerprint.Reduced(r.reducedScope.Hash(), r.rule.Drop)
@@ -114,15 +117,15 @@ func meterFingerprint(dimensionsJSON string) uint64 {
 
 // meterDimensionsJSON is the JSON object of the meter dimensions a reduced
 // series' resource still has.
-func meterDimensionsJSON(dimensionNames []string, resourceAttrs map[string]string) string {
-	dimensions := make(map[string]string, len(dimensionNames))
-	for _, name := range dimensionNames {
-		if value, ok := resourceAttrs[name]; ok {
-			dimensions[name] = value
-		}
+func meterDimensionsJSON(families [][]string, resourceAttrs map[string]string) string {
+	resource := pcommon.NewMap()
+	for name, value := range resourceAttrs {
+		resource.PutStr(name, value)
 	}
-	// marshalling a map[string]string cannot fail
-	encoded, _ := json.Marshal(dimensions)
+	dimensions := pcommon.NewMap()
+	metering.PutDimensions(dimensions, families, resource)
+	// marshalling a map of strings cannot fail
+	encoded, _ := json.Marshal(dimensions.AsRaw())
 	return string(encoded)
 }
 

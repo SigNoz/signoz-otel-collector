@@ -272,58 +272,72 @@ func Test_reductionMeterFingerprintWithoutRule(t *testing.T) {
 	assert.Empty(t, batch.ts[0].meterDimensions)
 }
 
+func Test_meterDimensionsJSON(t *testing.T) {
+	families := metering.DimensionFamilies(metering.DefaultDimensions())
+	got := meterDimensionsJSON(families, map[string]string{"service.name": "cart", "deployment.environment.name": "prod", "pod": "p1"})
+	assert.JSONEq(t, `{"service.name":"cart","deployment.environment":"prod","deployment.environment.name":"prod"}`, got)
+}
+
 func Test_meterFingerprint(t *testing.T) {
 	testCases := []struct {
 		name      string
-		leftDims  []string
+		leftDims  []metering.Dimension
 		left      map[string]string
-		rightDims []string
+		rightDims []metering.Dimension
 		right     map[string]string
 		wantEqual bool
 	}{
 		{
 			name:      "OtherAttributes_Ignored",
-			leftDims:  []string{"service.name", "host.name"},
+			leftDims:  []metering.Dimension{{Name: "service.name"}, {Name: "host.name"}},
 			left:      map[string]string{"service.name": "checkout", "host.name": "host-a"},
-			rightDims: []string{"service.name", "host.name"},
+			rightDims: []metering.Dimension{{Name: "service.name"}, {Name: "host.name"}},
 			right:     map[string]string{"service.name": "checkout", "host.name": "host-a", "pod": "p1"},
 			wantEqual: true,
 		},
 		{
 			name:      "DimensionOrder_Ignored",
-			leftDims:  []string{"service.name", "host.name"},
+			leftDims:  []metering.Dimension{{Name: "service.name"}, {Name: "host.name"}},
 			left:      map[string]string{"service.name": "checkout", "host.name": "host-a"},
-			rightDims: []string{"host.name", "service.name"},
+			rightDims: []metering.Dimension{{Name: "host.name"}, {Name: "service.name"}},
 			right:     map[string]string{"service.name": "checkout", "host.name": "host-a"},
 			wantEqual: true,
 		},
 		{
 			name:      "DuplicateDimension_Ignored",
-			leftDims:  []string{"service.name", "host.name"},
+			leftDims:  []metering.Dimension{{Name: "service.name"}, {Name: "host.name"}},
 			left:      map[string]string{"service.name": "checkout", "host.name": "host-a"},
-			rightDims: []string{"service.name", "host.name", "host.name"},
+			rightDims: []metering.Dimension{{Name: "service.name"}, {Name: "host.name"}, {Name: "host.name"}},
 			right:     map[string]string{"service.name": "checkout", "host.name": "host-a"},
 			wantEqual: true,
 		},
 		{
+			name:      "OldAndCurrentEnvironmentName_Equal",
+			leftDims:  []metering.Dimension{{Name: "service.name"}, {Name: "deployment.environment"}},
+			left:      map[string]string{"service.name": "checkout", "deployment.environment": "prod"},
+			rightDims: []metering.Dimension{{Name: "service.name"}, {Name: "deployment.environment"}},
+			right:     map[string]string{"service.name": "checkout", "deployment.environment.name": "prod"},
+			wantEqual: true,
+		},
+		{
 			name:      "DifferentValue_Differs",
-			leftDims:  []string{"service.name", "host.name"},
+			leftDims:  []metering.Dimension{{Name: "service.name"}, {Name: "host.name"}},
 			left:      map[string]string{"service.name": "checkout", "host.name": "host-a"},
-			rightDims: []string{"service.name", "host.name"},
+			rightDims: []metering.Dimension{{Name: "service.name"}, {Name: "host.name"}},
 			right:     map[string]string{"service.name": "checkout", "host.name": "host-b"},
 		},
 		{
 			name:      "EmptyAndMissing_Differ",
-			leftDims:  []string{"service.name", "host.name"},
+			leftDims:  []metering.Dimension{{Name: "service.name"}, {Name: "host.name"}},
 			left:      map[string]string{"service.name": "checkout", "host.name": ""},
-			rightDims: []string{"service.name", "host.name"},
+			rightDims: []metering.Dimension{{Name: "service.name"}, {Name: "host.name"}},
 			right:     map[string]string{"service.name": "checkout"},
 		},
 	}
 	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {
-			leftJSON := meterDimensionsJSON(testCase.leftDims, testCase.left)
-			rightJSON := meterDimensionsJSON(testCase.rightDims, testCase.right)
+			leftJSON := meterDimensionsJSON(metering.DimensionFamilies(testCase.leftDims), testCase.left)
+			rightJSON := meterDimensionsJSON(metering.DimensionFamilies(testCase.rightDims), testCase.right)
 			assert.Equal(t, testCase.wantEqual, leftJSON == rightJSON)
 			assert.Equal(t, testCase.wantEqual, meterFingerprint(leftJSON) == meterFingerprint(rightJSON))
 		})
