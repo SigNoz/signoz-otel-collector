@@ -6,6 +6,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"math"
 
 	"go.opentelemetry.io/collector/config/configoptional"
 
@@ -43,7 +44,7 @@ type Attribute struct {
 }
 
 type Histogram struct {
-	// Buckets must be strictly increasing. Left empty, they are
+	// Buckets must be finite and strictly increasing. Left empty, they are
 	// DefaultHistogramBuckets.
 	Buckets []float64 `mapstructure:"buckets"`
 	Value   string    `mapstructure:"value"`
@@ -126,9 +127,15 @@ func validateAttributes(attrs []Attribute) error {
 }
 
 func validateBuckets(buckets []float64) error {
-	for i := 1; i < len(buckets); i++ {
-		if buckets[i] <= buckets[i-1] {
-			return fmt.Errorf("buckets must be strictly increasing, found %v after %v", buckets[i], buckets[i-1])
+	for i, bucket := range buckets {
+		if math.IsNaN(bucket) {
+			return errors.New("buckets must be numbers, found NaN")
+		}
+		if math.IsInf(bucket, 0) {
+			return fmt.Errorf("buckets must not include %v: values above the last bucket are already counted in a bucket of their own", bucket)
+		}
+		if i > 0 && bucket <= buckets[i-1] {
+			return fmt.Errorf("buckets must be strictly increasing, found %v after %v", bucket, buckets[i-1])
 		}
 	}
 	return nil

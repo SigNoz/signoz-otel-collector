@@ -1,6 +1,3 @@
-// Copyright The OpenTelemetry Authors
-// SPDX-License-Identifier: Apache-2.0
-
 package signozsignaltometricsconnector
 
 import (
@@ -48,6 +45,9 @@ func (c *signalToMetricsConnector) ConsumeTraces(ctx context.Context, traces ptr
 	}
 
 	metrics := c.aggregateSpansIntoMetrics(traces)
+	if metrics.ResourceMetrics().Len() == 0 {
+		return nil
+	}
 
 	return c.metricsConsumer.ConsumeMetrics(ctx, metrics)
 }
@@ -77,6 +77,9 @@ func (c *signalToMetricsConnector) ConsumeLogs(ctx context.Context, logs plog.Lo
 	}
 
 	metrics := c.aggregateLogsIntoMetrics(logs)
+	if metrics.ResourceMetrics().Len() == 0 {
+		return nil
+	}
 
 	return c.metricsConsumer.ConsumeMetrics(ctx, metrics)
 }

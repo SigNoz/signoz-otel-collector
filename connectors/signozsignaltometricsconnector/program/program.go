@@ -5,6 +5,7 @@ package program
 
 import (
 	"fmt"
+	"math"
 	"reflect"
 
 	"github.com/SigNoz/baseplate.go/expr"
@@ -56,8 +57,9 @@ func CompileValue[E Env](programStr string) (*Value, error) {
 }
 
 // Eval takes env as Match does. It returns an integer result as int64 and a
-// float result as float64, whatever width the program gave it. Any other
-// result is an error.
+// float result as float64, whatever width the program gave it. An integer
+// above the int64 range comes back as a float64. NaN, an infinity and any
+// result that is not a number are errors.
 func (v *Value) Eval(env any) (any, error) {
 	result, err := v.program.Run(env)
 	if err != nil {
@@ -69,8 +71,14 @@ func (v *Value) Eval(env any) (any, error) {
 	case number.CanInt():
 		return number.Int(), nil
 	case number.CanUint():
+		if number.Uint() > math.MaxInt64 {
+			return float64(number.Uint()), nil
+		}
 		return int64(number.Uint()), nil
 	case number.CanFloat():
+		if math.IsNaN(number.Float()) || math.IsInf(number.Float(), 0) {
+			return nil, fmt.Errorf("value is %v, expected a finite number", number.Float())
+		}
 		return number.Float(), nil
 	}
 

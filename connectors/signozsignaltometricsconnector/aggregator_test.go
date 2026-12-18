@@ -1,6 +1,7 @@
 package signozsignaltometricsconnector
 
 import (
+	"math"
 	"testing"
 
 	"github.com/SigNoz/signoz-semantic-conventions/gen/go/sigsemconv"
@@ -163,6 +164,12 @@ func TestAggregateOneIntoMetricsSumValueTypes(t *testing.T) {
 			expectedDouble:    5.5,
 		},
 		{
+			name:              "IntsOverflow_BecomesDoublePoint",
+			values:            []any{int64(math.MaxInt64), int64(math.MaxInt64)},
+			expectedValueType: pmetric.NumberDataPointValueTypeDouble,
+			expectedDouble:    2 * float64(math.MaxInt64),
+		},
+		{
 			name:              "DoubleThenInt_StaysDoublePoint",
 			values:            []any{1.5, int64(2)},
 			expectedValueType: pmetric.NumberDataPointValueTypeDouble,
@@ -237,27 +244,35 @@ func TestAppendAttributesFingerprint(t *testing.T) {
 		expectedEqual   bool
 	}{
 		{
-			name:            "StringAndIntOfSameText_NotEqual",
+			name:            "StringAndIntOfSameText_Equal",
 			leftAttributes:  []config.Attribute{{Key: "http.status_code"}},
 			leftSpan:        map[string]any{"http.status_code": "200"},
 			rightAttributes: []config.Attribute{{Key: "http.status_code"}},
 			rightSpan:       map[string]any{"http.status_code": int64(200)},
-			expectedEqual:   false,
+			expectedEqual:   true,
 		},
 		{
-			name:            "IntAndDoubleOfSameNumber_NotEqual",
+			name:            "IntAndDoubleOfSameNumber_Equal",
 			leftAttributes:  []config.Attribute{{Key: "retry.count"}},
 			leftSpan:        map[string]any{"retry.count": int64(3)},
 			rightAttributes: []config.Attribute{{Key: "retry.count"}},
 			rightSpan:       map[string]any{"retry.count": 3.0},
-			expectedEqual:   false,
+			expectedEqual:   true,
 		},
 		{
-			name:            "BoolAndStringOfSameText_NotEqual",
+			name:            "BoolAndStringOfSameText_Equal",
 			leftAttributes:  []config.Attribute{{Key: "cache.hit"}},
 			leftSpan:        map[string]any{"cache.hit": true},
 			rightAttributes: []config.Attribute{{Key: "cache.hit"}},
 			rightSpan:       map[string]any{"cache.hit": "true"},
+			expectedEqual:   true,
+		},
+		{
+			name:            "ValueHoldingTheNextEntry_NotEqual",
+			leftAttributes:  []config.Attribute{{Key: "db.name", Optional: true}, {Key: "db.system", Optional: true}},
+			leftSpan:        map[string]any{"db.name": "orders", "db.system": "mysql"},
+			rightAttributes: []config.Attribute{{Key: "db.name", Optional: true}, {Key: "db.system", Optional: true}},
+			rightSpan:       map[string]any{"db.name": "ordersdb.system\x00mysql"},
 			expectedEqual:   false,
 		},
 		{

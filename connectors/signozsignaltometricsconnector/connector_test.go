@@ -35,15 +35,16 @@ import (
 
 func TestConnectorWithTraces(t *testing.T) {
 	testCases := []struct {
-		name string
+		name  string
+		entry string // name of the entry in testdata/traces/config.yaml
 		// repeatSampledSpans adds a second copy of each span with trace state
 		// ot=th:8, sampled one in two, to the input: the expected output of
 		// the case counts such a span twice.
 		repeatSampledSpans bool
 	}{
-		{name: "sum"},
-		{name: "histograms", repeatSampledSpans: true},
-		{name: "metric_identity"},
+		{name: "Sum", entry: "sum"},
+		{name: "Histograms", entry: "histograms", repeatSampledSpans: true},
+		{name: "MetricIdentity", entry: "metric_identity"},
 	}
 
 	for _, testCase := range testCases {
@@ -61,11 +62,11 @@ func TestConnectorWithTraces(t *testing.T) {
 			}
 
 			next := &consumertest.MetricsSink{}
-			factory, settings, cfg := setupConnector(t, traceTestDataDir, testCase.name)
+			factory, settings, cfg := setupConnector(t, traceTestDataDir, testCase.entry)
 			connector, err := factory.CreateTracesToMetrics(t.Context(), settings, cfg, next)
 			require.NoError(t, err)
 			require.IsType(t, &signalToMetricsConnector{}, connector)
-			expectedMetrics, err := golden.ReadMetrics(filepath.Join(traceTestDataDir, testCase.name+"_output.yaml"))
+			expectedMetrics, err := golden.ReadMetrics(filepath.Join(traceTestDataDir, testCase.entry+"_output.yaml"))
 			require.NoError(t, err)
 
 			require.NoError(t, connector.ConsumeTraces(t.Context(), inputTraces))
@@ -77,11 +78,12 @@ func TestConnectorWithTraces(t *testing.T) {
 
 func TestConnectorWithLogs(t *testing.T) {
 	testCases := []struct {
-		name string
+		name  string
+		entry string // name of the entry in testdata/logs/config.yaml
 	}{
-		{name: "sum"},
-		{name: "histograms"},
-		{name: "metric_identity"},
+		{name: "Sum", entry: "sum"},
+		{name: "Histograms", entry: "histograms"},
+		{name: "MetricIdentity", entry: "metric_identity"},
 	}
 
 	for _, testCase := range testCases {
@@ -91,11 +93,11 @@ func TestConnectorWithLogs(t *testing.T) {
 			require.NoError(t, err)
 
 			next := &consumertest.MetricsSink{}
-			factory, settings, cfg := setupConnector(t, logTestDataDir, testCase.name)
+			factory, settings, cfg := setupConnector(t, logTestDataDir, testCase.entry)
 			connector, err := factory.CreateLogsToMetrics(t.Context(), settings, cfg, next)
 			require.NoError(t, err)
 			require.IsType(t, &signalToMetricsConnector{}, connector)
-			expectedMetrics, err := golden.ReadMetrics(filepath.Join(logTestDataDir, testCase.name+"_output.yaml"))
+			expectedMetrics, err := golden.ReadMetrics(filepath.Join(logTestDataDir, testCase.entry+"_output.yaml"))
 			require.NoError(t, err)
 
 			require.NoError(t, connector.ConsumeLogs(t.Context(), inputLogs))
@@ -182,6 +184,38 @@ func TestConnectorWithoutDefinitions(t *testing.T) {
 	assert.Empty(t, next.AllMetrics())
 }
 
+func TestConnectorWithoutMatches(t *testing.T) {
+	factory := NewFactory()
+	settings := connectortest.NewNopSettings(metadata.Type)
+	next := &consumertest.MetricsSink{}
+	cfg := &config.Config{
+		SpanToMetricDefinitions: []config.MetricDefinition{{
+			Name:      "span.count",
+			Condition: "name == 'no-such-span'",
+			Sum:       configoptional.Some(config.Sum{Value: "1"}),
+		}},
+		LogToMetricDefinitions: []config.MetricDefinition{{
+			Name:       "log.count",
+			Attributes: []config.Attribute{{Key: "no.such.attribute"}},
+			Sum:        configoptional.Some(config.Sum{Value: "1"}),
+		}},
+	}
+
+	tracesConnector, err := factory.CreateTracesToMetrics(t.Context(), settings, cfg, next)
+	require.NoError(t, err)
+	logsConnector, err := factory.CreateLogsToMetrics(t.Context(), settings, cfg, next)
+	require.NoError(t, err)
+
+	inputTraces, err := golden.ReadTraces(filepath.Join("testdata", "traces", "traces.yaml"))
+	require.NoError(t, err)
+	inputLogs, err := golden.ReadLogs(filepath.Join("testdata", "logs", "logs.yaml"))
+	require.NoError(t, err)
+
+	assert.NoError(t, tracesConnector.ConsumeTraces(t.Context(), inputTraces))
+	assert.NoError(t, logsConnector.ConsumeLogs(t.Context(), inputLogs))
+	assert.Empty(t, next.AllMetrics())
+}
+
 func TestNewCollectorIDAttribute(t *testing.T) {
 	testCases := []struct {
 		name          string
@@ -223,9 +257,9 @@ func BenchmarkConnectorWithTraces(b *testing.B) {
 		name         string
 		attributeKey string
 	}{
-		{name: "no_match", attributeKey: "nonexistent.attribute"},
-		{name: "all_match"},
-		{name: "partial_match", attributeKey: "http.response.status_code"},
+		{name: "NoMatch", attributeKey: "nonexistent.attribute"},
+		{name: "AllMatch"},
+		{name: "PartialMatch", attributeKey: "http.response.status_code"},
 	}
 	for _, bc := range benchCases {
 		b.Run(bc.name, func(b *testing.B) {
@@ -254,9 +288,9 @@ func BenchmarkConnectorWithLogs(b *testing.B) {
 		name         string
 		attributeKey string
 	}{
-		{name: "no_match", attributeKey: "nonexistent.attribute"},
-		{name: "all_match"},
-		{name: "partial_match", attributeKey: "log.foo"},
+		{name: "NoMatch", attributeKey: "nonexistent.attribute"},
+		{name: "AllMatch"},
+		{name: "PartialMatch", attributeKey: "log.foo"},
 	}
 	for _, bc := range benchCases {
 		b.Run(bc.name, func(b *testing.B) {
@@ -314,10 +348,9 @@ func newBenchMetricDefinitions(attributeKey string) []config.MetricDefinition {
 	}
 }
 
-// setupConnector loads the entry named testCaseName from the config.yaml in
-// signalTestDataDir.
+// setupConnector loads entry from the config.yaml in signalTestDataDir.
 func setupConnector(
-	t *testing.T, signalTestDataDir, testCaseName string,
+	t *testing.T, signalTestDataDir, entry string,
 ) (connector.Factory, connector.Settings, component.Config) {
 	t.Helper()
 	factory := NewFactory()
@@ -328,7 +361,7 @@ func setupConnector(
 	cfg := createDefaultConfig()
 	cm, err := confmaptest.LoadConf(filepath.Join(signalTestDataDir, "config.yaml"))
 	require.NoError(t, err)
-	sub, err := cm.Sub(component.NewIDWithName(metadata.Type, testCaseName).String())
+	sub, err := cm.Sub(component.NewIDWithName(metadata.Type, entry).String())
 	require.NoError(t, err)
 	require.NoError(t, sub.Unmarshal(&cfg))
 	require.NoError(t, confmap.Validate(cfg))

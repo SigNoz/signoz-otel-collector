@@ -98,6 +98,17 @@ signoz_signal_to_metrics/no_key_attributes:
         - optional: true
       sum:
         value: "1"
+signoz_signal_to_metrics/non_finite_buckets:
+  spans:
+    - name: span.histogram
+      histogram:
+        buckets: [10, .nan]
+        value: duration_nano
+  logs:
+    - name: log.histogram
+      histogram:
+        buckets: [1, 5, .inf]
+        value: severity_number
 signoz_signal_to_metrics/non_increasing_buckets:
   spans:
     - name: span.histogram

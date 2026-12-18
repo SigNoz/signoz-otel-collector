@@ -1,6 +1,7 @@
 package program
 
 import (
+	"math"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -185,7 +186,7 @@ func TestValueEval(t *testing.T) {
 }
 
 func TestValueEvalNotNumber(t *testing.T) {
-	span := Span{Name: "POST /pay", Attributes: map[string]any{"http.route": "/pay"}}
+	span := Span{Name: "POST /pay", DurationNano: 250_000_000, Attributes: map[string]any{"http.route": "/pay", "cart.items": int64(0)}}
 
 	testCases := []struct {
 		name       string
@@ -193,6 +194,8 @@ func TestValueEvalNotNumber(t *testing.T) {
 	}{
 		{name: "MissingAttribute_Nil", programStr: `attributes['db.system']`},
 		{name: "StringAttribute", programStr: `attributes['http.route']`},
+		{name: "DivisionByZero_Infinity", programStr: `duration_nano / attributes['cart.items']`},
+		{name: "ZeroDividedByZero_NaN", programStr: `attributes['cart.items'] / attributes['cart.items']`},
 	}
 
 	for _, testCase := range testCases {
@@ -204,6 +207,18 @@ func TestValueEvalNotNumber(t *testing.T) {
 			assert.Error(t, err)
 		})
 	}
+}
+
+func TestValueEvalUint64AboveInt64Range(t *testing.T) {
+	value, err := CompileValue[Span](`duration_nano`)
+	require.NoError(t, err)
+	// What a span that ends one second before it starts has as its duration.
+	endBeforeStart := Span{DurationNano: math.MaxUint64 - 999_999_999}
+
+	out, err := value.Eval(endBeforeStart)
+
+	require.NoError(t, err)
+	assert.Equal(t, float64(endBeforeStart.DurationNano), out)
 }
 
 func TestProgramOnOtherEnv(t *testing.T) {

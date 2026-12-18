@@ -85,13 +85,13 @@ The names a program can read are the columns of the traces and logs tables, decl
 
 An integer `value` is read as int64 and a float as float64.
 
-A program that fails on a span or log record, or a `value` that does not return a number, skips it for that definition. Each batch logs one warning per such definition, with the number skipped and the first error.
+A program that fails on a span or log record, or a `value` that does not return a finite number, skips it for that definition. Each batch logs one warning per such definition, with the number skipped and the first error.
 
 ## Metrics produced
 
-- Every batch of spans or log records gives its own data points, with delta temporality. A data point is the total of one metric for one set of label values in that batch.
+- Every batch of spans or log records gives its own data points, with delta temporality. A data point is the total of one metric for one set of label values in that batch. Label values are compared as strings: `200` and `"200"` are one value. A batch with nothing to measure sends nothing.
 - Definitions with the same name, type, unit and description add to the same metric.
-- A sum is monotonic: its `value` is expected never to be negative. A sum data point holds an integer until a float is added to it, and a float from then on.
+- A sum is monotonic: its `value` is expected never to be negative. A sum data point holds an integer until a float is added to it or the integer overflows, and a float from then on.
 - Every data point carries `signoz.collector.id`: the collector's `service.instance.id`, or a random id when it has none.
 
 ## Origin

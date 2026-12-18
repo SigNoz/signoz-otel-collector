@@ -62,6 +62,14 @@ func TestConfig(t *testing.T) {
 			},
 		},
 		{
+			name:  "HistogramBuckets_NaNOrInfinity",
+			entry: "non_finite_buckets",
+			errorMsgs: []string{
+				`failed to validate spans[0] "span.histogram": histogram validation failed: buckets must be numbers, found NaN`,
+				`failed to validate logs[0] "log.histogram": histogram validation failed: buckets must not include +Inf: values above the last bucket are already counted in a bucket of their own`,
+			},
+		},
+		{
 			name:  "HistogramBuckets_NotStrictlyIncreasing",
 			entry: "non_increasing_buckets",
 			errorMsgs: []string{

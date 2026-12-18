@@ -1,12 +1,10 @@
-// Copyright The OpenTelemetry Authors
-// SPDX-License-Identifier: Apache-2.0
-
 package signozsignaltometricsconnector
 
 import (
 	"encoding/binary"
 	"math"
 	"sort"
+	"strconv"
 	"time"
 
 	"go.opentelemetry.io/collector/pdata/pcommon"
@@ -191,8 +189,9 @@ func (a *aggregator) fillMetricDataPointAttributes(dataPointAttributes pcommon.M
 	dataPointAttributes.PutStr(string(a.collectorIDAttribute.Key), a.collectorIDAttribute.Value.AsString())
 }
 
-// addValueToSumMetricDataPoint keeps a point of ints until a float arrives,
-// and of floats from then on. value is an int64 or a float64.
+// addValueToSumMetricDataPoint keeps a point of ints until a float arrives or
+// the ints overflow, and of floats from then on. value is an int64 or a
+// float64.
 func addValueToSumMetricDataPoint(point pmetric.NumberDataPoint, value any) {
 	switch v := value.(type) {
 	case int64:
@@ -200,7 +199,12 @@ func addValueToSumMetricDataPoint(point pmetric.NumberDataPoint, value any) {
 			point.SetDoubleValue(point.DoubleValue() + float64(v))
 			return
 		}
-		point.SetIntValue(point.IntValue() + v)
+		total := point.IntValue()
+		if (v > 0 && total > math.MaxInt64-v) || (v < 0 && total < math.MinInt64-v) {
+			point.SetDoubleValue(float64(total) + float64(v))
+			return
+		}
+		point.SetIntValue(total + v)
 	case float64:
 		if point.ValueType() == pmetric.NumberDataPointValueTypeInt {
 			point.SetDoubleValue(float64(point.IntValue()) + v)
@@ -229,7 +233,8 @@ func addValueToHistogramMetricDataPoint(point pmetric.HistogramDataPoint, value 
 }
 
 // appendAttributesFingerprint gives two sources equal fingerprints only when
-// copyAttributesOfSelection would copy the same attributes from both.
+// the attributes copyAttributesOfSelection would copy from them are stored as
+// the same labels.
 func appendAttributesFingerprint(buffer []byte, selection []config.Attribute, sourceAttributes pcommon.Map) []byte {
 	for _, selected := range selection {
 		value, ok := sourceAttributes.Get(selected.Key)
@@ -243,33 +248,21 @@ func appendAttributesFingerprint(buffer []byte, selection []config.Attribute, so
 	return buffer
 }
 
-// appendAttributeValue appends a type-tagged encoding of v to buf.
-func appendAttributeValue(buf []byte, v pcommon.Value) []byte {
-	switch v.Type() {
+// appendAttributeValue appends value as the metrics exporter stores a label:
+// its string form, so that 200 and "200" are one data point.
+func appendAttributeValue(buffer []byte, value pcommon.Value) []byte {
+	lengthAt := len(buffer)
+	buffer = append(buffer, 0, 0, 0, 0)
+	switch value.Type() {
 	case pcommon.ValueTypeStr:
-		buf = append(buf, 'S')
-		s := v.Str()
-		buf = binary.LittleEndian.AppendUint32(buf, uint32(len(s)))
-		buf = append(buf, s...)
+		buffer = append(buffer, value.Str()...)
 	case pcommon.ValueTypeInt:
-		buf = append(buf, 'I')
-		buf = binary.LittleEndian.AppendUint64(buf, uint64(v.Int()))
-	case pcommon.ValueTypeDouble:
-		buf = append(buf, 'D')
-		buf = binary.LittleEndian.AppendUint64(buf, math.Float64bits(v.Double()))
+		buffer = strconv.AppendInt(buffer, value.Int(), 10)
 	case pcommon.ValueTypeBool:
-		buf = append(buf, 'B')
-		if v.Bool() {
-			buf = append(buf, 1)
-		} else {
-			buf = append(buf, 0)
-		}
+		buffer = strconv.AppendBool(buffer, value.Bool())
 	default:
-		// bytes, map, slice: encode as string representation (rare for attributes)
-		buf = append(buf, 'O')
-		s := v.AsString()
-		buf = binary.LittleEndian.AppendUint32(buf, uint32(len(s)))
-		buf = append(buf, s...)
+		buffer = append(buffer, value.AsString()...)
 	}
-	return buf
+	binary.LittleEndian.PutUint32(buffer[lengthAt:], uint32(len(buffer)-lengthAt-4))
+	return buffer
 }
