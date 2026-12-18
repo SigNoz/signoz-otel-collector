@@ -10,15 +10,14 @@ import (
 	"github.com/SigNoz/baseplate.go/expr"
 )
 
-// Condition is a program, one expr expression, that returns true or false,
-// such as kind_string == 'Server'. It matches when the program returns true.
-// Compiled from an empty programStr it has no program and always matches.
+// Condition is a program that returns true or false, such as
+// kind_string == 'Server'. Compiled from an empty programStr it always
+// matches.
 type Condition struct {
 	program *expr.Program
 }
 
-// CompileCondition compiles programStr against E. A name E lacks, or a type
-// mismatch, is an error.
+// CompileCondition rejects a name E lacks and a type mismatch.
 func CompileCondition[E Env](programStr string) (*Condition, error) {
 	if programStr == "" {
 		return &Condition{}, nil
@@ -32,11 +31,8 @@ func CompileCondition[E Env](programStr string) (*Condition, error) {
 	return &Condition{program: compiled}, nil
 }
 
-// Match runs the condition on env, a Span or a Log. An env of another type
-// than the one the condition is compiled against is an error.
-//
-// env is an any, not an E, so that a caller running many programs on one
-// span or log record converts the struct once: each conversion copies it.
+// Match takes a Span or a Log. An env of another type than the one the
+// condition is compiled against is an error.
 func (c *Condition) Match(env any) (bool, error) {
 	if c.program == nil {
 		return true, nil
@@ -50,7 +46,6 @@ type Value struct {
 	program *expr.Program
 }
 
-// CompileValue compiles programStr as CompileCondition does.
 func CompileValue[E Env](programStr string) (*Value, error) {
 	compiled, err := expr.CompileValue(programStr, expr.TypedStatic(*new(E)))
 	if err != nil {
@@ -60,9 +55,9 @@ func CompileValue[E Env](programStr string) (*Value, error) {
 	return &Value{program: compiled}, nil
 }
 
-// Eval runs the value on env, which it takes as Match does. It returns an
-// integer result as int64 and a float result as float64, whatever width the
-// program gave it. Any other result is an error.
+// Eval takes env as Match does. It returns an integer result as int64 and a
+// float result as float64, whatever width the program gave it. Any other
+// result is an error.
 func (v *Value) Eval(env any) (any, error) {
 	result, err := v.program.Run(env)
 	if err != nil {

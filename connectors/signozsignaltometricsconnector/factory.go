@@ -21,7 +21,6 @@ import (
 	"github.com/SigNoz/signoz-otel-collector/connectors/signozsignaltometricsconnector/program"
 )
 
-// NewFactory returns a ConnectorFactory.
 func NewFactory() connector.Factory {
 	return connector.NewFactory(
 		metadata.Type,
@@ -85,8 +84,6 @@ func compileDefinitions[E program.Env](definitions []config.MetricDefinition) ([
 	return compiledDefinitions, nil
 }
 
-// newCollectorIDAttribute takes the collector's service.instance.id, or a
-// random id when it has none.
 func newCollectorIDAttribute(collectorResource pcommon.Resource) attribute.KeyValue {
 	if instanceID, ok := collectorResource.Attributes().Get(string(semconv.ServiceInstanceIDKey)); ok {
 		return sigsemconv.SigNozCollectorID(instanceID.AsString())

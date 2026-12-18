@@ -12,28 +12,24 @@ import (
 	"github.com/SigNoz/signoz-otel-collector/connectors/signozsignaltometricsconnector/program"
 )
 
-// Config for the connector. Each configuration field describes the metrics
-// to produce from a specific signal. Either list may be empty.
+// Config may leave either list empty.
 type Config struct {
 	SpanToMetricDefinitions []MetricDefinition `mapstructure:"spans"`
 	LogToMetricDefinitions  []MetricDefinition `mapstructure:"logs"`
 }
 
-// MetricDefinition defines one metric the connector produces. Its condition
-// and the value of its metric are expr programs: over program.Span under
-// spans, and over program.Log under logs.
+// MetricDefinition has expr programs as its condition and its value: over
+// program.Span under spans, and over program.Log under logs.
 type MetricDefinition struct {
 	Name        string `mapstructure:"name"`
 	Description string `mapstructure:"description"`
 	// Unit, if not-empty, will set the unit associated with the metric.
 	// See: https://github.com/open-telemetry/opentelemetry-collector/blob/b06236cc794982916cc956f20828b3e18eb33264/pdata/pmetric/generated_metric.go#L72-L81
 	Unit string `mapstructure:"unit"`
-	// IncludeResourceAttributes are the resource attributes the metric
-	// carries. An empty list carries none.
+	// IncludeResourceAttributes left empty carries none.
 	IncludeResourceAttributes []Attribute `mapstructure:"include_resource_attributes"`
 	Attributes                []Attribute `mapstructure:"attributes"`
-	// Condition, when not empty, has to be true for data to be processed
-	// into the metric.
+	// Condition left empty matches every span or log record.
 	Condition string                             `mapstructure:"condition"`
 	Histogram configoptional.Optional[Histogram] `mapstructure:"histogram"`
 	Sum       configoptional.Optional[Sum]       `mapstructure:"sum"`
@@ -53,7 +49,6 @@ type Histogram struct {
 	Value   string    `mapstructure:"value"`
 }
 
-// DefaultHistogramBuckets are the bounds of a histogram that sets none.
 var DefaultHistogramBuckets = []float64{
 	2, 4, 6, 8, 10, 50, 100, 200, 400, 800, 1000, 1400, 2000, 5000, 10_000, 15_000,
 }
@@ -80,8 +75,6 @@ func (c *Config) Validate() error {
 	return errs
 }
 
-// validateMetricDefinition compiles definition's programs against E:
-// program.Span for a definition under spans, program.Log for one under logs.
 func validateMetricDefinition[E program.Env](definition *MetricDefinition) error {
 	if definition.Name == "" {
 		return errors.New("missing required metric name configuration")

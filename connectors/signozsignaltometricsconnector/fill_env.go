@@ -13,8 +13,6 @@ import (
 	"github.com/SigNoz/signoz-otel-collector/utils"
 )
 
-// buildSpanEnv takes the resource's attributes already converted, so
-// one conversion serves every span of the resource.
 func buildSpanEnv(rawSpanResourceAttributes map[string]any, span ptrace.Span) program.Span {
 	columns := tracesschema.NewCalculatedColumns(span)
 
@@ -43,8 +41,6 @@ func buildSpanEnv(rawSpanResourceAttributes map[string]any, span ptrace.Span) pr
 	}
 }
 
-// buildLogEnv takes the resource's attributes already converted, so
-// one conversion serves every record of the resource.
 func buildLogEnv(rawLogResourceAttributes map[string]any, scope pcommon.InstrumentationScope, record plog.LogRecord) program.Log {
 	return program.Log{
 		Body:           stringifyBody(record.Body()),

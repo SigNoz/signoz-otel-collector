@@ -19,43 +19,31 @@ import (
 )
 
 // aggregator turns the spans or log records of one Consume call into the
-// delta metrics of its definitions. The metrics are built in place: each
-// span or log record is added to its data point as it is read.
+// delta metrics of its definitions.
 type aggregator struct {
 	definitions          []compiledDefinition
 	collectorIDAttribute attribute.KeyValue
 	logger               *zap.Logger
 
-	metrics   pmetric.Metrics
-	timestamp pcommon.Timestamp
-	// resourceFingerprintToProducedResource has every resource in metrics.
+	metrics                               pmetric.Metrics
+	timestamp                             pcommon.Timestamp
 	resourceFingerprintToProducedResource map[string]*producedResource
 
-	// fingerprintBuffer is reused by every buildFingerprint call, so that
-	// looking up a resource or a data point allocates nothing.
 	fingerprintBuffer []byte
 
-	// definitionToSkippedSpansOrLogs has every definition whose program
-	// failed on a span or log record.
 	definitionToSkippedSpansOrLogs map[*compiledDefinition]*skippedSpansOrLogs
 }
 
-// producedResource is a resource in the metrics the aggregator produces.
 type producedResource struct {
 	metricSlice              pmetric.MetricSlice
 	identityToProducedMetric map[metricIdentity]*producedMetric
 }
 
-// producedMetric is a metric in the metrics the aggregator produces.
 type producedMetric struct {
 	pmetric.Metric
-	// pointFingerprintToDataPointIndex has the position of each data point
-	// in the metric.
 	pointFingerprintToDataPointIndex map[string]int
 }
 
-// skippedSpansOrLogs is the spans or log records a definition skipped because
-// one of its programs failed on them.
 type skippedSpansOrLogs struct {
 	count      int
 	firstError error
@@ -73,9 +61,7 @@ func newAggregator(definitions []compiledDefinition, collectorIDAttribute attrib
 	}
 }
 
-// aggregateOneIntoMetrics adds one span or log record to the metric of every
-// definition that measures it. A definition whose program fails skips it.
-// env is its program.Span or program.Log.
+// aggregateOneIntoMetrics takes env as a program.Span or a program.Log.
 func (a *aggregator) aggregateOneIntoMetrics(env any, spanOrLogAttributes, spanOrLogResourceAttributes pcommon.Map) {
 	for i := range a.definitions {
 		definition := &a.definitions[i]
@@ -111,8 +97,6 @@ func (a *aggregator) countSkippedSpanOrLog(definition *compiledDefinition, progr
 	skipped.count++
 }
 
-// logSkippedSpansOrLogs logs once per definition, however many spans or log
-// records it skipped.
 func (a *aggregator) logSkippedSpansOrLogs() {
 	for definition, skipped := range a.definitionToSkippedSpansOrLogs {
 		a.logger.Warn(
@@ -124,9 +108,6 @@ func (a *aggregator) logSkippedSpansOrLogs() {
 	}
 }
 
-// addValueToMetricDataPoint adds value to the definition's data point for a
-// span or log record with these attributes. The resource, the metric and the
-// data point are each created the first time they are needed.
 func (a *aggregator) addValueToMetricDataPoint(definition *compiledDefinition, spanOrLogAttributes, spanOrLogResourceAttributes pcommon.Map, value any) {
 	resource := a.findOrCreateProducedResource(definition, spanOrLogResourceAttributes)
 	metric := resource.findOrCreateMetric(definition)
@@ -160,9 +141,6 @@ func (a *aggregator) addValueToMetricDataPoint(definition *compiledDefinition, s
 	}
 }
 
-// findOrCreateProducedResource returns the resource the metric of the
-// definition is reported under: the one with the definition's resource
-// attributes, as spanOrLogResourceAttributes has them.
 func (a *aggregator) findOrCreateProducedResource(definition *compiledDefinition, spanOrLogResourceAttributes pcommon.Map) *producedResource {
 	resourceFingerprint := a.buildFingerprint(definition.selectedResourceAttributes, spanOrLogResourceAttributes)
 	if resource, ok := a.resourceFingerprintToProducedResource[string(resourceFingerprint)]; ok {
@@ -179,8 +157,6 @@ func (a *aggregator) findOrCreateProducedResource(definition *compiledDefinition
 	return resource
 }
 
-// findOrCreateMetric returns the metric with the definition's identity in
-// the resource.
 func (r *producedResource) findOrCreateMetric(definition *compiledDefinition) *producedMetric {
 	if metric, ok := r.identityToProducedMetric[definition.identity]; ok {
 		return metric
@@ -203,9 +179,7 @@ func (r *producedResource) findOrCreateMetric(definition *compiledDefinition) *p
 	return metric
 }
 
-// buildFingerprint returns what tells resources, or the data points of a
-// metric, apart: the attributes of selection that sourceAttributes has, with
-// their values. The next call overwrites the result.
+// buildFingerprint returns a slice the next call overwrites.
 func (a *aggregator) buildFingerprint(selection []config.Attribute, sourceAttributes pcommon.Map) []byte {
 	a.fingerprintBuffer = appendAttributesFingerprint(a.fingerprintBuffer[:0], selection, sourceAttributes)
 	return a.fingerprintBuffer
@@ -236,8 +210,7 @@ func addValueToSumMetricDataPoint(point pmetric.NumberDataPoint, value any) {
 	}
 }
 
-// addValueToHistogramMetricDataPoint counts value in the bucket of point it
-// falls in. value is an int64 or a float64.
+// addValueToHistogramMetricDataPoint takes value as an int64 or a float64.
 func addValueToHistogramMetricDataPoint(point pmetric.HistogramDataPoint, value any) {
 	var observed float64
 	switch v := value.(type) {
@@ -255,9 +228,8 @@ func addValueToHistogramMetricDataPoint(point pmetric.HistogramDataPoint, value 
 	counts.SetAt(bucket, counts.At(bucket)+1)
 }
 
-// appendAttributesFingerprint appends to buffer the attributes of selection
-// that sourceAttributes has, with their values. Two fingerprints are equal
-// only when copyAttributesOfSelection would copy the same attributes for both.
+// appendAttributesFingerprint gives two sources equal fingerprints only when
+// copyAttributesOfSelection would copy the same attributes from both.
 func appendAttributesFingerprint(buffer []byte, selection []config.Attribute, sourceAttributes pcommon.Map) []byte {
 	for _, selected := range selection {
 		value, ok := sourceAttributes.Get(selected.Key)

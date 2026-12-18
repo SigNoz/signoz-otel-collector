@@ -15,24 +15,18 @@ import (
 	"github.com/SigNoz/signoz-otel-collector/connectors/signozsignaltometricsconnector/program"
 )
 
-// compiledDefinition is a config.MetricDefinition with its programs compiled.
 type compiledDefinition struct {
 	identity  metricIdentity
 	condition *program.Condition
 	value     *program.Value
-	// buckets is set for a histogram.
-	buckets []float64
-	// selectedAttributes are the attributes of a span or log record that
-	// its data point carries, and selectedResourceAttributes those of its
-	// resource that the produced resource carries. Both are sorted by key,
-	// so definitions of one metric give the same attributes the same data
-	// point.
+	buckets   []float64
+	// Both selections are sorted by key, so definitions of one metric give
+	// the same attributes the same data point.
 	selectedAttributes         []config.Attribute
 	selectedResourceAttributes []config.Attribute
 }
 
-// metricIdentity is what makes two metrics the same metric. Definitions with
-// the same identity add to one metric.
+// Definitions with the same metricIdentity add to one metric.
 type metricIdentity struct {
 	name        string
 	unit        string
@@ -40,7 +34,6 @@ type metricIdentity struct {
 	metricType  pmetric.MetricType
 }
 
-// compileDefinition compiles definition's programs against E.
 func compileDefinition[E program.Env](definition config.MetricDefinition) (compiledDefinition, error) {
 	compiled := compiledDefinition{
 		identity: metricIdentity{
@@ -102,20 +95,14 @@ func (definition *compiledDefinition) isSatisfiedBy(spanOrLogAttributes pcommon.
 	return true
 }
 
-// copySelectedAttributes copies the selected attributes that
-// spanOrLogAttributes has to dataPointAttributes.
 func (definition *compiledDefinition) copySelectedAttributes(dataPointAttributes, spanOrLogAttributes pcommon.Map) {
 	copyAttributesOfSelection(dataPointAttributes, definition.selectedAttributes, spanOrLogAttributes)
 }
 
-// copySelectedResourceAttributes copies the selected resource attributes that
-// spanOrLogResourceAttributes has to producedResourceAttributes.
 func (definition *compiledDefinition) copySelectedResourceAttributes(producedResourceAttributes, spanOrLogResourceAttributes pcommon.Map) {
 	copyAttributesOfSelection(producedResourceAttributes, definition.selectedResourceAttributes, spanOrLogResourceAttributes)
 }
 
-// copyAttributesOfSelection copies the attributes of selection that
-// sourceAttributes has to destinationAttributes.
 func copyAttributesOfSelection(destinationAttributes pcommon.Map, selection []config.Attribute, sourceAttributes pcommon.Map) {
 	for _, selected := range selection {
 		if value, ok := sourceAttributes.Get(selected.Key); ok {
