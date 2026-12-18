@@ -62,6 +62,14 @@ func TestConfig(t *testing.T) {
 			},
 		},
 		{
+			name:  "HistogramBuckets_NotStrictlyIncreasing",
+			entry: "non_increasing_buckets",
+			errorMsgs: []string{
+				`failed to validate spans[0] "span.histogram": histogram validation failed: buckets must be strictly increasing, found 50 after 100`,
+				`failed to validate logs[0] "log.histogram": histogram validation failed: buckets must be strictly increasing, found 5 after 5`,
+			},
+		},
+		{
 			name:  "SumWithoutValue",
 			entry: "invalid_sum",
 			errorMsgs: []string{

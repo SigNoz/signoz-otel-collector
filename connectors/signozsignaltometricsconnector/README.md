@@ -54,7 +54,7 @@ The first definition records the duration of every server span of `checkout` in 
 | `attributes` | no | Attributes that become labels, each as `key` and `optional`. A span or log record that lacks a key is not measured, unless the entry has `optional: true`: then it is measured on a data point without that label. |
 | `include_resource_attributes` | no | Resource attributes the metric's resource carries, each as `key`. Left out, it carries none. |
 | `sum` | this or `histogram` | `value`, required: a program that returns the number to add. `"1"` counts the spans or log records that match. |
-| `histogram` | this or `sum` | `value`, required: a program that returns the number to observe. `buckets`, optional: the bucket bounds, by default 2, 4, 6, 8, 10, 50, 100, 200, 400, 800, 1000, 1400, 2000, 5000, 10000, 15000. |
+| `histogram` | this or `sum` | `value`, required: a program that returns the number to observe. `buckets`, optional: the bucket bounds, strictly increasing, by default 2, 4, 6, 8, 10, 50, 100, 200, 400, 800, 1000, 1400, 2000, 5000, 10000, 15000. |
 
 A definition has exactly one of `sum` and `histogram`: that choice is the type of the metric.
 

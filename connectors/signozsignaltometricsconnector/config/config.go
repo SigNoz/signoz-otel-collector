@@ -47,7 +47,8 @@ type Attribute struct {
 }
 
 type Histogram struct {
-	// Buckets left empty are DefaultHistogramBuckets.
+	// Buckets must be strictly increasing. Left empty, they are
+	// DefaultHistogramBuckets.
 	Buckets []float64 `mapstructure:"buckets"`
 	Value   string    `mapstructure:"value"`
 }
@@ -101,6 +102,9 @@ func validateMetricDefinition[E program.Env](definition *MetricDefinition) error
 		if err := validateValueProgram[E](definition.Histogram.Get().Value); err != nil {
 			return fmt.Errorf("histogram validation failed: %w", err)
 		}
+		if err := validateBuckets(definition.Histogram.Get().Buckets); err != nil {
+			return fmt.Errorf("histogram validation failed: %w", err)
+		}
 	}
 	if definition.Sum.HasValue() {
 		metricsDefinedCount++
@@ -124,6 +128,15 @@ func validateAttributes(attrs []Attribute) error {
 			return fmt.Errorf("duplicate key found in attributes config: %s", attr.Key)
 		}
 		seenKeys[attr.Key] = struct{}{}
+	}
+	return nil
+}
+
+func validateBuckets(buckets []float64) error {
+	for i := 1; i < len(buckets); i++ {
+		if buckets[i] <= buckets[i-1] {
+			return fmt.Errorf("buckets must be strictly increasing, found %v after %v", buckets[i], buckets[i-1])
+		}
 	}
 	return nil
 }
