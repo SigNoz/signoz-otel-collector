@@ -29,11 +29,10 @@ func TestResourceBuilder(t *testing.T) {
 			default:
 				assert.Failf(t, "unexpected test case: %s", tt)
 			}
-
-			val, ok := res.Attributes().Get("clickhouse.hostname")
+			clickhouseHostnameAttrVal, ok := res.Attributes().Get("clickhouse.hostname")
 			assert.True(t, ok)
 			if ok {
-				assert.Equal(t, "clickhouse.hostname-val", val.Str())
+				assert.Equal(t, "clickhouse.hostname-val", clickhouseHostnameAttrVal.Str())
 			}
 		})
 	}

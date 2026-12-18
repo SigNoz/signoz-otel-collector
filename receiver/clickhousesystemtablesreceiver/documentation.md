@@ -16,79 +16,79 @@ metrics:
 
 1 if the view's last refresh ended in an exception, 0 otherwise.
 
-| Unit | Metric Type | Value Type |
-| ---- | ----------- | ---------- |
-| 1 | Gauge | Int |
+| Unit | Metric Type | Value Type | Stability |
+| ---- | ----------- | ---------- | --------- |
+| 1 | Gauge | Int | Alpha |
 
 #### Attributes
 
-| Name | Description | Values |
-| ---- | ----------- | ------ |
-| database | Name of the database. | Any Str |
-| view | Name of the (refreshable materialized) view. | Any Str |
+| Name | Description | Values | Requirement Level | Semantic Convention |
+| ---- | ----------- | ------ | ----------------- | ------------------- |
+| database | Name of the database. | Any Str | Recommended | - |
+| view | Name of the (refreshable materialized) view. | Any Str | Recommended | - |
 
 ### clickhouse.view_refresh.last_duration
 
 Duration of the most recent refresh of the view. Compared against the refresh cadence to detect overrun.
 
-| Unit | Metric Type | Value Type |
-| ---- | ----------- | ---------- |
-| s | Gauge | Double |
+| Unit | Metric Type | Value Type | Stability |
+| ---- | ----------- | ---------- | --------- |
+| s | Gauge | Double | Alpha |
 
 #### Attributes
 
-| Name | Description | Values |
-| ---- | ----------- | ------ |
-| database | Name of the database. | Any Str |
-| view | Name of the (refreshable materialized) view. | Any Str |
+| Name | Description | Values | Requirement Level | Semantic Convention |
+| ---- | ----------- | ------ | ----------------- | ------------------- |
+| database | Name of the database. | Any Str | Recommended | - |
+| view | Name of the (refreshable materialized) view. | Any Str | Recommended | - |
 
 ### clickhouse.view_refresh.last_success_age
 
 Seconds since the last successful refresh of the view (now() - last_success_time). Primary staleness signal for refreshable materialized views.
 
-| Unit | Metric Type | Value Type |
-| ---- | ----------- | ---------- |
-| s | Gauge | Int |
+| Unit | Metric Type | Value Type | Stability |
+| ---- | ----------- | ---------- | --------- |
+| s | Gauge | Int | Alpha |
 
 #### Attributes
 
-| Name | Description | Values |
-| ---- | ----------- | ------ |
-| database | Name of the database. | Any Str |
-| view | Name of the (refreshable materialized) view. | Any Str |
+| Name | Description | Values | Requirement Level | Semantic Convention |
+| ---- | ----------- | ------ | ----------------- | ------------------- |
+| database | Name of the database. | Any Str | Recommended | - |
+| view | Name of the (refreshable materialized) view. | Any Str | Recommended | - |
 
 ### clickhouse.view_refresh.progress
 
 Progress of an in-flight refresh, between 0 and 1.
 
-| Unit | Metric Type | Value Type |
-| ---- | ----------- | ---------- |
-| 1 | Gauge | Double |
+| Unit | Metric Type | Value Type | Stability |
+| ---- | ----------- | ---------- | --------- |
+| 1 | Gauge | Double | Alpha |
 
 #### Attributes
 
-| Name | Description | Values |
-| ---- | ----------- | ------ |
-| database | Name of the database. | Any Str |
-| view | Name of the (refreshable materialized) view. | Any Str |
+| Name | Description | Values | Requirement Level | Semantic Convention |
+| ---- | ----------- | ------ | ----------------- | ------------------- |
+| database | Name of the database. | Any Str | Recommended | - |
+| view | Name of the (refreshable materialized) view. | Any Str | Recommended | - |
 
 ### clickhouse.view_refresh.retry
 
 Current retry count for the view's refresh.
 
-| Unit | Metric Type | Value Type |
-| ---- | ----------- | ---------- |
-| {retries} | Gauge | Int |
+| Unit | Metric Type | Value Type | Stability |
+| ---- | ----------- | ---------- | --------- |
+| {retries} | Gauge | Int | Alpha |
 
 #### Attributes
 
-| Name | Description | Values |
-| ---- | ----------- | ------ |
-| database | Name of the database. | Any Str |
-| view | Name of the (refreshable materialized) view. | Any Str |
+| Name | Description | Values | Requirement Level | Semantic Convention |
+| ---- | ----------- | ------ | ----------------- | ------------------- |
+| database | Name of the database. | Any Str | Recommended | - |
+| view | Name of the (refreshable materialized) view. | Any Str | Recommended | - |
 
 ## Resource Attributes
 
-| Name | Description | Values | Enabled |
-| ---- | ----------- | ------ | ------- |
-| clickhouse.hostname | Hostname of the ClickHouse replica the row was read from. | Any Str | true |
+| Name | Description | Values | Enabled | Semantic Convention | Stability |
+| ---- | ----------- | ------ | ------- | ------------------- | --------- |
+| clickhouse.hostname | Hostname of the ClickHouse replica the row was read from. | Any Str | true | - | - |
