@@ -14,36 +14,6 @@ Time to write one batch's rows to ClickHouse.
 | ---- | ----------- | ---------- | --------- |
 | s | Histogram | Double | Alpha |
 
-### otelcol.signozlogspatternexporter.lines
-
-Lines mined. A retried line counts once per attempt.
-
-| Unit | Metric Type | Value Type | Monotonic | Stability |
-| ---- | ----------- | ---------- | --------- | --------- |
-| {line} | Sum | Int | true | Alpha |
-
-### otelcol.signozlogspatternexporter.pattern.changes
-
-Patterns created or widened.
-
-| Unit | Metric Type | Value Type | Monotonic | Stability |
-| ---- | ----------- | ---------- | --------- | --------- |
-| {change} | Sum | Int | true | Alpha |
-
-#### Attributes
-
-| Name | Description | Values | Semantic Convention |
-| ---- | ----------- | ------ | ------------------- |
-| kind | new: a pattern was created. widened: a pattern's template gained a wildcard and its ID changed. | Str: ``new``, ``widened`` | - |
-
-### otelcol.signozlogspatternexporter.pattern.count
-
-Patterns in this collector's tree.
-
-| Unit | Metric Type | Value Type | Monotonic | Stability |
-| ---- | ----------- | ---------- | --------- | --------- |
-| {pattern} | Sum | Int | false | Alpha |
-
 ### otelcol.signozlogspatternexporter.rows
 
 Rows given to an insert, by outcome. A retried row counts once per attempt.

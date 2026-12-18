@@ -25,14 +25,11 @@ func Tracer(settings component.TelemetrySettings) trace.Tracer {
 // TelemetryBuilder provides an interface for components to report telemetry
 // as defined in metadata and user config.
 type TelemetryBuilder struct {
-	meter                                   metric.Meter
-	mu                                      sync.Mutex
-	registrations                           []metric.Registration
-	SignozlogspatternexporterFlushDuration  metric.Float64Histogram
-	SignozlogspatternexporterLines          metric.Int64ObservableCounter
-	SignozlogspatternexporterPatternChanges metric.Int64ObservableCounter
-	SignozlogspatternexporterPatternCount   metric.Int64ObservableUpDownCounter
-	SignozlogspatternexporterRows           metric.Int64ObservableCounter
+	meter                                  metric.Meter
+	mu                                     sync.Mutex
+	registrations                          []metric.Registration
+	SignozlogspatternexporterFlushDuration metric.Float64Histogram
+	SignozlogspatternexporterRows          metric.Int64ObservableCounter
 }
 
 // TelemetryBuilderOption applies changes to default builder.
@@ -44,51 +41,6 @@ type telemetryBuilderOptionFunc func(mb *TelemetryBuilder)
 
 func (tbof telemetryBuilderOptionFunc) apply(mb *TelemetryBuilder) {
 	tbof(mb)
-}
-
-// RegisterSignozlogspatternexporterLinesCallback sets callback for observable SignozlogspatternexporterLines metric.
-func (builder *TelemetryBuilder) RegisterSignozlogspatternexporterLinesCallback(cb metric.Int64Callback) error {
-	reg, err := builder.meter.RegisterCallback(func(ctx context.Context, o metric.Observer) error {
-		cb(ctx, &observerInt64{inst: builder.SignozlogspatternexporterLines, obs: o})
-		return nil
-	}, builder.SignozlogspatternexporterLines)
-	if err != nil {
-		return err
-	}
-	builder.mu.Lock()
-	defer builder.mu.Unlock()
-	builder.registrations = append(builder.registrations, reg)
-	return nil
-}
-
-// RegisterSignozlogspatternexporterPatternChangesCallback sets callback for observable SignozlogspatternexporterPatternChanges metric.
-func (builder *TelemetryBuilder) RegisterSignozlogspatternexporterPatternChangesCallback(cb metric.Int64Callback) error {
-	reg, err := builder.meter.RegisterCallback(func(ctx context.Context, o metric.Observer) error {
-		cb(ctx, &observerInt64{inst: builder.SignozlogspatternexporterPatternChanges, obs: o})
-		return nil
-	}, builder.SignozlogspatternexporterPatternChanges)
-	if err != nil {
-		return err
-	}
-	builder.mu.Lock()
-	defer builder.mu.Unlock()
-	builder.registrations = append(builder.registrations, reg)
-	return nil
-}
-
-// RegisterSignozlogspatternexporterPatternCountCallback sets callback for observable SignozlogspatternexporterPatternCount metric.
-func (builder *TelemetryBuilder) RegisterSignozlogspatternexporterPatternCountCallback(cb metric.Int64Callback) error {
-	reg, err := builder.meter.RegisterCallback(func(ctx context.Context, o metric.Observer) error {
-		cb(ctx, &observerInt64{inst: builder.SignozlogspatternexporterPatternCount, obs: o})
-		return nil
-	}, builder.SignozlogspatternexporterPatternCount)
-	if err != nil {
-		return err
-	}
-	builder.mu.Lock()
-	defer builder.mu.Unlock()
-	builder.registrations = append(builder.registrations, reg)
-	return nil
 }
 
 // RegisterSignozlogspatternexporterRowsCallback sets callback for observable SignozlogspatternexporterRows metric.
@@ -139,24 +91,6 @@ func NewTelemetryBuilder(settings component.TelemetrySettings, options ...Teleme
 		metric.WithDescription("Time to write one batch's rows to ClickHouse. [Alpha]"),
 		metric.WithUnit("s"),
 		metric.WithExplicitBucketBoundaries([]float64{0.01, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30}...),
-	)
-	errs = errors.Join(errs, err)
-	builder.SignozlogspatternexporterLines, err = builder.meter.Int64ObservableCounter(
-		"otelcol.signozlogspatternexporter.lines",
-		metric.WithDescription("Lines mined. A retried line counts once per attempt. [Alpha]"),
-		metric.WithUnit("{line}"),
-	)
-	errs = errors.Join(errs, err)
-	builder.SignozlogspatternexporterPatternChanges, err = builder.meter.Int64ObservableCounter(
-		"otelcol.signozlogspatternexporter.pattern.changes",
-		metric.WithDescription("Patterns created or widened. [Alpha]"),
-		metric.WithUnit("{change}"),
-	)
-	errs = errors.Join(errs, err)
-	builder.SignozlogspatternexporterPatternCount, err = builder.meter.Int64ObservableUpDownCounter(
-		"otelcol.signozlogspatternexporter.pattern.count",
-		metric.WithDescription("Patterns in this collector's tree. [Alpha]"),
-		metric.WithUnit("{pattern}"),
 	)
 	errs = errors.Join(errs, err)
 	builder.SignozlogspatternexporterRows, err = builder.meter.Int64ObservableCounter(

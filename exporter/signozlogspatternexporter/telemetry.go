@@ -26,9 +26,6 @@ const (
 )
 
 var (
-	changeNew     = metric.WithAttributeSet(attribute.NewSet(attribute.String("kind", "new")))
-	changeWidened = metric.WithAttributeSet(attribute.NewSet(attribute.String("kind", "widened")))
-
 	kindNames   = [kindCount]string{"mapping", "template", "evolution"}
 	resultNames = [resultCount]string{"written", "failed"}
 )
@@ -47,19 +44,6 @@ func newTelemetry(settings component.TelemetrySettings, e *logsExporter) (*metad
 		}
 	}
 	err = errors.Join(
-		builder.RegisterSignozlogspatternexporterLinesCallback(func(_ context.Context, o metric.Int64Observer) error {
-			o.Observe(e.lines.Load())
-			return nil
-		}),
-		builder.RegisterSignozlogspatternexporterPatternChangesCallback(func(_ context.Context, o metric.Int64Observer) error {
-			o.Observe(e.created.Load(), changeNew)
-			o.Observe(e.widened.Load(), changeWidened)
-			return nil
-		}),
-		builder.RegisterSignozlogspatternexporterPatternCountCallback(func(_ context.Context, o metric.Int64Observer) error {
-			o.Observe(int64(len(e.miner.Patterns())))
-			return nil
-		}),
 		builder.RegisterSignozlogspatternexporterRowsCallback(func(_ context.Context, o metric.Int64Observer) error {
 			for k := range kindCount {
 				for r := range resultCount {
