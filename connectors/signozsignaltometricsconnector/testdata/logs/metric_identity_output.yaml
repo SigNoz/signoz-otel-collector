@@ -26,9 +26,9 @@ resourceMetrics:
                     - 200
                   sum: 128
                   timeUnixNano: "1000000"
-            name: metric.log.duration
+            name: signoz.derived.metric.log.duration
           - description: Logrecords as sum with log.duration from attributes
-            name: metric.log.duration
+            name: signoz.derived.metric.log.duration
             sum:
               aggregationTemporality: 1
               isMonotonic: true

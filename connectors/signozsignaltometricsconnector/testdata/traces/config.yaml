@@ -1,27 +1,27 @@
 signoz_signal_to_metrics/sum:
   spans:
-    - name: with_resource_foo_only
+    - name: signoz.derived.with_resource_foo_only
       description: Spans with resource attribute including resource.foo as a int sum metric
       unit: s
       include_resource_attributes:
         - key: resource.foo
       sum:
         value: int(duration_nano / 1e9)
-    - name: http.trace.span.duration
+    - name: signoz.derived.http.trace.span.duration
       description: Span duration for HTTP spans as a int sum metric
       unit: s
       attributes:
         - key: http.response.status_code
       sum:
         value: int(duration_nano / 1e9)
-    - name: db.trace.span.duration
+    - name: signoz.derived.db.trace.span.duration
       description: Span duration for DB spans as a int sum metric
       unit: s
       attributes:
         - key: db.system
       sum:
         value: int(duration_nano / 1e9)
-    - name: msg.trace.span.duration
+    - name: signoz.derived.msg.trace.span.duration
       description: Span duration for messaging spans as a double sum metric
       unit: s
       condition: resource['404.attribute'] != nil or resource['resource.foo'] != nil # Will evaluate to true
@@ -29,7 +29,7 @@ signoz_signal_to_metrics/sum:
         - key: messaging.system
       sum:
         value: duration_nano / 1e9
-    - name: ignored.sum
+    - name: signoz.derived.ignored.sum
       description: Will be ignored due to condition evaluating to false
       unit: s
       condition: resource['404.attribute'] != nil # Will evaluate to false
@@ -39,35 +39,35 @@ signoz_signal_to_metrics/sum:
         value: duration_nano / 1e9
 signoz_signal_to_metrics/histograms:
   spans:
-    - name: with_resource_filter # with resource.foo filter
+    - name: signoz.derived.with_resource_filter # with resource.foo filter
       description: Spans with resource attribute including resource.foo as a histogram metric
       unit: ms
       include_resource_attributes:
         - key: resource.foo
       histogram:
         value: int(duration_nano / 1e6)
-    - name: with_resource_filter # with resource.bar filter
+    - name: signoz.derived.with_resource_filter # with resource.bar filter
       description: Spans with resource attribute including resource.bar as a histogram metric
       unit: ms
       include_resource_attributes:
         - key: resource.bar
       histogram:
         value: int(duration_nano / 1e6)
-    - name: http.trace.span.duration
+    - name: signoz.derived.http.trace.span.duration
       description: Span duration for HTTP spans as a histogram metric
       unit: ms
       attributes:
         - key: http.response.status_code
       histogram:
         value: int(duration_nano / 1e6)
-    - name: db.trace.span.duration
+    - name: signoz.derived.db.trace.span.duration
       description: Span duration for DB spans as a histogram metric
       unit: ms
       attributes:
         - key: db.system
       histogram:
         value: int(duration_nano / 1e6)
-    - name: msg.trace.span.duration
+    - name: signoz.derived.msg.trace.span.duration
       description: Span duration for messaging spans as a histogram metric
       unit: ms
       condition: resource['404.attribute'] != nil or resource['resource.foo'] != nil # Will evaluate to true
@@ -75,7 +75,7 @@ signoz_signal_to_metrics/histograms:
         - key: messaging.system
       histogram:
         value: int(duration_nano / 1e6)
-    - name: ignored.histogram
+    - name: signoz.derived.ignored.histogram
       description: Will be ignored due to condition evaluating to false
       unit: ms
       condition: resource['404.attribute'] != nil # Will evaluate to false
@@ -83,7 +83,7 @@ signoz_signal_to_metrics/histograms:
         - key: messaging.system
       histogram:
         value: int(duration_nano / 1e6)
-    - name: optional.histogram
+    - name: signoz.derived.optional.histogram
       description: The configured optional attribute will be added as-is
       unit: ms
       include_resource_attributes:
@@ -95,12 +95,12 @@ signoz_signal_to_metrics/histograms:
         value: int(duration_nano / 1e6)
 signoz_signal_to_metrics/metric_identity:
   spans:
-    - name: metric.trace.duration
+    - name: signoz.derived.metric.trace.duration
       description: Spans with resource attribute including resource.foo as a histogram metric
       unit: ms
       histogram:
         value: int(duration_nano / 1e6)
-    - name: metric.trace.duration
+    - name: signoz.derived.metric.trace.duration
       description: Spans with resource attribute including resource.foo as a sum metric
       unit: ms
       sum:

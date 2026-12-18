@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"regexp"
+	"strings"
 
 	"go.opentelemetry.io/collector/config/configoptional"
 
@@ -14,6 +16,12 @@ import (
 )
 
 // Config may leave either list empty.
+const MetricNamePrefix = "signoz.derived."
+
+// metricNameAfterPrefixRule is the name rule of the SigNoz semantic
+// conventions.
+var metricNameAfterPrefixRule = regexp.MustCompile(`^[a-z][a-z0-9]*([._][a-z0-9]+)*$`)
+
 type Config struct {
 	SpanToMetricDefinitions []MetricDefinition `mapstructure:"spans"`
 	LogToMetricDefinitions  []MetricDefinition `mapstructure:"logs"`
@@ -77,8 +85,8 @@ func (c *Config) Validate() error {
 }
 
 func validateMetricDefinition[E program.Env](definition *MetricDefinition) error {
-	if definition.Name == "" {
-		return errors.New("missing required metric name configuration")
+	if err := ValidateMetricName(definition.Name); err != nil {
+		return err
 	}
 	if err := validateAttributes(definition.IncludeResourceAttributes); err != nil {
 		return fmt.Errorf("include_resource_attributes validation failed: %w", err)
@@ -108,6 +116,22 @@ func validateMetricDefinition[E program.Env](definition *MetricDefinition) error
 	}
 	if metricsDefinedCount != 1 {
 		return fmt.Errorf("exactly one of the metrics must be defined, %d found", metricsDefinedCount)
+	}
+	return nil
+}
+
+// ValidateMetricName does not check that the name is free: only the app
+// knows which metrics exist.
+func ValidateMetricName(name string) error {
+	if name == "" {
+		return errors.New("missing required metric name configuration")
+	}
+	afterPrefix, hasPrefix := strings.CutPrefix(name, MetricNamePrefix)
+	if !hasPrefix {
+		return fmt.Errorf("metric name must start with %q", MetricNamePrefix)
+	}
+	if !metricNameAfterPrefixRule.MatchString(afterPrefix) {
+		return fmt.Errorf("metric name after %q must be lowercase letters and digits in segments separated by '.' or '_', starting with a letter", MetricNamePrefix)
 	}
 	return nil
 }

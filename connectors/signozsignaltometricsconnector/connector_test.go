@@ -115,14 +115,14 @@ func TestConnectorRunTimeError(t *testing.T) {
 		{
 			name: "ValueFails_SkipsSpans_LogsOnce",
 			definition: config.MetricDefinition{
-				Name: "retry.count.sum",
+				Name: "signoz.derived.retry.count.sum",
 				Sum:  configoptional.Some(config.Sum{Value: "float(attributes['retry.count'])"}),
 			},
 		},
 		{
 			name: "ConditionFails_SkipsSpans_LogsOnce",
 			definition: config.MetricDefinition{
-				Name:      "retried.retry.count.sum",
+				Name:      "signoz.derived.retried.retry.count.sum",
 				Condition: "float(attributes['retry.count']) > 1",
 				Sum:       configoptional.Some(config.Sum{Value: "float(attributes['retry.count'])"}),
 			},
@@ -190,12 +190,12 @@ func TestConnectorWithoutMatches(t *testing.T) {
 	next := &consumertest.MetricsSink{}
 	cfg := &config.Config{
 		SpanToMetricDefinitions: []config.MetricDefinition{{
-			Name:      "span.count",
+			Name:      "signoz.derived.span.count",
 			Condition: "name == 'no-such-span'",
 			Sum:       configoptional.Some(config.Sum{Value: "1"}),
 		}},
 		LogToMetricDefinitions: []config.MetricDefinition{{
-			Name:       "log.count",
+			Name:       "signoz.derived.log.count",
 			Attributes: []config.Attribute{{Key: "no.such.attribute"}},
 			Sum:        configoptional.Some(config.Sum{Value: "1"}),
 		}},
@@ -325,7 +325,7 @@ func newBenchMetricDefinitions(attributeKey string) []config.MetricDefinition {
 	}
 	return []config.MetricDefinition{
 		{
-			Name:                      "test.histogram",
+			Name:                      "signoz.derived.test.histogram",
 			Description:               "Test histogram",
 			Unit:                      "ms",
 			IncludeResourceAttributes: selectedResourceAttributes,
@@ -336,7 +336,7 @@ func newBenchMetricDefinitions(attributeKey string) []config.MetricDefinition {
 			}),
 		},
 		{
-			Name:                      "test.sum",
+			Name:                      "signoz.derived.test.sum",
 			Description:               "Test sum",
 			Unit:                      "ms",
 			IncludeResourceAttributes: selectedResourceAttributes,

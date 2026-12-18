@@ -48,10 +48,10 @@ resourceMetrics:
                     - 15000
                   sum: 30902
                   timeUnixNano: "1000000"
-            name: metric.trace.duration
+            name: signoz.derived.metric.trace.duration
             unit: ms
           - description: Spans with resource attribute including resource.foo as a sum metric
-            name: metric.trace.duration
+            name: signoz.derived.metric.trace.duration
             sum:
               aggregationTemporality: 1
               isMonotonic: true

@@ -1,6 +1,6 @@
 signoz_signal_to_metrics/duplicate_attributes:
   spans:
-    - name: span.sum
+    - name: signoz.derived.span.sum
       attributes:
         - key: key.1
         - key: key.1
@@ -8,7 +8,7 @@ signoz_signal_to_metrics/duplicate_attributes:
       sum:
         value: "1"
   logs:
-    - name: log.sum
+    - name: signoz.derived.log.sum
       attributes:
         - key: key.1
         - key: key.1
@@ -20,14 +20,14 @@ signoz_signal_to_metrics/empty:
   logs: []
 signoz_signal_to_metrics/invalid_condition:
   spans:
-    - name: span.sum
+    - name: signoz.derived.span.sum
       attributes:
         - key: key.1
       condition: bad_condition
       sum:
         value: "1"
   logs:
-    - name: log.sum
+    - name: signoz.derived.log.sum
       attributes:
         - key: key.1
       condition: bad_condition
@@ -35,42 +35,42 @@ signoz_signal_to_metrics/invalid_condition:
         value: "1"
 signoz_signal_to_metrics/invalid_histogram:
   spans:
-    - name: span.histogram
+    - name: signoz.derived.span.histogram
       attributes:
         - key: key.1
       histogram: {}
   logs:
-    - name: log.histogram
+    - name: signoz.derived.log.histogram
       attributes:
         - key: key.1
       histogram: {}
 signoz_signal_to_metrics/invalid_sum:
   spans:
-    - name: span.sum
+    - name: signoz.derived.span.sum
       attributes:
         - key: key.1
       sum: {}
   logs:
-    - name: log.sum
+    - name: signoz.derived.log.sum
       attributes:
         - key: key.1
       sum: {}
 signoz_signal_to_metrics/invalid_value_program:
   spans:
-    - name: span.sum
+    - name: signoz.derived.span.sum
       attributes:
         - key: key.1
       sum:
         value: bad_statement(1)
   logs:
-    - name: log.sum
+    - name: signoz.derived.log.sum
       attributes:
         - key: key.1
       sum:
         value: bad_statement(1)
 signoz_signal_to_metrics/multiple_metric:
   spans:
-    - name: span.sum
+    - name: signoz.derived.span.sum
       attributes:
         - key: key.1
       sum:
@@ -78,7 +78,7 @@ signoz_signal_to_metrics/multiple_metric:
       histogram:
         value: "1"
   logs:
-    - name: log.sum
+    - name: signoz.derived.log.sum
       attributes:
         - key: key.1
       sum:
@@ -87,52 +87,52 @@ signoz_signal_to_metrics/multiple_metric:
         value: "1"
 signoz_signal_to_metrics/no_key_attributes:
   spans:
-    - name: span.sum
+    - name: signoz.derived.span.sum
       attributes:
         - optional: true
       sum:
         value: "1"
   logs:
-    - name: log.sum
+    - name: signoz.derived.log.sum
       attributes:
         - optional: true
       sum:
         value: "1"
 signoz_signal_to_metrics/non_finite_buckets:
   spans:
-    - name: span.histogram
+    - name: signoz.derived.span.histogram
       histogram:
         buckets: [10, .nan]
         value: duration_nano
   logs:
-    - name: log.histogram
+    - name: signoz.derived.log.histogram
       histogram:
         buckets: [1, 5, .inf]
         value: severity_number
 signoz_signal_to_metrics/non_increasing_buckets:
   spans:
-    - name: span.histogram
+    - name: signoz.derived.span.histogram
       histogram:
         buckets: [10, 100, 50]
         value: duration_nano
   logs:
-    - name: log.histogram
+    - name: signoz.derived.log.histogram
       histogram:
         buckets: [1, 5, 5]
         value: severity_number
 signoz_signal_to_metrics/other_signal_fields:
   spans:
-    - name: span.sum
+    - name: signoz.derived.span.sum
       condition: body contains 'payment failed'
       sum:
         value: "1"
   logs:
-    - name: log.sum
+    - name: signoz.derived.log.sum
       sum:
         value: duration_nano
 signoz_signal_to_metrics/valid_full:
   spans:
-    - name: span.histogram
+    - name: signoz.derived.span.histogram
       description: Histogram
       unit: us
       include_resource_attributes:
@@ -145,12 +145,12 @@ signoz_signal_to_metrics/valid_full:
       histogram:
         buckets: [1.1, 11.1, 111.1]
         value: duration_nano / 1000
-    - name: span.count
+    - name: signoz.derived.span.count
       description: Count
       sum:
         value: "1"
   logs:
-    - name: log.sum
+    - name: signoz.derived.log.sum
       description: Sum
       unit: "1"
       include_resource_attributes:
@@ -162,7 +162,7 @@ signoz_signal_to_metrics/valid_full:
       condition: severity_text == 'ERROR' and body contains 'payment failed' and not (attributes['reason'] matches '^retry')
       sum:
         value: float(attributes['amount'])
-    - name: log.histogram
+    - name: signoz.derived.log.histogram
       description: Histogram without buckets
       histogram:
         value: severity_number

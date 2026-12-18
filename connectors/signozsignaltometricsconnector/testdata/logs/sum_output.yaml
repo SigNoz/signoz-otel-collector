@@ -3,7 +3,7 @@ resourceMetrics:
     scopeMetrics:
       - metrics:
           - description: Count total number of log records
-            name: total.logrecords.sum
+            name: signoz.derived.total.logrecords.sum
             sum:
               aggregationTemporality: 1
               dataPoints:
@@ -15,7 +15,7 @@ resourceMetrics:
                   timeUnixNano: "1000000"
               isMonotonic: true
           - description: Count total number of log records as per log.foo attribute
-            name: log.foo.sum
+            name: signoz.derived.log.foo.sum
             sum:
               aggregationTemporality: 1
               dataPoints:
@@ -39,7 +39,7 @@ resourceMetrics:
                   timeUnixNano: "1000000"
               isMonotonic: true
           - description: Count total number of log records as per log.bar attribute
-            name: log.bar.sum
+            name: signoz.derived.log.bar.sum
             sum:
               aggregationTemporality: 1
               dataPoints:
@@ -72,7 +72,7 @@ resourceMetrics:
     scopeMetrics:
       - metrics:
           - description: Count total number of log records with resource attribute foo
-            name: total.logrecords.resource.foo.sum
+            name: signoz.derived.total.logrecords.resource.foo.sum
             sum:
               aggregationTemporality: 1
               dataPoints:

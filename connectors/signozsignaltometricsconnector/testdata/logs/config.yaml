@@ -1,29 +1,29 @@
 signoz_signal_to_metrics/sum:
   logs:
-    - name: total.logrecords.sum
+    - name: signoz.derived.total.logrecords.sum
       description: Count total number of log records
       sum:
         value: "1"
-    - name: total.logrecords.resource.foo.sum
+    - name: signoz.derived.total.logrecords.resource.foo.sum
       description: Count total number of log records with resource attribute foo
       include_resource_attributes:
         - key: resource.foo
       sum:
         value: "1"
-    - name: log.foo.sum
+    - name: signoz.derived.log.foo.sum
       description: Count total number of log records as per log.foo attribute
       attributes:
         - key: log.foo
       sum:
         value: "1"
-    - name: log.bar.sum
+    - name: signoz.derived.log.bar.sum
       description: Count total number of log records as per log.bar attribute
       condition: resource['404.attribute'] != nil or resource['resource.foo'] != nil # Will evaluate to true
       attributes:
         - key: log.bar
       sum:
         value: "1"
-    - name: ignored.sum
+    - name: signoz.derived.ignored.sum
       description: Will be ignored due to condition evaluating to false
       condition: resource['404.attribute'] != nil # Will evaluate to false
       attributes:
@@ -32,26 +32,26 @@ signoz_signal_to_metrics/sum:
         value: "2"
 signoz_signal_to_metrics/histograms:
   logs:
-    - name: total.logrecords.histogram
+    - name: signoz.derived.total.logrecords.histogram
       description: Logrecords as histogram with log.duration from attributes
       histogram:
         value: attributes['log.duration']
         buckets: [1, 10, 50, 100, 200]
-    - name: total.logrecords.resource.foo.histogram
+    - name: signoz.derived.total.logrecords.resource.foo.histogram
       description: Logrecords with resource attribute foo as histogram with log.duration from attributes
       include_resource_attributes:
         - key: resource.foo
       histogram:
         value: attributes['log.duration']
         buckets: [1, 10, 50, 100, 200]
-    - name: log.foo.histogram
+    - name: signoz.derived.log.foo.histogram
       description: Count total number of log records as per log.foo attribute as histogram with log.duration from attributes
       attributes:
         - key: log.foo
       histogram:
         value: attributes['log.duration']
         buckets: [1, 10, 50, 100, 200]
-    - name: log.bar.histogram
+    - name: signoz.derived.log.bar.histogram
       description: Count total number of log records as per log.bar attribute as histogram with log.duration from attributes
       condition: resource['404.attribute'] != nil or resource['resource.foo'] != nil # Will evaluate to true
       attributes:
@@ -59,7 +59,7 @@ signoz_signal_to_metrics/histograms:
       histogram:
         value: attributes['log.duration']
         buckets: [1, 10, 50, 100, 200]
-    - name: ignored.histogram
+    - name: signoz.derived.ignored.histogram
       description: Will be ignored due to condition evaluating to false
       condition: resource['404.attribute'] != nil # Will evaluate to false
       attributes:
@@ -69,12 +69,12 @@ signoz_signal_to_metrics/histograms:
         buckets: [1, 50, 200]
 signoz_signal_to_metrics/metric_identity:
   logs:
-    - name: metric.log.duration
+    - name: signoz.derived.metric.log.duration
       description: Logrecords as histogram with log.duration from attributes
       histogram:
         value: attributes['log.duration']
         buckets: [1, 10, 50, 100, 200]
-    - name: metric.log.duration
+    - name: signoz.derived.metric.log.duration
       description: Logrecords as sum with log.duration from attributes
       sum:
         value: attributes['log.duration']

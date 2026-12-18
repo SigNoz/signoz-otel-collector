@@ -55,7 +55,7 @@ func TestAggregateOneIntoMetricsAttributes(t *testing.T) {
 	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {
 			definition, err := compileDefinition[program.Span](config.MetricDefinition{
-				Name:       "span.count",
+				Name:       "signoz.derived.span.count",
 				Attributes: testCase.attributes,
 				Sum:        configoptional.Some(config.Sum{Value: "1"}),
 			})
@@ -115,7 +115,7 @@ func TestAggregateOneIntoMetricsResourceAttributes(t *testing.T) {
 	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {
 			definition, err := compileDefinition[program.Span](config.MetricDefinition{
-				Name:                      "span.count",
+				Name:                      "signoz.derived.span.count",
 				IncludeResourceAttributes: testCase.includeResourceAttributes,
 				Sum:                       configoptional.Some(config.Sum{Value: "1"}),
 			})
@@ -180,7 +180,7 @@ func TestAggregateOneIntoMetricsSumValueTypes(t *testing.T) {
 	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {
 			definition, err := compileDefinition[program.Span](config.MetricDefinition{
-				Name: "order.amount",
+				Name: "signoz.derived.order.amount",
 				Sum:  configoptional.Some(config.Sum{Value: "attributes['amount']"}),
 			})
 			require.NoError(t, err)
@@ -215,7 +215,7 @@ func TestAggregateOneIntoMetricsHistogramBuckets(t *testing.T) {
 	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {
 			definition, err := compileDefinition[program.Span](config.MetricDefinition{
-				Name:      "payload.size",
+				Name:      "signoz.derived.payload.size",
 				Histogram: configoptional.Some(config.Histogram{Buckets: []float64{10, 100}, Value: "attributes['size']"}),
 			})
 			require.NoError(t, err)
@@ -296,7 +296,7 @@ func TestAppendAttributesFingerprint(t *testing.T) {
 	computeFingerprint := func(t *testing.T, attributes []config.Attribute, span map[string]any) string {
 		t.Helper()
 		definition, err := compileDefinition[program.Span](config.MetricDefinition{
-			Name:       "span.count",
+			Name:       "signoz.derived.span.count",
 			Attributes: attributes,
 			Sum:        configoptional.Some(config.Sum{Value: "1"}),
 		})

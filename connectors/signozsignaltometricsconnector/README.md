@@ -48,7 +48,7 @@ The first definition records the duration of every server span of `checkout` in 
 
 | Field | Required | Meaning |
 |---|---|---|
-| `name` | yes | Name of the metric. |
+| `name` | yes | Name of the metric. It starts with `signoz.derived.`; the rest is lowercase letters and digits in segments separated by `.` or `_`, starting with a letter. |
 | `description`, `unit` | no | Set on the metric as given. |
 | `condition` | no | A program that returns true for the spans or log records to measure. Left out, all are measured. |
 | `attributes` | no | Attributes that become labels, each as `key` and `optional`. A span or log record that lacks a key is not measured, unless the entry has `optional: true`: then it is measured on a data point without that label. |
