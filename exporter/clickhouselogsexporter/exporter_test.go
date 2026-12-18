@@ -1096,3 +1096,207 @@ func TestGetJSONColumnBodyEmptyMap(t *testing.T) {
 
 	assert.Equal(t, string(b), getJSONColumnBody(body.Map().AsRaw()))
 }
+
+type failingLogsBatchConn struct {
+	driver.Conn
+	onLogsAppend func() error
+}
+
+func (c *failingLogsBatchConn) PrepareBatch(ctx context.Context, query string, opts ...driver.PrepareBatchOption) (driver.Batch, error) {
+	b, err := c.Conn.PrepareBatch(ctx, query, opts...)
+	if err != nil || !strings.Contains(query, "distributed_logs_v2 (") {
+		return b, err
+	}
+	return &failingLogsBatch{Batch: b, onAppend: c.onLogsAppend}, nil
+}
+
+type failingLogsBatch struct {
+	driver.Batch
+	onAppend func() error
+}
+
+func (b *failingLogsBatch) Append(v ...any) error {
+	if err := b.onAppend(); err != nil {
+		return err
+	}
+	return b.Batch.Append(v...)
+}
+
+func TestPushLogsData_EarlyConsumerExitUnblocksProducersAndReleasesLimiter(t *testing.T) {
+	testCases := []struct {
+		name           string
+		concurrency    int
+		recordCount    int
+		cancelBefore   bool
+		appendErr      error
+		wantErrContain string
+	}{
+		{
+			name:           "ConsumerAppendError_UnblocksProducersAndAllowsSubsequentPush",
+			concurrency:    1,
+			recordCount:    4,
+			appendErr:      errors.New("simulated append failure"),
+			wantErrContain: "simulated append failure",
+		},
+		{
+			name:           "MultiProducerAppendError_UnblocksAllProducersAndReleasesLimiter",
+			concurrency:    2,
+			recordCount:    8,
+			appendErr:      errors.New("multi-producer append failure"),
+			wantErrContain: "multi-producer append failure",
+		},
+		{
+			name:           "ContextCanceledDuringAppend_UnblocksProducersAndReturnsCanceled",
+			concurrency:    1,
+			recordCount:    4,
+			cancelBefore:   true,
+			wantErrContain: context.Canceled.Error(),
+		},
+		{
+			name:           "ContextCanceledWithMultiProducerBackpressure_UnblocksAndReturnsCanceled",
+			concurrency:    2,
+			recordCount:    8,
+			cancelBefore:   true,
+			wantErrContain: context.Canceled.Error(),
+		},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			mock, err := cmock.NewClickHouseWithQueryMatcher(nil, sqlmock.QueryMatcherRegexp)
+			require.NoError(t, err)
+
+			// First push prepares 4 batches before producer/consumer starts, then closes them on error.
+			tagStmt1 := mock.ExpectPrepareBatch("INSERT INTO signoz_logs.distributed_tag_attributes_v2")
+			attrKeys1 := mock.ExpectPrepareBatch("INSERT INTO signoz_logs.distributed_logs_attribute_keys")
+			resKeys1 := mock.ExpectPrepareBatch("INSERT INTO signoz_logs.distributed_logs_resource_keys")
+			_ = mock.ExpectPrepareBatch("INSERT INTO signoz_logs.distributed_logs_v2.*")
+			tagStmt1.ExpectAppend()
+			attrKeys1.ExpectAppend()
+			resKeys1.ExpectAppend()
+
+			// Second push verifies limiter slots were released and pipeline recovers cleanly.
+			tagStmt2 := mock.ExpectPrepareBatch("INSERT INTO signoz_logs.distributed_tag_attributes_v2")
+			attrKeys2 := mock.ExpectPrepareBatch("INSERT INTO signoz_logs.distributed_logs_attribute_keys")
+			resKeys2 := mock.ExpectPrepareBatch("INSERT INTO signoz_logs.distributed_logs_resource_keys")
+			logsStmt2 := mock.ExpectPrepareBatch("INSERT INTO signoz_logs.distributed_logs_v2.*")
+			resStmt2 := mock.ExpectPrepareBatch("INSERT INTO signoz_logs.distributed_logs_v2_resource.*")
+			tagStmt2.ExpectAppend()
+			tagStmt2.ExpectSend()
+			attrKeys2.ExpectAppend()
+			attrKeys2.ExpectSend()
+			resKeys2.ExpectAppend()
+			resKeys2.ExpectSend()
+			logsStmt2.ExpectAppend()
+			logsStmt2.ExpectSend()
+			resStmt2.ExpectAppend()
+			resStmt2.ExpectSend()
+
+			mock.ExpectClose()
+
+			pushCtx, cancelPush := context.WithCancel(context.Background())
+			defer cancelPush()
+
+			appendStarted := make(chan struct{})
+			releaseAppend := make(chan struct{})
+			var startOnce sync.Once
+			appendCount := 0
+			var mu sync.Mutex
+			conn := &failingLogsBatchConn{
+				Conn: mock,
+				onLogsAppend: func() error {
+					mu.Lock()
+					appendCount++
+					n := appendCount
+					mu.Unlock()
+					if n == 1 {
+						if testCase.cancelBefore {
+							startOnce.Do(func() { close(appendStarted) })
+							<-releaseAppend
+							return nil
+						}
+						if testCase.appendErr != nil {
+							return testCase.appendErr
+						}
+					}
+					return nil
+				},
+			}
+
+			opts := append(testOptions(t),
+				WithClickHouseClient(conn),
+				WithNewUsageCollector(uuid.New(), nil),
+				WithConcurrency(testCase.concurrency),
+			)
+			cfg := &Config{
+				DSN: "clickhouse://localhost:9000/test",
+				AttributesLimits: AttributesLimits{
+					FetchKeysInterval: 2 * time.Second,
+					MaxDistinctValues: 25000,
+				},
+			}
+			require.NoError(t, cfg.Validate())
+			exp, err := newExporter(exporter.Settings{}, cfg, opts...)
+			require.NoError(t, err)
+
+			makeLogs := func(count int, attrVal string) plog.Logs {
+				ld := plog.NewLogs()
+				rl := ld.ResourceLogs().AppendEmpty()
+				rl.Resource().Attributes().PutStr("service.name", attrVal)
+				sl := rl.ScopeLogs().AppendEmpty()
+				for i := 0; i < count; i++ {
+					rec := sl.LogRecords().AppendEmpty()
+					rec.Body().SetStr("log-body-" + attrVal)
+				}
+				return ld
+			}
+
+			errCh := make(chan error, 1)
+			go func() {
+				errCh <- exp.pushLogsData(pushCtx, makeLogs(testCase.recordCount, "failing-batch"))
+			}()
+
+			if testCase.cancelBefore {
+				<-appendStarted
+				// Wait until recordStream fills and all producer slots block on channel send.
+				require.Eventually(t, func() bool {
+					return len(exp.limiter) == testCase.concurrency
+				}, 2*time.Second, time.Millisecond)
+				cancelPush()
+				close(releaseAppend)
+			}
+
+			select {
+			case pushErr := <-errCh:
+				require.Error(t, pushErr)
+				assert.Contains(t, pushErr.Error(), testCase.wantErrContain)
+			case <-time.After(3 * time.Second):
+				t.Fatal("pushLogsData deadlocked after early consumer exit")
+			}
+
+			assert.Equal(t, 0, len(exp.limiter), "limiter slots must be released after failed push")
+			if testCase.cancelBefore {
+				mu.Lock()
+				gotAppends := appendCount
+				mu.Unlock()
+				assert.Equal(t, 1, gotAppends, "consumer must exit after cancellation without appending buffered records")
+			}
+
+			// Verify a subsequent push completes without hanging on leaked limiter slots.
+			recoveryCh := make(chan error, 1)
+			go func() {
+				recoveryCh <- exp.pushLogsData(context.Background(), makeLogs(1, "recovery-batch"))
+			}()
+
+			select {
+			case recErr := <-recoveryCh:
+				assert.NoError(t, recErr)
+			case <-time.After(3 * time.Second):
+				t.Fatal("subsequent pushLogsData deadlocked due to leaked limiter slots")
+			}
+
+			assert.NoError(t, exp.Shutdown(context.Background()))
+			eventually(t, func() bool { return mock.ExpectationsWereMet() == nil })
+		})
+	}
+}
