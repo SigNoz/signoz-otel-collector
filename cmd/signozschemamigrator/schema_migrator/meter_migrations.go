@@ -1,5 +1,17 @@
 package schemamigrator
 
+var reducedDimensionsColumns = []Column{
+	{Name: "unix_milli", Type: ColumnTypeInt64, Codec: "DoubleDelta, ZSTD(1)"},
+	{Name: "meter_fingerprint", Type: ColumnTypeUInt64, Codec: "ZSTD(1)"},
+	{Name: "meter_dimensions", Type: ColumnTypeString, Codec: "ZSTD(5)"},
+}
+
+var reducedSamplesRawColumns = []Column{
+	{Name: "meter_fingerprint", Type: ColumnTypeUInt64, Codec: "ZSTD(1)"},
+	{Name: "unix_milli", Type: ColumnTypeInt64, Codec: "DoubleDelta, ZSTD(1)"},
+	{Name: "value", Type: SimpleAggregateFunction{FunctionName: "max", Arguments: []ColumnType{ColumnTypeUInt64}}, Codec: "ZSTD(1)"},
+}
+
 var MeterMigrations = []SchemaMigrationRecord{
 	{
 		MigrationID: 1,
@@ -410,16 +422,4 @@ var MeterMigrations = []SchemaMigrationRecord{
 			DropTableOperation{Database: "signoz_meter", Table: "reduced_dimensions"},
 		},
 	},
-}
-
-var reducedDimensionsColumns = []Column{
-	{Name: "unix_milli", Type: ColumnTypeInt64, Codec: "DoubleDelta, ZSTD(1)"},
-	{Name: "meter_fingerprint", Type: ColumnTypeUInt64, Codec: "ZSTD(1)"},
-	{Name: "meter_dimensions", Type: ColumnTypeString, Codec: "ZSTD(5)"},
-}
-
-var reducedSamplesRawColumns = []Column{
-	{Name: "meter_fingerprint", Type: ColumnTypeUInt64, Codec: "ZSTD(1)"},
-	{Name: "unix_milli", Type: ColumnTypeInt64, Codec: "DoubleDelta, ZSTD(1)"},
-	{Name: "value", Type: SimpleAggregateFunction{FunctionName: "max", Arguments: []ColumnType{ColumnTypeUInt64}}, Codec: "ZSTD(1)"},
 }
