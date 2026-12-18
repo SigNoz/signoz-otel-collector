@@ -2,7 +2,9 @@ package signozclickhousemetrics
 
 import (
 	"errors"
+	"fmt"
 
+	"github.com/SigNoz/signoz-otel-collector/pkg/metering"
 	"github.com/SigNoz/signoz-otel-collector/pkg/metricreductionrule"
 	"go.opentelemetry.io/collector/component"
 	"go.opentelemetry.io/collector/config/configoptional"
@@ -33,6 +35,10 @@ type Config struct {
 	// Rules names the signozmetricreductionrules extension to read reduction rules from.
 	// Reduction is on when it is set and the extension is enabled.
 	Rules *metricreductionrule.Config `mapstructure:"rules"`
+
+	// MeterDimensions are the resource attributes a reduced series' meter
+	// fingerprint is built from.
+	MeterDimensions []metering.Dimension `mapstructure:"meter_dimensions"`
 
 	// TimeBucketedSet sizes the set that keeps time series rows to one per series
 	// per hour, pre-written for the next hour over pre_write_window.
@@ -81,6 +87,10 @@ func (cfg *Config) Validate() error {
 
 	if err := cfg.TimeBucketedSet.WithDefaults().Validate(timeSeriesBucket); err != nil {
 		return err
+	}
+
+	if err := metering.ValidateDimensions(cfg.MeterDimensions); err != nil {
+		return fmt.Errorf("meter_dimensions: %w", err)
 	}
 
 	if cfg.Rules != nil {
