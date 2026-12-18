@@ -1,0 +1,7 @@
+type: signozforward
+github_project: SigNoz/signoz-otel-collector
+
+status:
+  class: connector
+  stability:
+    development: [logs_to_logs]
