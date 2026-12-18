@@ -13,6 +13,8 @@ import (
 	"go.opentelemetry.io/collector/consumer"
 	"go.opentelemetry.io/collector/consumer/consumertest"
 	"go.opentelemetry.io/collector/pdata/plog"
+	"go.opentelemetry.io/collector/pdata/pmetric"
+	"go.opentelemetry.io/collector/pdata/ptrace"
 )
 
 func logs(lines ...string) plog.Logs {
@@ -86,4 +88,28 @@ func TestConsumeLogs(t *testing.T) {
 			assert.Eventually(t, func() bool { return sink.LogRecordCount() == testCase.wantLines }, 5*time.Second, 10*time.Millisecond)
 		})
 	}
+}
+
+func TestConsumeTracesAndMetrics_Forwarded(t *testing.T) {
+	ctx := context.Background()
+	set := connectortest.NewNopSettings(NewFactory().Type())
+	traceSink, metricSink := &consumertest.TracesSink{}, &consumertest.MetricsSink{}
+	tc, err := createTracesToTraces(ctx, set, createDefaultConfig(), traceSink)
+	require.NoError(t, err)
+	mc, err := createMetricsToMetrics(ctx, set, createDefaultConfig(), metricSink)
+	require.NoError(t, err)
+	require.NoError(t, tc.Start(ctx, componenttest.NewNopHost()))
+	require.NoError(t, mc.Start(ctx, componenttest.NewNopHost()))
+
+	td := ptrace.NewTraces()
+	td.ResourceSpans().AppendEmpty().ScopeSpans().AppendEmpty().Spans().AppendEmpty().SetName("GET /cart")
+	md := pmetric.NewMetrics()
+	md.ResourceMetrics().AppendEmpty().ScopeMetrics().AppendEmpty().Metrics().AppendEmpty().SetEmptyGauge().DataPoints().AppendEmpty().SetIntValue(3)
+	assert.NoError(t, tc.ConsumeTraces(ctx, td))
+	assert.NoError(t, mc.ConsumeMetrics(ctx, md))
+	require.NoError(t, tc.Shutdown(ctx))
+	require.NoError(t, mc.Shutdown(ctx))
+
+	assert.Equal(t, 1, traceSink.SpanCount())
+	assert.Equal(t, 1, metricSink.DataPointCount())
 }
