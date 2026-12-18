@@ -747,9 +747,9 @@ ORDER BY name ASC`,
 				Table:    "log_pattern_mappings",
 				Columns:  logPatternMappingsColumns,
 				Engine: MergeTree{
-					PartitionBy: "(toDate(timestamp / 1000000000), _retention_days, _retention_days_cold)",
+					PartitionBy: "toDate(timestamp / 1000000000)",
 					OrderBy:     "(ts_bucket_start, pattern_id, resource_fingerprint, timestamp, log_id)",
-					TTL:         "toDateTime(timestamp / 1000000000) + toIntervalDay(_retention_days)",
+					TTL:         "toDateTime(timestamp / 1000000000) + toIntervalDay(15)",
 					Settings:    TableSettings{{Name: "ttl_only_drop_parts", Value: "1"}},
 				},
 			},
@@ -769,9 +769,9 @@ ORDER BY name ASC`,
 				Columns:  logPatternTemplatesColumns,
 				Engine: ReplacingMergeTree{
 					MergeTree: MergeTree{
-						PartitionBy: "(toDate(ts_bucket_start), _retention_days, _retention_days_cold)",
+						PartitionBy: "toDate(ts_bucket_start)",
 						OrderBy:     "(ts_bucket_start, pattern_id)",
-						TTL:         "toDateTime(ts_bucket_start) + toIntervalDay(_retention_days)",
+						TTL:         "toDateTime(ts_bucket_start) + toIntervalDay(15)",
 						Settings:    TableSettings{{Name: "ttl_only_drop_parts", Value: "1"}},
 					},
 					Version: "updated_at",
@@ -793,9 +793,9 @@ ORDER BY name ASC`,
 				Columns:  logPatternEvolutionsColumns,
 				Engine: ReplacingMergeTree{
 					MergeTree: MergeTree{
-						PartitionBy: "(toDate(updated_at), _retention_days, _retention_days_cold)",
+						PartitionBy: "toDate(updated_at)",
 						OrderBy:     "from_id",
-						TTL:         "toDateTime(updated_at) + toIntervalDay(_retention_days)",
+						TTL:         "toDateTime(updated_at) + toIntervalDay(15)",
 						Settings:    TableSettings{{Name: "ttl_only_drop_parts", Value: "1"}},
 					},
 					Version: "window_id",
@@ -830,8 +830,6 @@ var logPatternMappingsColumns = []Column{
 	{Name: "resource_fingerprint", Type: LowCardinalityColumnType{ColumnTypeString}},
 	{Name: "timestamp", Type: ColumnTypeUInt64, Codec: "DoubleDelta, LZ4"},
 	{Name: "log_id", Type: ColumnTypeString, Codec: "ZSTD(1)"},
-	{Name: "_retention_days", Type: ColumnTypeUInt16, Default: "15"},
-	{Name: "_retention_days_cold", Type: ColumnTypeUInt16, Default: "0"},
 }
 
 var logPatternTemplatesColumns = []Column{
@@ -839,8 +837,6 @@ var logPatternTemplatesColumns = []Column{
 	{Name: "pattern_id", Type: ColumnTypeUInt64},
 	{Name: "template", Type: ColumnTypeString, Codec: "ZSTD(1)"},
 	{Name: "updated_at", Type: DateTimeColumnType{}, Default: "now()"},
-	{Name: "_retention_days", Type: ColumnTypeUInt16, Default: "15"},
-	{Name: "_retention_days_cold", Type: ColumnTypeUInt16, Default: "0"},
 }
 
 var logPatternEvolutionsColumns = []Column{
@@ -849,6 +845,4 @@ var logPatternEvolutionsColumns = []Column{
 	{Name: "window_id", Type: ColumnTypeUInt64},
 	{Name: "kind", Type: LowCardinalityColumnType{ColumnTypeString}},
 	{Name: "updated_at", Type: DateTime64ColumnType{Precision: 3}, Default: "now64(3)"},
-	{Name: "_retention_days", Type: ColumnTypeUInt16, Default: "15"},
-	{Name: "_retention_days_cold", Type: ColumnTypeUInt16, Default: "0"},
 }
