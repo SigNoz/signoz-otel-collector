@@ -240,7 +240,7 @@ GROUP BY signal, source, field_name, field_context, field_data_type, metric_name
 				Engine: Distributed{
 					Database:    "signoz_metadata",
 					Table:       "field_values_sets",
-					ShardingKey: "cityHash64(signal, resource_hash)",
+					ShardingKey: "cityHash64(resource_hash)",
 				},
 			},
 		},
