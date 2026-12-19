@@ -69,44 +69,39 @@ type resourceRows struct {
 // with no row here.
 //
 // An attribute over its limit of values is not in the id. Each of its values
-// is written one time for the id of the other attributes.
+// is written one time in a window for the id of the other attributes.
 func (r *resourceRows) add(attrs pcommon.Map, flattenMaps bool) {
-	over := r.fields.at(r.day)
-	id := r.hasher.Hash(attrs, over.names)
+	over := r.fields.overLimit()
+	id := r.hasher.Hash(attrs, over)
 	write, ahead := r.plan(id)
 	if write {
 		// The values are counted only here. A resource with a new value of
 		// an attribute in the id is a new resource, so a push of known
 		// resources counts nothing.
-		if after := r.fields.countResource(attrs, over); after != over {
+		if after := r.fields.countResource(r.day, attrs); len(after) != len(over) {
 			over = after
-			id = r.hasher.Hash(attrs, over.names)
+			id = r.hasher.Hash(attrs, over)
 			write, ahead = r.plan(id)
 		}
 	}
 	if write || ahead {
 		seen := r.mark(id, ahead)
 		attrs.Range(func(name string, v pcommon.Value) bool {
-			if _, ok := over.names[name]; !ok {
+			if _, ok := over[name]; !ok {
 				r.appendRows(name, v, flattenMaps, id, true, seen)
 			}
 			return true
 		})
 	}
-	if len(over.names) == 0 {
+	if len(over) == 0 {
 		return
 	}
 	attrs.Range(func(name string, v pcommon.Value) bool {
-		if _, ok := over.names[name]; !ok {
+		if _, ok := over[name]; !ok {
 			return true
 		}
-		vh := valueHash(v)
-		key := mix64(mix64(id^xxhash.Sum64String(name)) ^ vh)
-		write, ahead := r.plan(key)
-		if write {
-			r.fields.countValue(name, vh)
-		}
-		if write || ahead {
+		key := mix64(mix64(id^xxhash.Sum64String(name)) ^ valueHash(v))
+		if write, ahead := r.plan(key); write || ahead {
 			r.appendRows(name, v, flattenMaps, id, false, r.mark(key, ahead))
 		}
 		return true

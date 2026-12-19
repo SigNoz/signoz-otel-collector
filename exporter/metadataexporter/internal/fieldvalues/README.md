@@ -267,12 +267,18 @@ alone.
 - **An attribute with too many values leaves the id.** The id has each
   attribute, so an attribute with a new value for each process or request
   makes each of them a new resource, with one row for each of its
-  attributes. The writer counts the values of each attribute in the UTC day.
-  An attribute with more than 100,000 values is not in the id for the rest
-  of the day and on the next day. The id is then the fingerprint hash of the
-  other attributes, and is not the hash that the logs and traces exporters
-  store. Each value of the attribute is one row with `in_hash = false` and
-  that id. `service.name` has no limit, because most reads filter on it.
+  attributes. The writer counts the new values of each attribute in the UTC
+  day. An attribute with more than 100,000 new values in a day is not in the
+  id from then on, until the collector restarts. The id is then the
+  fingerprint hash of the other attributes, and is not the hash that the
+  logs and traces exporters store. Each value of the attribute is one row
+  with `in_hash = false` and that id. `service.name` has no limit, because
+  most reads filter on it.
+
+  When an attribute leaves the id, each resource gets a new id and is
+  written one more time. An attribute does not come back on a later day:
+  the ids that were written ahead for that day would then not be its ids,
+  and each resource would be written at 00:00 UTC.
 
   With `k8s.pod.name` over its limit, the pod `checkout-7f9c` of the example
   has these rows:
@@ -289,7 +295,9 @@ alone.
 - **The count is an estimate, and it is of one collector.** It is a
   HyperLogLog count with an error of about 3%, in one KiB for each attribute
   name. It keeps no value. It counts each value that changes the id, also an
-  empty value, a value of more than 256 bytes, and a map. A signal counts at
+  empty value, a value of more than 256 bytes, and a map. A value is counted
+  when its resource is new for the collector on the day, so a resource that
+  was written ahead on the day before adds nothing. A signal counts at
   most 4,096 attribute names, which is 4 MiB; a later name is not counted and
   stays in the id. A restart of the collector loses the counts, and each
   collector counts alone, so each collector writes up to 100,000 values of

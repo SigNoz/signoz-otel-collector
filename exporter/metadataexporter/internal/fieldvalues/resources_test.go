@@ -284,27 +284,50 @@ func TestServiceNameHasNoLimit(t *testing.T) {
 	assert.Equal(t, want, resources)
 }
 
-// An attribute that passed the limit stays out of the id on the next day,
-// and comes back on the day after a day on which it did not pass the limit.
-func TestAttributeOverItsLimitStaysOutForOneMoreDay(t *testing.T) {
+// An attribute over its limit stays out of the id on the later days. If it
+// came back, the rows that were written ahead for a day would have the ids
+// of the day before, and each resource would be written at 00:00 UTC.
+func TestAttributeOverItsLimitStaysOutOfTheID(t *testing.T) {
+	e, w := newTestWriter(t, Settings{Signal: pipeline.SignalLogs})
+	e.fields.limit = 3
+	day := time.Date(2026, 11, 24, 0, 0, 0, 0, time.UTC)
+	push := func(at time.Time, pod string) ([]string, map[uint64]struct{}) {
+		e.now = func() time.Time { return at }
+		e.WriteLogs(context.Background(), logsOf(t, map[string]any{"service.name": "checkout", "k8s.pod.name": pod}, nil))
+		return w.takeRows()
+	}
+	withoutPod := map[uint64]struct{}{fingerprint.FingerprintHash(map[string]any{"service.name": "checkout"}): {}}
+	want := []string{"k8s.pod.name=pod-9" + outsideID, "service.name=checkout"}
+
+	for i := 1; i <= 4; i++ {
+		push(day.Add(12*time.Hour), fmt.Sprintf("pod-%d", i))
+	}
+	rows, resources := push(day.Add(36*time.Hour), "pod-9")
+	assert.Equal(t, want, rows, "the day after, with no new value over the limit")
+	assert.Equal(t, withoutPod, resources)
+
+	rows, resources = push(day.Add(48*time.Hour-time.Millisecond), "pod-9")
+	assert.Equal(t, want, rows, "written ahead for the third day")
+	assert.Equal(t, withoutPod, resources)
+
+	rows, _ = push(day.Add(48*time.Hour+time.Second), "pod-9")
+	assert.Empty(t, rows, "the third day starts with the ids that were written ahead")
+}
+
+// The limit is for the new values of a day.
+func TestCountOfValuesStartsAgainEachDay(t *testing.T) {
 	e, w := newTestWriter(t, Settings{Signal: pipeline.SignalLogs})
 	e.fields.limit = 3
 	day := time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)
-	push := func(at time.Time, pod string) map[uint64]struct{} {
-		e.now = func() time.Time { return at }
-		e.WriteLogs(context.Background(), logsOf(t, map[string]any{"service.name": "checkout", "k8s.pod.name": pod}, nil))
-		_, resources := w.takeRows()
-		return resources
+	want := map[uint64]struct{}{}
+	for i := 0; i < 6; i++ {
+		resource := map[string]any{"service.name": "checkout", "k8s.pod.name": fmt.Sprintf("pod-%d", i)}
+		e.now = func() time.Time { return day.Add(time.Duration(i/3) * 24 * time.Hour) }
+		e.WriteLogs(context.Background(), logsOf(t, resource, nil))
+		want[fingerprint.FingerprintHash(resource)] = struct{}{}
 	}
-	withoutPod := fingerprint.FingerprintHash(map[string]any{"service.name": "checkout"})
-	withPod := fingerprint.FingerprintHash(map[string]any{"service.name": "checkout", "k8s.pod.name": "pod-9"})
-
-	for i := 1; i <= 4; i++ {
-		push(day, fmt.Sprintf("pod-%d", i))
-	}
-	assert.Equal(t, map[uint64]struct{}{withoutPod: {}}, push(day, "pod-9"))
-	assert.Equal(t, map[uint64]struct{}{withoutPod: {}}, push(day.Add(24*time.Hour), "pod-9"), "the day after")
-	assert.Equal(t, map[uint64]struct{}{withPod: {}}, push(day.Add(48*time.Hour), "pod-9"), "one value on the day before")
+	_, resources := w.takeRows()
+	assert.Equal(t, want, resources, "three new values on each of two days")
 }
 
 func TestPushesAtTheSameTimeCountTheValues(t *testing.T) {
@@ -329,8 +352,7 @@ func TestPushesAtTheSameTimeCountTheValues(t *testing.T) {
 		}
 	}
 	assert.Len(t, values, pushers*pods, "each value has a row")
-	_, over := e.fields.at(utcDay(e.now())).names["k8s.pod.name"]
-	assert.True(t, over)
+	assert.Contains(t, e.fields.overLimit(), "k8s.pod.name")
 }
 
 // The limit of the writer is 100,000, so the estimate must hold from a few
