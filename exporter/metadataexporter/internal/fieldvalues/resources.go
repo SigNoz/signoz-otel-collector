@@ -86,7 +86,7 @@ func (p *push) addResource(attrs pcommon.Map, flattenMaps bool) uint64 {
 
 // seeFlatKeys records the keys of the leaves of a map attribute of the
 // resource of a span, as utils/flatten names them: a dot between the
-// levels, and the index for the items of a slice.
+// levels, and the index for the items of a slice. The leaves are strings.
 func (p *push) seeFlatKeys(name string, v pcommon.Value) {
 	switch v.Type() {
 	case pcommon.ValueTypeMap:

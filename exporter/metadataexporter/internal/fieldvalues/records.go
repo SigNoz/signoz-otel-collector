@@ -33,7 +33,7 @@ func (p *push) addAttrs(ctx fieldContext, m pcommon.Map, skipInternal bool, flat
 	})
 }
 
-// addAttr adds one attribute.
+// addAttr gives an attribute the type under which its exporter stores it.
 //
 //   - Scope and event attributes are strings, whatever their type.
 //   - The attributes of a log record or a span keep numbers and bools. An

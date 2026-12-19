@@ -24,7 +24,6 @@ const (
 	maxPooledKeys = 1 << 16
 )
 
-// seenKey is a key of a push with its id.
 type seenKey struct {
 	id  uint64
 	key fieldKey
@@ -64,8 +63,9 @@ type push struct {
 	// pairs holds the fields of the record that the walk is at. The fields
 	// of its scope are first.
 	pairs []pair
-	// keys holds the keys of the push. keySlots keeps most keys from being
-	// in it more than one time.
+	// keys holds the keys of the push. They are listed before the writer
+	// lock is taken: under the lock, only the check of each key is left.
+	// keySlots keeps most keys from being in the list more than one time.
 	keys     []seenKey
 	keySlots [1 << 10]uint64
 
@@ -194,8 +194,6 @@ func (p *push) mark(id uint64, ahead bool) int64 {
 	return seen
 }
 
-// flushIfFull inserts the rows of the push when they are as many as one
-// insert takes.
 func (p *push) flushIfFull() {
 	if len(p.rows) >= valuesInsertRows {
 		p.w.writeRows(p.ctx, p)

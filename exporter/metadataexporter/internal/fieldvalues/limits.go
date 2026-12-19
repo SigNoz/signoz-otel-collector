@@ -161,9 +161,8 @@ const (
 	maxSetsPerResource = 1 << 14
 )
 
-// recordField is the state of one counted field of the records of a signal.
 type recordField struct {
-	// id is the id of the key of the field.
+	// id is that of the key of the field.
 	id    uint64
 	limit uint64
 	// out says that the field passed its limit of values. From then until
@@ -186,7 +185,6 @@ func (f *recordField) sampleFull(day uint64) bool {
 	return s>>32 >= day && s&math.MaxUint32 > f.limit
 }
 
-// reserveSample takes a place in the sample of the day, when it has room.
 func (f *recordField) reserveSample(day uint64) bool {
 	for {
 		s := f.samples.Load()
@@ -227,11 +225,9 @@ type recordFields struct {
 	// never removed, so the table is read with no lock. It has two places
 	// for each field, so a search ends at a free place soon.
 	table [2 * maxCountedRecordFields]atomic.Pointer[recordField]
-	// full says that no more fields are counted.
 	full atomic.Bool
 }
 
-// get returns the counted field with the id, or nil.
 func (f *recordFields) get(id uint64) *recordField {
 	for i := id % uint64(len(f.table)); ; i = (i + 1) % uint64(len(f.table)) {
 		if field := f.table[i].Load(); field == nil || field.id == id {
@@ -299,8 +295,8 @@ func (f *recordFields) count(day uint64, pairs []pair) (passed bool) {
 
 // setCounts counts the new sets of each resource in one UTC day, with those
 // of the inserts that are not done yet. The count of a resource is at the
-// place of its id. Resources with the same place
-// share one count, and reach the limit sooner. 65,536 places are 256 KiB.
+// place of its id. Resources with the same place share one count, and reach
+// the limit sooner. 65,536 places are 256 KiB.
 type setCounts struct {
 	day    uint64
 	counts [1 << 16]atomic.Uint32
