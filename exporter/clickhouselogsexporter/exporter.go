@@ -481,7 +481,7 @@ func tsBucket(ts int64, bucketSize int64) int64 {
 
 func (e *clickhouseLogsExporter) pushToClickhouse(ctx context.Context, ld plog.Logs) error {
 	start := time.Now()
-	chLen := 5
+	chLen := batchesPerPush
 
 	var insertLogsStmtV2 driver.Batch
 	var insertResourcesStmtV2 driver.Batch
@@ -1061,6 +1061,18 @@ func attributesToMap(attributes pcommon.Map, forceStringValues bool) (response a
 	return response
 }
 
+// batchesPerPush is the number of batches one pushToClickhouse call holds open at the
+// same time. Each prepared batch keeps its own pooled connection until it is sent.
+const batchesPerPush = 5
+
+// connPoolSize returns the minimum idle and open connections needed so that every
+// queue consumer can hold all of its batches at once. With a smaller pool, concurrent
+// pushes each grab some connections and then wait on each other until the context
+// deadline, failing at PrepareBatch.
+func connPoolSize(numConsumers int) (idle, open int) {
+	return numConsumers + 1, numConsumers*batchesPerPush + 5
+}
+
 // newClickhouseClient create a clickhouse client.
 func newClickhouseClient(_ *zap.Logger, cfg *Config) (clickhouse.Conn, error) {
 	ctx := context.Background()
@@ -1075,14 +1087,16 @@ func newClickhouseClient(_ *zap.Logger, cfg *Config) (clickhouse.Conn, error) {
 	options.Settings["input_format_try_infer_datetimes"] = 0
 	options.Settings["input_format_try_infer_dates"] = 0
 
-	// setting maxIdleConnections = numConsumers + 1 to avoid `prepareBatch:clickhouse: acquire conn timeout` error
-	maxIdleConnections := 1
-	if qc := cfg.QueueBatchConfig.Get(); qc != nil {
-		maxIdleConnections = qc.NumConsumers + 1
+	numConsumers := 1
+	if qc := cfg.QueueBatchConfig.Get(); qc != nil && qc.NumConsumers > 0 {
+		numConsumers = qc.NumConsumers
 	}
-	if options.MaxIdleConns < maxIdleConnections {
-		options.MaxIdleConns = maxIdleConnections
-		options.MaxOpenConns = maxIdleConnections + 5
+	minIdle, minOpen := connPoolSize(numConsumers)
+	if options.MaxIdleConns < minIdle {
+		options.MaxIdleConns = minIdle
+	}
+	if options.MaxOpenConns < minOpen {
+		options.MaxOpenConns = minOpen
 	}
 
 	db, err := clickhouse.Open(options)
