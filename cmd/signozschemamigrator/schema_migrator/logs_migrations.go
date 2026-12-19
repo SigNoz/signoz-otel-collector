@@ -793,12 +793,12 @@ ORDER BY name ASC`,
 				Columns:  logPatternEvolutionsColumns,
 				Engine: ReplacingMergeTree{
 					MergeTree: MergeTree{
-						PartitionBy: "toDate(updated_at)",
-						OrderBy:     "from_id",
-						TTL:         "toDateTime(updated_at) + toIntervalDay(15)",
+						PartitionBy: "toDate(timestamp / 1000000000)",
+						OrderBy:     "(instance_id, from_id)",
+						TTL:         "toDateTime(timestamp / 1000000000) + toIntervalDay(15)",
 						Settings:    TableSettings{{Name: "ttl_only_drop_parts", Value: "1"}},
 					},
-					Version: "window_id",
+					Version: "timestamp",
 				},
 			},
 			CreateTableOperation{
@@ -808,11 +808,37 @@ ORDER BY name ASC`,
 				Engine: Distributed{
 					Database:    "signoz_logs",
 					Table:       "log_pattern_evolutions",
-					ShardingKey: "cityHash64(from_id)",
+					ShardingKey: "cityHash64(instance_id, from_id)",
+				},
+			},
+			CreateTableOperation{
+				Database: "signoz_logs",
+				Table:    "log_pattern_snapshots",
+				Columns:  logPatternSnapshotsColumns,
+				Engine: ReplacingMergeTree{
+					MergeTree: MergeTree{
+						PartitionBy: "toDate(timestamp / 1000000000)",
+						OrderBy:     "instance_id",
+						TTL:         "toDateTime(timestamp / 1000000000) + toIntervalDay(1)",
+						Settings:    TableSettings{{Name: "ttl_only_drop_parts", Value: "1"}},
+					},
+					Version: "timestamp",
+				},
+			},
+			CreateTableOperation{
+				Database: "signoz_logs",
+				Table:    "distributed_log_pattern_snapshots",
+				Columns:  logPatternSnapshotsColumns,
+				Engine: Distributed{
+					Database:    "signoz_logs",
+					Table:       "log_pattern_snapshots",
+					ShardingKey: "cityHash64(instance_id)",
 				},
 			},
 		},
 		DownItems: []Operation{
+			DropTableOperation{Database: "signoz_logs", Table: "distributed_log_pattern_snapshots"},
+			DropTableOperation{Database: "signoz_logs", Table: "log_pattern_snapshots"},
 			DropTableOperation{Database: "signoz_logs", Table: "distributed_log_pattern_evolutions"},
 			DropTableOperation{Database: "signoz_logs", Table: "log_pattern_evolutions"},
 			DropTableOperation{Database: "signoz_logs", Table: "distributed_log_pattern_templates"},
@@ -830,6 +856,7 @@ var logPatternMappingsColumns = []Column{
 	{Name: "resource_fingerprint", Type: LowCardinalityColumnType{ColumnTypeString}},
 	{Name: "timestamp", Type: ColumnTypeUInt64, Codec: "DoubleDelta, LZ4"},
 	{Name: "log_id", Type: ColumnTypeString, Codec: "ZSTD(1)"},
+	{Name: "instance_id", Type: LowCardinalityColumnType{ColumnTypeString}},
 }
 
 var logPatternTemplatesColumns = []Column{
@@ -840,9 +867,14 @@ var logPatternTemplatesColumns = []Column{
 }
 
 var logPatternEvolutionsColumns = []Column{
+	{Name: "instance_id", Type: LowCardinalityColumnType{ColumnTypeString}},
 	{Name: "from_id", Type: ColumnTypeUInt64},
 	{Name: "to_id", Type: ColumnTypeUInt64},
-	{Name: "window_id", Type: ColumnTypeUInt64},
-	{Name: "kind", Type: LowCardinalityColumnType{ColumnTypeString}},
-	{Name: "updated_at", Type: DateTime64ColumnType{Precision: 3}, Default: "now64(3)"},
+	{Name: "timestamp", Type: ColumnTypeUInt64},
+}
+
+var logPatternSnapshotsColumns = []Column{
+	{Name: "instance_id", Type: LowCardinalityColumnType{ColumnTypeString}},
+	{Name: "timestamp", Type: ColumnTypeUInt64},
+	{Name: "state", Type: ColumnTypeString, Codec: "ZSTD(3)"},
 }
