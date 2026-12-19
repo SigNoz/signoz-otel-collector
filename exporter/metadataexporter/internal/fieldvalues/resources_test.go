@@ -25,7 +25,10 @@ import (
 func (w *fakeWriter) takeRows() (lines []string, resources map[uint64]struct{}) {
 	resources = make(map[uint64]struct{})
 	for _, r := range w.rows {
-		line := r.p.name + "=" + r.p.value
+		if r.key.ctx != contextResource {
+			continue
+		}
+		line := r.key.name + "=" + r.str
 		if !r.inHash {
 			line += " (not in the id)"
 		}
@@ -197,11 +200,11 @@ func TestResourceWithNoValueHasNoRows(t *testing.T) {
 	e.WriteLogs(context.Background(), ld)
 	assert.Equal(t, 0, w.valueInserts, "no row, so no insert")
 
-	resources := e.newResourceRows()
+	p := e.newPush(context.Background())
 	for i := 0; i < ld.ResourceLogs().Len(); i++ {
-		resources.add(ld.ResourceLogs().At(i).Resource().Attributes(), false)
+		p.addResource(ld.ResourceLogs().At(i).Resource().Attributes(), false)
 	}
-	assert.Empty(t, resources.written, "the resources count as written, so the next push does not collect them again")
+	assert.Empty(t, p.written, "the resources count as written, so the next push does not collect them again")
 }
 
 // An attribute with more values in a day than the limit leaves the id of a
@@ -345,8 +348,8 @@ func TestPushesAtTheSameTimeCountTheValues(t *testing.T) {
 	wg.Wait()
 	values := map[string]struct{}{}
 	for _, r := range w.rows {
-		if r.p.name == "k8s.pod.name" {
-			values[r.p.value] = struct{}{}
+		if r.key.name == "k8s.pod.name" {
+			values[r.str] = struct{}{}
 		}
 	}
 	assert.Len(t, values, pushers*pods, "each value has a row")
@@ -357,24 +360,29 @@ func TestPushesAtTheSameTimeCountTheValues(t *testing.T) {
 // values to more than the limit.
 func TestValueCountEstimate(t *testing.T) {
 	testCases := []struct {
-		name   string
-		values int
+		name      string
+		registers int
+		values    int
+		tolerance float64
 	}{
-		{name: "OneValue", values: 1},
-		{name: "FewValues", values: 4},
-		{name: "BelowTheRegisters", values: 100},
-		{name: "AboveTheRegisters", values: 5_000},
-		{name: "AtTheLimit", values: 100_000},
-		{name: "TenTimesTheLimit", values: 1_000_000},
+		{name: "Resource_OneValue", registers: resourceValueRegisters, values: 1, tolerance: 0.1},
+		{name: "Resource_FewValues", registers: resourceValueRegisters, values: 4, tolerance: 0.1},
+		{name: "Resource_BelowTheRegisters", registers: resourceValueRegisters, values: 100, tolerance: 0.1},
+		{name: "Resource_AboveTheRegisters", registers: resourceValueRegisters, values: 5_000, tolerance: 0.1},
+		{name: "Resource_AtTheLimit", registers: resourceValueRegisters, values: maxResourceFieldValues, tolerance: 0.1},
+		{name: "Resource_TenTimesTheLimit", registers: resourceValueRegisters, values: 10 * maxResourceFieldValues, tolerance: 0.1},
+		{name: "Record_FewValues", registers: recordValueRegisters, values: 3, tolerance: 0.2},
+		{name: "Record_AtTheLimit", registers: recordValueRegisters, values: maxRecordFieldValues, tolerance: 0.2},
+		{name: "Record_AtTheTopLevelLimit", registers: recordValueRegisters, values: maxTopLevelFieldValues, tolerance: 0.2},
 	}
 	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {
-			var c valueCount
+			c := make(valueCount, testCase.registers)
 			for i := 0; i < testCase.values; i++ {
 				c.add(xxhash.Sum64String(fmt.Sprintf("value-%d", i)))
 				c.add(xxhash.Sum64String(fmt.Sprintf("value-%d", i/2)))
 			}
-			assert.InEpsilon(t, float64(testCase.values), float64(c.estimate()), 0.1)
+			assert.InEpsilon(t, float64(testCase.values), float64(c.estimate()), testCase.tolerance)
 		})
 	}
 }

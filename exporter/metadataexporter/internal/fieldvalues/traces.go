@@ -6,55 +6,59 @@ import (
 	tracesschema "github.com/SigNoz/signoz-otel-collector/pkg/schema/traces"
 )
 
-// spanKeys are the fields that every span has.
-var spanKeys = [...]fieldKey{
-	{ctx: contextSpan, dataType: typeString, name: "name"},
-	{ctx: contextSpan, dataType: typeString, name: "kind_string"},
-	{ctx: contextSpan, dataType: typeInt64, name: "kind"},
-	{ctx: contextSpan, dataType: typeString, name: "status_code_string"},
-	{ctx: contextSpan, dataType: typeInt64, name: "status_code"},
-	{ctx: contextSpan, dataType: typeBool, name: "has_error"},
-	{ctx: contextSpan, dataType: typeString, name: "is_remote"},
-}
+// The flags of a span say whether its parent is remote, as the traces
+// exporter reads them.
+const (
+	hasIsRemoteMask uint32 = 0x00000100
+	isRemoteMask    uint32 = 0x00000200
+)
 
-func appendTraceKeys(dst []fieldKey, td ptrace.Traces) []fieldKey {
-	if td.SpanCount() > 0 {
-		dst = append(dst, spanKeys[:]...)
-	}
-	rss := td.ResourceSpans()
-	for i := 0; i < rss.Len(); i++ {
-		rs := rss.At(i)
-		dst = appendAttrKeys(dst, contextResource, rs.Resource().Attributes(), false, true)
-		sss := rs.ScopeSpans()
-		for j := 0; j < sss.Len(); j++ {
-			ss := sss.At(j)
-			if ss.Scope().Name() != "" {
-				dst = append(dst, fieldKey{ctx: contextScope, dataType: typeString, name: "scope.name"})
+func (p *push) addSpans(rs ptrace.ResourceSpans) {
+	resource := p.addResource(rs.Resource().Attributes(), true)
+	sss := rs.ScopeSpans()
+	for j := 0; j < sss.Len(); j++ {
+		ss := sss.At(j)
+		p.pairs = p.pairs[:0]
+		if name := ss.Scope().Name(); name != "" {
+			p.addString(contextScope, typeString, "scope.name", name)
+		}
+		if version := ss.Scope().Version(); version != "" {
+			p.addString(contextScope, typeString, "scope.version", version)
+		}
+		p.addAttrs(contextScope, ss.Scope().Attributes(), false, false)
+		scope := len(p.pairs)
+		spans := ss.Spans()
+		for k := 0; k < spans.Len(); k++ {
+			span := spans.At(k)
+			p.pairs = p.pairs[:scope]
+			p.addString(contextSpan, typeString, "name", span.Name())
+			p.addString(contextSpan, typeString, "kind_string", span.Kind().String())
+			p.addNumber(contextSpan, typeInt64, "kind", float64(span.Kind()))
+			p.addString(contextSpan, typeString, "status_code_string", span.Status().Code().String())
+			p.addNumber(contextSpan, typeInt64, "status_code", float64(span.Status().Code()))
+			p.addCalculated(span)
+			p.addAttrs(contextAttribute, span.Attributes(), false, true)
+			fields := len(p.pairs)
+			events := span.Events()
+			for e := 0; e < events.Len(); e++ {
+				p.addString(contextEvent, typeString, "name", events.At(e).Name())
+				p.addAttrs(contextEvent, events.At(e).Attributes(), false, false)
 			}
-			if ss.Scope().Version() != "" {
-				dst = append(dst, fieldKey{ctx: contextScope, dataType: typeString, name: "scope.version"})
+			for i := fields; i < len(p.pairs); i++ {
+				p.pairs[i].repeats = true
 			}
-			dst = appendAttrKeys(dst, contextScope, ss.Scope().Attributes(), false, false)
-			spans := ss.Spans()
-			for k := 0; k < spans.Len(); k++ {
-				span := spans.At(k)
-				dst = appendCalculatedKeys(dst, span)
-				dst = appendAttrKeys(dst, contextAttribute, span.Attributes(), false, true)
-				events := span.Events()
-				for e := 0; e < events.Len(); e++ {
-					dst = append(dst, fieldKey{ctx: contextEvent, dataType: typeString, name: "name"})
-					dst = appendAttrKeys(dst, contextEvent, events.At(e).Attributes(), false, false)
-				}
+			if p.values {
+				p.addRecord(resource, p.pairs[:fields], p.pairs[fields:])
+				p.flushIfFull()
 			}
 		}
 	}
-	return dst
 }
 
-// appendCalculatedKeys adds the span fields that the traces exporter derives
-// from attributes and flags. A span has the key only when it has a value for
-// the field.
-func appendCalculatedKeys(dst []fieldKey, span ptrace.Span) []fieldKey {
+// addCalculated adds the span fields that the traces exporter derives from
+// attributes and flags. Apart from is_remote and has_error, a span has the
+// field only when it has a value for it.
+func (p *push) addCalculated(span ptrace.Span) {
 	c := tracesschema.NewCalculatedColumns(span)
 	for _, f := range [...]struct{ name, value string }{
 		{"http_method", c.HTTPMethod},
@@ -67,8 +71,16 @@ func appendCalculatedKeys(dst []fieldKey, span ptrace.Span) []fieldKey {
 		{"external_http_url", c.ExternalHTTPURL},
 	} {
 		if f.value != "" {
-			dst = append(dst, fieldKey{ctx: contextSpan, dataType: typeString, name: f.name})
+			p.addString(contextSpan, typeString, f.name, f.value)
 		}
 	}
-	return dst
+	isRemote := "unknown"
+	if flags := span.Flags(); flags&hasIsRemoteMask != 0 {
+		isRemote = "no"
+		if flags&isRemoteMask != 0 {
+			isRemote = "yes"
+		}
+	}
+	p.addString(contextSpan, typeString, "is_remote", isRemote)
+	p.addBool(contextSpan, typeBool, "has_error", c.HasError)
 }

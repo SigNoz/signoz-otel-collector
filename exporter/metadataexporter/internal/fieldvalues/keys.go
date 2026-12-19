@@ -1,7 +1,5 @@
 package fieldvalues
 
-import "github.com/cespare/xxhash/v2"
-
 const (
 	// maxKnownKeys bounds the memory of the keys with a row of today. Past
 	// it, a key is written again in each flush in which it is seen. No key
@@ -49,10 +47,7 @@ func (ks *fieldKeys) rotate(day uint64) {
 	ks.recent = [recentKeys]uint64{}
 }
 
-func (ks *fieldKeys) see(k fieldKey) {
-	id := mix64(xxhash.Sum64String(k.name) ^ uint64(k.ctx)<<8 ^ uint64(k.dataType))
-	// 0 marks an empty place of recent.
-	id |= 1 << 63
+func (ks *fieldKeys) see(id uint64, k fieldKey) {
 	slot := &ks.recent[id%recentKeys]
 	if *slot == id {
 		return
@@ -94,15 +89,4 @@ func (ks *fieldKeys) confirm(ids []uint64, day uint64) {
 			ks.known[id] = struct{}{}
 		}
 	}
-}
-
-// mix64 is the splitmix64 finalizer. It spreads the bits of its input, so
-// that the low bits of the result can pick a place of recent.
-func mix64(x uint64) uint64 {
-	x ^= x >> 30
-	x *= 0xbf58476d1ce4e5b9
-	x ^= x >> 27
-	x *= 0x94d049bb133111eb
-	x ^= x >> 31
-	return x
 }

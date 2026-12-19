@@ -31,17 +31,20 @@ const (
 	serviceNameField = "service.name"
 )
 
-// valueCountRegisters gives an error of about 3% (1.04 / sqrt(1024)).
-const valueCountRegisters = 1 << 10
+// resourceValueRegisters gives an error of about 3% (1.04 / sqrt(1024)) for
+// the count of the values of a resource attribute.
+const resourceValueRegisters = 1 << 10
 
 // valueCount estimates the count of the distinct values of one field with
-// HyperLogLog. It keeps no value and no hash of a value.
-type valueCount [valueCountRegisters]uint8
+// HyperLogLog. It keeps no value and no hash of a value. Its length is the
+// count of its registers, which is a power of two.
+type valueCount []uint8
 
 // add reports whether the hash changed the estimate.
-func (c *valueCount) add(h uint64) bool {
-	i := h >> 54
-	rank := uint8(bits.LeadingZeros64(h<<10|1<<9)) + 1
+func (c valueCount) add(h uint64) bool {
+	p := bits.TrailingZeros(uint(len(c)))
+	i := h >> (64 - p)
+	rank := uint8(bits.LeadingZeros64(h<<p|1<<(p-1))) + 1
 	if rank <= c[i] {
 		return false
 	}
@@ -49,8 +52,8 @@ func (c *valueCount) add(h uint64) bool {
 	return true
 }
 
-func (c *valueCount) estimate() uint64 {
-	const m = valueCountRegisters
+func (c valueCount) estimate() uint64 {
+	m := float64(len(c))
 	sum, empty := 0.0, 0
 	for _, rank := range c {
 		sum += math.Ldexp(1, -int(rank))
@@ -78,7 +81,7 @@ type resourceFields struct {
 
 	mu     sync.Mutex
 	day    uint64
-	counts map[string]*valueCount
+	counts map[string]valueCount
 
 	// over holds the attributes that are not in the id of a resource. It is
 	// replaced and never changed, so it is read with no lock. An attribute
@@ -102,7 +105,7 @@ func (f *resourceFields) countResource(day uint64, attrs iter.Seq2[string, pcomm
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.counts == nil || day > f.day {
-		f.day, f.counts = day, make(map[string]*valueCount)
+		f.day, f.counts = day, make(map[string]valueCount)
 	}
 	over := f.overLimit()
 	var passed []string
@@ -115,7 +118,7 @@ func (f *resourceFields) countResource(day uint64, attrs iter.Seq2[string, pcomm
 			if len(f.counts) >= maxCountedResourceFields {
 				continue
 			}
-			c = new(valueCount)
+			c = make(valueCount, resourceValueRegisters)
 			f.counts[strings.Clone(name)] = c
 		}
 		if c.add(valueHash(v)) && c.estimate() > f.limit && len(over)+len(passed) < maxCountedResourceFields {
@@ -133,4 +136,172 @@ func (f *resourceFields) countResource(day uint64, attrs iter.Seq2[string, pcomm
 	}
 	f.over.Store(&next)
 	return next
+}
+
+const (
+	// maxRecordFieldValues is the count of new values of one field of the
+	// records, in a UTC day on one collector, above which the field leaves
+	// the hash of a set. Each value of a field in the hash can make a new
+	// set, with a row for each field of the record.
+	maxRecordFieldValues = 1 << 10
+	// maxTopLevelFieldValues is that count for a field of the span or of
+	// the log itself, such as the name of a span. Most reads filter on such
+	// a field, so it stays in the hash for more values.
+	maxTopLevelFieldValues = 1 << 12
+	// maxCountedRecordFields bounds the memory of the counts of a signal:
+	// 16,384 fields of 256 bytes each are 4 MiB. A later field is not
+	// counted and has its key only.
+	maxCountedRecordFields = 1 << 14
+	// recordValueRegisters gives an error of about 6.5% (1.04 / sqrt(256)).
+	recordValueRegisters = 1 << 8
+	// maxSetsPerResource is the count of new sets of one resource, in a UTC
+	// day on one collector, above which the fields of its records go to its
+	// overflow set. It bounds the rows of a resource whose fields have many
+	// combinations of values.
+	maxSetsPerResource = 1 << 14
+)
+
+type recordField struct {
+	// id is that of the key of the field.
+	id    uint64
+	limit uint64
+	// out says that the field passed its limit of values. From then until
+	// the collector restarts it is not in the hash of a set, and its values
+	// are a sample. If it came back on a later day, the ids of the sets
+	// that were written ahead for that day would not be the ids of the day.
+	out atomic.Bool
+	// samples has the UTC day in its high half, and in its low half the
+	// count of the sample values of the day, with those of the inserts that
+	// are not done yet.
+	samples atomic.Uint64
+	// count is nil after out. The lock of recordFields guards it.
+	count valueCount
+}
+
+// sampleFull says whether the sample of the day has limit + 1 values: one
+// more than the limit, so that a reader can see that the field is over it.
+func (f *recordField) sampleFull(day uint64) bool {
+	s := f.samples.Load()
+	return s>>32 >= day && s&math.MaxUint32 > f.limit
+}
+
+func (f *recordField) reserveSample(day uint64) bool {
+	for {
+		s := f.samples.Load()
+		next := s + 1
+		switch {
+		case s>>32 < day:
+			next = day<<32 | 1
+		case s&math.MaxUint32 > f.limit:
+			return false
+		}
+		if f.samples.CompareAndSwap(s, next) {
+			return true
+		}
+	}
+}
+
+func (f *recordField) releaseSample(day uint64) {
+	for {
+		s := f.samples.Load()
+		if s>>32 != day || s&math.MaxUint32 == 0 || f.samples.CompareAndSwap(s, s-1) {
+			return
+		}
+	}
+}
+
+// recordFields counts the new values of each field of the records of a
+// signal in the UTC day. The counts are those of one collector, and a
+// restart loses them.
+type recordFields struct {
+	limit, topLevelLimit uint64
+
+	mu  sync.Mutex
+	day uint64
+	n   int
+
+	// table holds the counted fields: each at the place of its id, or at
+	// the next free place after it. A field is added under the lock and
+	// never removed, so the table is read with no lock. It has two places
+	// for each field, so a search ends at a free place soon.
+	table [2 * maxCountedRecordFields]atomic.Pointer[recordField]
+	full  atomic.Bool
+}
+
+func (f *recordFields) get(id uint64) *recordField {
+	for i := id % uint64(len(f.table)); ; i = (i + 1) % uint64(len(f.table)) {
+		if field := f.table[i].Load(); field == nil || field.id == id {
+			return field
+		}
+	}
+}
+
+// admit gives the field a count when there is room, and returns it.
+func (f *recordFields) admit(k fieldKey, id uint64) *recordField {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	i := id % uint64(len(f.table))
+	for ; ; i = (i + 1) % uint64(len(f.table)) {
+		field := f.table[i].Load()
+		if field == nil {
+			break
+		}
+		if field.id == id {
+			return field
+		}
+	}
+	if f.n >= maxCountedRecordFields {
+		return nil
+	}
+	limit := f.limit
+	if k.ctx == contextSpan || k.ctx == contextLog {
+		limit = f.topLevelLimit
+	}
+	field := &recordField{id: id, limit: limit, count: make(valueCount, recordValueRegisters)}
+	f.table[i].Store(field)
+	f.n++
+	f.full.Store(f.n >= maxCountedRecordFields)
+	return field
+}
+
+// count counts the values of the pairs, and reports whether a pair in the
+// hash of its set has a field that is over its limit now. The caller counts
+// only what it is about to write, so a push of known sets counts nothing.
+func (f *recordFields) count(day uint64, pairs []pair) (passed bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if day > f.day {
+		f.day = day
+		for i := range f.table {
+			if field := f.table[i].Load(); field != nil {
+				clear(field.count)
+			}
+		}
+	}
+	for i := range pairs {
+		field := pairs[i].field
+		switch {
+		case field == nil:
+		case field.count == nil:
+			passed = passed || pairs[i].in
+		case field.count.add(pairs[i].value) && field.count.estimate() > field.limit:
+			field.out.Store(true)
+			field.count = nil
+			passed = true
+		}
+	}
+	return passed
+}
+
+// setCounts counts the new sets of each resource in one UTC day, with those
+// of the inserts that are not done yet. The count of a resource is at the
+// place of its id. Resources with the same place share one count, and reach
+// the limit sooner. 65,536 places are 256 KiB.
+type setCounts struct {
+	day    uint64
+	counts [1 << 16]atomic.Uint32
+}
+
+func (c *setCounts) of(resource uint64) *atomic.Uint32 {
+	return &c.counts[mix64(resource)>>48]
 }
