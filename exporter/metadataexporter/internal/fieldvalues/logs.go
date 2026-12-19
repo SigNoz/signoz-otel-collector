@@ -2,36 +2,54 @@ package fieldvalues
 
 import "go.opentelemetry.io/collector/pdata/plog"
 
-func appendLogKeys(dst []fieldKey, ld plog.Logs, body *BodyJSONLimits) []fieldKey {
+func (in *recordsInput) addLogs(ld plog.Logs, body *BodyJSONLimits) {
 	rls := ld.ResourceLogs()
 	for i := 0; i < rls.Len(); i++ {
 		rl := rls.At(i)
-		dst = appendAttrKeys(dst, contextResource, rl.Resource().Attributes(), false, false)
+		res := len(in.resources)
+		lo := len(in.pairs)
+		in.pairs = appendAttrPairs(in.pairs, contextResource, rl.Resource().Attributes(), false, false)
+		in.resources = append(in.resources, pairRange{lo: lo, hi: len(in.pairs)})
 		sls := rl.ScopeLogs()
 		for j := 0; j < sls.Len(); j++ {
 			sl := sls.At(j)
-			if sl.Scope().Name() != "" {
-				dst = append(dst, fieldKey{ctx: contextScope, dataType: typeString, name: "scope_name"})
-			}
-			if sl.Scope().Version() != "" {
-				dst = append(dst, fieldKey{ctx: contextScope, dataType: typeString, name: "scope_version"})
-			}
-			dst = appendAttrKeys(dst, contextScope, sl.Scope().Attributes(), false, false)
+			scope := pairRange{lo: len(in.pairs)}
+			in.pairs = appendLogScopePairs(in.pairs, sl)
+			scope.hi = len(in.pairs)
 			lrs := sl.LogRecords()
 			for k := 0; k < lrs.Len(); k++ {
 				lr := lrs.At(k)
+				lo := len(in.pairs)
+				in.pairs = append(in.pairs, in.pairs[scope.lo:scope.hi]...)
 				if lr.SeverityText() != "" {
-					dst = append(dst, fieldKey{ctx: contextLog, dataType: typeString, name: "severity_text"})
+					in.pairs = append(in.pairs, stringPair(contextLog, "severity_text", lr.SeverityText()))
 				}
 				if lr.SeverityNumber() != plog.SeverityNumberUnspecified {
-					dst = append(dst, fieldKey{ctx: contextLog, dataType: typeInt64, name: "severity_number"})
+					in.pairs = append(in.pairs, intPair(contextLog, "severity_number", int64(lr.SeverityNumber())))
 				}
-				dst = appendAttrKeys(dst, contextAttribute, lr.Attributes(), true, false)
+				in.pairs = appendAttrPairs(in.pairs, contextAttribute, lr.Attributes(), true, false)
 				if body != nil {
-					dst = appendBodyKeys(dst, lr.Body(), *body)
+					in.pairs = bodyPairs(in.pairs, lr.Body(), *body)
 				}
+				in.records = append(in.records, preparedRecord{
+					resource: res,
+					ts:       lr.Timestamp(),
+					fallback: lr.ObservedTimestamp(),
+					lo:       lo,
+					mid:      len(in.pairs),
+					hi:       len(in.pairs),
+				})
 			}
 		}
 	}
-	return dst
+}
+
+func appendLogScopePairs(dst []pair, sl plog.ScopeLogs) []pair {
+	if name := sl.Scope().Name(); name != "" {
+		dst = append(dst, stringPair(contextScope, "scope_name", name))
+	}
+	if version := sl.Scope().Version(); version != "" {
+		dst = append(dst, stringPair(contextScope, "scope_version", version))
+	}
+	return appendAttrPairs(dst, contextScope, sl.Scope().Attributes(), false, false)
 }

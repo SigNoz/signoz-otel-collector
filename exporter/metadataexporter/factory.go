@@ -83,7 +83,7 @@ func createDefaultConfig() component.Config {
 		},
 		Enabled: false,
 		JSON: JSONConfig{
-			Enabled:                 false,
+			Enabled:                 true,
 			MaxDepthTraverse:        to.Ptr(defaultJSONMaxDepthTraverse),
 			MaxArrayElementsAllowed: to.Ptr(defaultJSONMaxArrayElementsAllowed),
 			MaxKeysAtLevel:          to.Ptr(defaultJSONMaxKeysAtLevel),

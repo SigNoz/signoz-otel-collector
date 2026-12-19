@@ -21,3 +21,26 @@ metadataexporter:
   field_values:
     enabled: true
     async_insert_busy_timeout: 2s
+metadataexporter/field_values:
+  enabled: true
+  cache:
+    provider: redis
+    redis:
+      addr: localhost:6379
+  field_values:
+    enabled: true
+    limits:
+      max_record_field_values: 1000
+      max_top_level_field_values: 2000
+      max_metric_label_values: 3000
+    cache:
+      provider: redis
+      max_bytes: 536870912
+      time_bucketed_set:
+        pre_write_window: 30m
+        max_buckets: 3
+        max_bucket_size: 67108864
+    classification:
+      refresh_interval: 5m
+    always_include:
+      - service.name

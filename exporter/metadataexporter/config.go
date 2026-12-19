@@ -104,6 +104,6 @@ type Config struct {
 	// JSON configures JSON field processing for body (and attributes in future).
 	JSON JSONConfig `mapstructure:"json"`
 
-	// FieldValues configures the writer of the field keys.
+	// FieldValues configures the writer of the field values store.
 	FieldValues fieldvalues.Config `mapstructure:"field_values"`
 }

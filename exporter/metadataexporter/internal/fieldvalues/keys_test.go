@@ -2,9 +2,7 @@ package fieldvalues
 
 import (
 	"context"
-	"errors"
 	"math"
-	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -15,66 +13,25 @@ import (
 	"go.opentelemetry.io/collector/pdata/plog"
 	"go.opentelemetry.io/collector/pdata/ptrace"
 	"go.opentelemetry.io/collector/pipeline"
-	"go.uber.org/zap"
+
+	"github.com/SigNoz/signoz-otel-collector/exporter/metadataexporter/internal/fieldvaluestest"
 )
 
-type fakeWriter struct {
-	keys     []fieldKey
-	failKeys int
-	// waiting is closed by the next insert, which then waits for the end of
-	// its context.
-	waiting chan struct{}
-}
+// The expected keys of the tests of logs and traces in this file are those
+// of the key writer on main.
 
-func (w *fakeWriter) writeKeys(ctx context.Context, keys []fieldKey, _ time.Time) error {
-	if w.waiting != nil {
-		close(w.waiting)
-		w.waiting = nil
-		<-ctx.Done()
-		return ctx.Err()
-	}
-	if w.failKeys > 0 {
-		w.failKeys--
-		return errors.New("insert failed")
-	}
-	w.keys = append(w.keys, keys...)
-	return nil
-}
-
-// takeKeys flushes the keys of e and returns the keys written since the last
-// call, as sorted lines of context, name and data type.
-func (w *fakeWriter) takeKeys(e *Writer) []string {
-	e.flushKeys(context.Background(), keysFlushTimeout)
-	out := make([]string, 0, len(w.keys))
-	for _, k := range w.keys {
-		out = append(out, k.ctx.String()+" "+k.name+" "+k.dataType.String())
-	}
-	w.keys = nil
-	sort.Strings(out)
-	return out
-}
-
-func newTestWriter(t *testing.T, set Settings) (*Writer, *fakeWriter) {
+func newKeysWriter(t *testing.T, set Settings) (*Writer, *fakeWriter) {
 	t.Helper()
-	set.Logger = zap.NewNop()
-	rows := &fakeWriter{}
-	e := newWriter(set, rows)
-	t.Cleanup(e.Shutdown)
-	return e, rows
+	return newTestExporterWith(t, testConfig(), set, &fakeWriter{})
 }
 
-func logsOf(t *testing.T, resource, attrs map[string]any) plog.Logs {
-	t.Helper()
-	ld := plog.NewLogs()
-	rl := ld.ResourceLogs().AppendEmpty()
-	require.NoError(t, rl.Resource().Attributes().FromRaw(resource))
-	require.NoError(t, rl.ScopeLogs().AppendEmpty().LogRecords().AppendEmpty().Attributes().FromRaw(attrs))
-	return ld
+func keyLogs(resource, attrs map[string]any) plog.Logs {
+	return logsOf(resource, logRecord{"10:00", attrs})
 }
 
 func TestLogKeysHaveTheStoredDataTypes(t *testing.T) {
-	e, w := newTestWriter(t, Settings{Signal: pipeline.SignalLogs})
-	ld := logsOf(t, map[string]any{"service.name": "checkout", "process.pid": int64(7)}, map[string]any{
+	e, w := newKeysWriter(t, Settings{Signal: pipeline.SignalLogs})
+	ld := keyLogs(map[string]any{"service.name": "checkout", "process.pid": int64(7)}, map[string]any{
 		"http.method": "GET",
 		"http.status": int64(200),
 		"duration":    0.25,
@@ -90,7 +47,7 @@ func TestLogKeysHaveTheStoredDataTypes(t *testing.T) {
 	lr := sl.LogRecords().At(0)
 	lr.SetSeverityText("ERROR")
 	lr.SetSeverityNumber(plog.SeverityNumberError)
-	e.WriteLogs(ld)
+	require.NoError(t, e.WriteLogs(context.Background(), ld))
 	assert.Equal(t, []string{
 		"attribute duration float64",
 		"attribute empty string",
@@ -113,13 +70,13 @@ func TestLogKeysHaveTheStoredDataTypes(t *testing.T) {
 // attributes of a record before it stores them. Each attribute with the
 // internal prefix is left out, so a new one needs no change here.
 func TestLogKeysLeaveOutTheInternalAttributes(t *testing.T) {
-	e, w := newTestWriter(t, Settings{Signal: pipeline.SignalLogs})
-	e.WriteLogs(logsOf(t, map[string]any{"service.name": "checkout"}, map[string]any{
+	e, w := newKeysWriter(t, Settings{Signal: pipeline.SignalLogs})
+	require.NoError(t, e.WriteLogs(context.Background(), keyLogs(map[string]any{"service.name": "checkout"}, map[string]any{
 		"signoz.__internal__.original_body": "order placed",
 		"signoz.__internal__.log_id":        "2ZqXkYh0Jv3mP7cRt9wL1sNbA4e",
 		"signoz.__internal__.pipeline_step": int64(3),
 		"http.method":                       "GET",
-	}))
+	})))
 	assert.Equal(t, []string{
 		"attribute http.method string",
 		"resource service.name string",
@@ -129,7 +86,7 @@ func TestLogKeysLeaveOutTheInternalAttributes(t *testing.T) {
 // The traces exporter stores a map attribute of a span as one attribute for
 // each leaf, and the attributes of events and resources as strings.
 func TestSpanKeysHaveTheStoredNames(t *testing.T) {
-	e, w := newTestWriter(t, Settings{Signal: pipeline.SignalTraces})
+	e, w := newKeysWriter(t, Settings{Signal: pipeline.SignalTraces})
 	td := ptrace.NewTraces()
 	rs := td.ResourceSpans().AppendEmpty()
 	rs.Resource().Attributes().PutStr("service.name", "checkout")
@@ -145,7 +102,7 @@ func TestSpanKeysHaveTheStoredNames(t *testing.T) {
 	ev := span.Events().AppendEmpty()
 	ev.SetName("exception")
 	require.NoError(t, ev.Attributes().FromRaw(map[string]any{"exception.code": int64(7), "detail": map[string]any{"a": "b"}}))
-	e.WriteTraces(td)
+	require.NoError(t, e.WriteTraces(context.Background(), td))
 	assert.Equal(t, []string{
 		"attribute http.codes.0 float64",
 		"attribute http.codes.1 string",
@@ -172,7 +129,7 @@ func TestSpanKeysHaveTheStoredNames(t *testing.T) {
 // The traces exporter stores a map attribute of a resource as one string
 // attribute for each leaf.
 func TestTraceResourceMapKeysHaveTheStoredNames(t *testing.T) {
-	e, w := newTestWriter(t, Settings{Signal: pipeline.SignalTraces})
+	e, w := newKeysWriter(t, Settings{Signal: pipeline.SignalTraces})
 	td := ptrace.NewTraces()
 	rs := td.ResourceSpans().AppendEmpty()
 	require.NoError(t, rs.Resource().Attributes().FromRaw(map[string]any{
@@ -186,7 +143,7 @@ func TestTraceResourceMapKeysHaveTheStoredNames(t *testing.T) {
 		},
 	}))
 	rs.ScopeSpans().AppendEmpty().Spans().AppendEmpty()
-	e.WriteTraces(td)
+	require.NoError(t, e.WriteTraces(context.Background(), td))
 	var keys []string
 	for _, k := range w.takeKeys(e) {
 		if strings.HasPrefix(k, "resource ") {
@@ -205,8 +162,8 @@ func TestTraceResourceMapKeysHaveTheStoredNames(t *testing.T) {
 }
 
 func TestBodyKeysHaveTheTypesOfTheJSONWriter(t *testing.T) {
-	e, w := newTestWriter(t, Settings{Signal: pipeline.SignalLogs, BodyJSON: &BodyJSONLimits{MaxDepthTraverse: 22, MaxArrayElementsAllowed: 100, MaxKeysAtLevel: 1024}})
-	ld := logsOf(t, map[string]any{"service.name": "checkout"}, nil)
+	e, w := newKeysWriter(t, Settings{Signal: pipeline.SignalLogs, BodyJSON: &BodyJSONLimits{MaxDepthTraverse: 22, MaxArrayElementsAllowed: 100, MaxKeysAtLevel: 1024}})
+	ld := keyLogs(map[string]any{"service.name": "checkout"}, nil)
 	require.NoError(t, ld.ResourceLogs().At(0).ScopeLogs().At(0).LogRecords().At(0).Body().SetEmptyMap().FromRaw(map[string]any{
 		"message": "order placed",
 		"user":    map[string]any{"plan": "pro", "seats": int64(4)},
@@ -214,7 +171,7 @@ func TestBodyKeysHaveTheTypesOfTheJSONWriter(t *testing.T) {
 		"tags":    []any{"x", "y"},
 		"mixed":   []any{"x", int64(2)},
 	}))
-	e.WriteLogs(ld)
+	require.NoError(t, e.WriteLogs(context.Background(), ld))
 	assert.Equal(t, []string{
 		"body items []json",
 		"body items[].sku string",
@@ -226,8 +183,8 @@ func TestBodyKeysHaveTheTypesOfTheJSONWriter(t *testing.T) {
 		"resource service.name string",
 	}, w.takeKeys(e))
 
-	e, w = newTestWriter(t, Settings{Signal: pipeline.SignalLogs})
-	e.WriteLogs(ld)
+	e, w = newKeysWriter(t, Settings{Signal: pipeline.SignalLogs})
+	require.NoError(t, e.WriteLogs(context.Background(), ld))
 	assert.Equal(t, []string{"resource service.name string"}, w.takeKeys(e), "without the JSON config there are no body keys")
 }
 
@@ -277,11 +234,11 @@ func TestBodyKeysLimits(t *testing.T) {
 }
 
 func TestKeyIsWrittenOncePerDayAfterAnInsertThatPassed(t *testing.T) {
-	e, w := newTestWriter(t, Settings{Signal: pipeline.SignalLogs})
-	day := time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)
+	e, w := newKeysWriter(t, Settings{Signal: pipeline.SignalLogs})
+	day := testDay
 	push := func(at time.Time) {
-		e.now = func() time.Time { return at }
-		e.WriteLogs(logsOf(t, map[string]any{"service.name": "checkout"}, map[string]any{"http.method": "GET"}))
+		setNow(e, at)
+		require.NoError(t, e.WriteLogs(context.Background(), logsAt(at, map[string]any{"service.name": "checkout"}, map[string]any{"http.method": "GET"})))
 	}
 	keys := []string{"attribute http.method string", "resource service.name string"}
 
@@ -300,37 +257,109 @@ func TestKeyIsWrittenOncePerDayAfterAnInsertThatPassed(t *testing.T) {
 // When the list of waiting keys is full, a key is not queued. The count shows
 // it, and the key is queued at its next record with room.
 func TestKeyThatIsNotQueuedIsCounted(t *testing.T) {
-	e, w := newTestWriter(t, Settings{Signal: pipeline.SignalLogs})
-	for i := uint64(1); len(e.keys.pending) < maxPendingKeys; i++ {
-		e.keys.pending[i] = fieldKey{}
+	e, w := newTestExporter(t, testConfig(), pipeline.SignalLogs)
+	ks := e.state.keys
+	for i := uint64(1); len(ks.pending) < maxPendingKeys; i++ {
+		ks.pending[i] = fieldKey{}
 	}
-	k := fieldKey{ctx: contextAttribute, dataType: typeString, name: "http.method"}
-	e.keys.see(k)
-	assert.Equal(t, 1, e.keys.notQueued)
-	clear(e.keys.pending)
-	e.keys.see(k)
+	p := stringPair(contextAttribute, "http.method", "GET")
+	ks.see(&p, emptyNameHash, "")
+	assert.Equal(t, 1, ks.notQueued)
+	clear(ks.pending)
+	ks.see(&p, emptyNameHash, "")
 	assert.Equal(t, []string{"attribute http.method string"}, w.takeKeys(e))
 }
 
+func TestMetricKeysHaveTheMetricName(t *testing.T) {
+	e, w := newTestExporter(t, testConfig(), pipeline.SignalMetrics)
+	require.NoError(t, e.WriteMetrics(context.Background(), testMetrics()))
+	assert.Equal(t, []string{
+		"http_requests attribute code string",
+		"http_requests attribute method string",
+		"http_requests resource k8s.pod.name string",
+		"http_requests resource service.name string",
+		"http_requests scope library.lang string",
+		"latency.count attribute route string",
+		"latency.count resource k8s.pod.name string",
+		"latency.count resource service.name string",
+		"latency.count scope library.lang string",
+		"resource k8s.pod.name string",
+		"resource service.name string",
+	}, w.takeKeys(e))
+}
+
+// The key list does not depend on the limits of the values, on the memory, or
+// on a failed insert.
+func TestKeysAreTheSameWithSmallAndLargeLimits(t *testing.T) {
+	small := testConfig()
+	small.Limits.MaxRecordFieldValues = 1
+	small.Limits.MaxTopLevelFieldValues = 1
+	small.Limits.MaxMetricLabelValues = 1
+	small.Limits.MaxResourceFieldValues = 1
+	small.Limits.MaxValueBytes = 1
+	small.Limits.MaxFieldsPerSignal = 1
+	small.Limits.MaxSetsPerResource = 1
+	small.Limits.MaxOutsidePairsPerResource = 1
+	large := testConfig()
+	large.Cache.MaxBytes = 256 << 20
+
+	for _, signal := range []pipeline.Signal{pipeline.SignalLogs, pipeline.SignalTraces, pipeline.SignalMetrics} {
+		t.Run(signal.String(), func(t *testing.T) {
+			var want []string
+			for i, cfg := range []Config{large, small} {
+				e, w := newTestExporter(t, cfg, signal)
+				if i == 1 {
+					w.fail, w.failKeys = 2, 1
+				}
+				gen := fieldvaluestest.NewGenerator(9, testDay)
+				for batch := 0; batch < 5; batch++ {
+					switch signal {
+					case pipeline.SignalLogs:
+						require.NoError(t, e.WriteLogs(context.Background(), gen.Logs(500)))
+					case pipeline.SignalTraces:
+						require.NoError(t, e.WriteTraces(context.Background(), gen.Traces(500)))
+					case pipeline.SignalMetrics:
+						require.NoError(t, e.WriteMetrics(context.Background(), gen.Metrics(500)))
+					}
+					if i == 1 && batch == 0 {
+						// No key cache room: every set and pair is left out.
+						e.mu.Lock()
+						e.state.cache.limit = [2]int{}
+						e.mu.Unlock()
+					}
+				}
+				keys := w.takeKeys(e)
+				keys = append(keys, w.takeKeys(e)...)
+				require.NotEmpty(t, keys)
+				if i == 0 {
+					want = keys
+					continue
+				}
+				assert.ElementsMatch(t, want, keys)
+			}
+		})
+	}
+}
+
 func TestKeysThatWaitAreInsertedAtShutdown(t *testing.T) {
-	e, w := newTestWriter(t, Settings{Signal: pipeline.SignalLogs})
+	e, w := newKeysWriter(t, Settings{Signal: pipeline.SignalLogs})
 	e.Start()
-	e.WriteLogs(logsOf(t, map[string]any{"service.name": "checkout"}, map[string]any{"http.method": "GET"}))
-	e.Shutdown()
+	require.NoError(t, e.WriteLogs(context.Background(), keyLogs(map[string]any{"service.name": "checkout"}, map[string]any{"http.method": "GET"})))
+	require.NoError(t, e.Shutdown())
 	assert.Len(t, w.keys, 2)
 }
 
 func TestShutdownStopsAKeyFlushThatWaitsForTheServer(t *testing.T) {
-	e, w := newTestWriter(t, Settings{Signal: pipeline.SignalLogs})
+	e, w := newKeysWriter(t, Settings{Signal: pipeline.SignalLogs})
 	waiting := make(chan struct{})
 	w.waiting = waiting
 	e.Start()
-	e.WriteLogs(logsOf(t, map[string]any{"service.name": "checkout"}, map[string]any{"http.method": "GET"}))
+	require.NoError(t, e.WriteLogs(context.Background(), keyLogs(map[string]any{"service.name": "checkout"}, map[string]any{"http.method": "GET"})))
 	e.keysNow <- struct{}{}
 	<-waiting
 
 	start := time.Now()
-	e.Shutdown()
+	require.NoError(t, e.Shutdown())
 	assert.Less(t, time.Since(start), keysStopTimeout)
 	assert.Len(t, w.keys, 2, "the last flush inserts the keys of the flush that was stopped")
 }

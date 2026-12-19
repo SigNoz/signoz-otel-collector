@@ -46,10 +46,6 @@ type metadataExporter struct {
 	conn     driver.Conn
 	keyCache kash.KeyCache
 
-	// fieldKeys writes the field keys of logs and traces. It is nil unless
-	// field_values.enabled is set.
-	fieldKeys *fieldvalues.Writer
-
 	tracesTracker  *ValueTracker
 	metricsTracker *ValueTracker
 	logsTracker    *ValueTracker
@@ -73,6 +69,10 @@ type metadataExporter struct {
 	// logsMetadataWriters is the ordered list of writers dispatched in parallel on
 	// every PushLogs call.
 	logsMetadataWriters []LogsMetadataWriter
+
+	// fieldValues writes the field values store. It is nil unless
+	// field_values.enabled is set.
+	fieldValues *fieldvalues.Writer
 }
 
 type writeToStatementBatchRecord struct {
@@ -226,8 +226,9 @@ func newMetadataExporter(ctx context.Context, cfg Config, set exporter.Settings,
 		newAttributeMetadataWriter(e),
 	}
 	if cfg.JSON.Enabled {
+		// This context ends at Shutdown, which stops the ticker of the writer.
 		jsonProc, err := newJSONMetadataWriter(
-			ctx,
+			e.logTagValueCountCtx,
 			cfg.JSON,
 			set.Logger,
 			e,
@@ -238,18 +239,15 @@ func newMetadataExporter(ctx context.Context, cfg Config, set exporter.Settings,
 		e.logsMetadataWriters = append(e.logsMetadataWriters, jsonProc)
 	}
 
-	if cfg.Enabled && cfg.FieldValues.Enabled && signal != pipeline.SignalMetrics {
-		settings := fieldvalues.Settings{Signal: signal, Conn: conn, Logger: set.Logger}
-		// Body keys follow the JSON config, so they are written only where
-		// the JSON writer runs.
-		if signal == pipeline.SignalLogs && cfg.JSON.Enabled {
-			settings.BodyJSON = &fieldvalues.BodyJSONLimits{
-				MaxDepthTraverse:        *cfg.JSON.MaxDepthTraverse,
-				MaxArrayElementsAllowed: *cfg.JSON.MaxArrayElementsAllowed,
-				MaxKeysAtLevel:          *cfg.JSON.MaxKeysAtLevel,
-			}
+	if cfg.Enabled && cfg.FieldValues.Enabled {
+		fieldValues, err := newFieldValuesWriter(cfg, set, signal, conn)
+		if err != nil {
+			return nil, errors.Wrap(err, "failed to create field values writer")
 		}
-		e.fieldKeys = fieldvalues.New(cfg.FieldValues, settings)
+		e.fieldValues = fieldValues
+		if signal == pipeline.SignalLogs {
+			e.logsMetadataWriters = append(e.logsMetadataWriters, fieldValuesLogsWriter{w: fieldValues})
+		}
 	}
 
 	return e, nil
@@ -261,8 +259,8 @@ func (e *metadataExporter) Start(_ context.Context, host component.Host) error {
 	}
 	e.set.Logger.Info("starting metadata exporter")
 
-	if e.fieldKeys != nil {
-		e.fieldKeys.Start()
+	if e.fieldValues != nil {
+		e.fieldValues.Start()
 	}
 
 	go e.periodicallyUpdateTagValueCountFromDB(
@@ -315,8 +313,10 @@ func (e *metadataExporter) Shutdown(ctx context.Context) error {
 	e.metricsTracker.Close()
 	e.logsTracker.Close()
 
-	if e.fieldKeys != nil {
-		e.fieldKeys.Shutdown()
+	if e.fieldValues != nil {
+		if err := e.fieldValues.Shutdown(); err != nil {
+			e.set.Logger.Error("failed to shut down field values writer", zap.Error(err))
+		}
 	}
 
 	if e.keyCache != nil {
@@ -714,9 +714,17 @@ func (e *metadataExporter) PushTraces(ctx context.Context, td ptrace.Traces) err
 	if !e.cfg.Enabled {
 		return nil
 	}
-	if e.fieldKeys != nil {
-		e.fieldKeys.WriteTraces(td)
+	if e.fieldValues == nil {
+		return e.pushTracesAttributesMetadata(ctx, td)
 	}
+	g, gCtx := errgroup.WithContext(ctx)
+	g.Go(func() error { return e.pushTracesAttributesMetadata(gCtx, td) })
+	g.Go(func() error { return e.fieldValues.WriteTraces(gCtx, td) })
+	return g.Wait()
+}
+
+// pushTracesAttributesMetadata writes signoz_metadata.distributed_attributes_metadata.
+func (e *metadataExporter) pushTracesAttributesMetadata(ctx context.Context, td ptrace.Traces) error {
 	stmt, err := e.conn.PrepareBatch(ctx, insertStmtQuery, driver.WithReleaseConnection())
 	if err != nil {
 		e.set.Logger.Error("failed to prepare batch", zap.Error(err), zap.String("pipeline", pipeline.SignalTraces.String()))
@@ -789,6 +797,17 @@ func (e *metadataExporter) PushMetrics(ctx context.Context, md pmetric.Metrics) 
 	if !e.cfg.Enabled {
 		return nil
 	}
+	if e.fieldValues == nil {
+		return e.pushMetricsAttributesMetadata(ctx, md)
+	}
+	g, gCtx := errgroup.WithContext(ctx)
+	g.Go(func() error { return e.pushMetricsAttributesMetadata(gCtx, md) })
+	g.Go(func() error { return e.fieldValues.WriteMetrics(gCtx, md) })
+	return g.Wait()
+}
+
+// pushMetricsAttributesMetadata writes signoz_metadata.distributed_attributes_metadata.
+func (e *metadataExporter) pushMetricsAttributesMetadata(ctx context.Context, md pmetric.Metrics) error {
 	stmt, err := e.conn.PrepareBatch(ctx, insertStmtQuery, driver.WithReleaseConnection())
 	if err != nil {
 		e.set.Logger.Error("failed to prepare batch", zap.Error(err), zap.String("pipeline", pipeline.SignalMetrics.String()))
@@ -887,12 +906,11 @@ func (e *metadataExporter) PushLogs(ctx context.Context, ld plog.Logs) error {
 	if !e.cfg.Enabled {
 		return nil
 	}
-	if e.fieldKeys != nil {
-		e.fieldKeys.WriteLogs(ld)
-	}
-	g, gCtx := errgroup.WithContext(ctx)
+	// The group has no shared context, so a writer that fails does not
+	// cancel the other writers of the batch.
+	var g errgroup.Group
 	for _, proc := range e.logsMetadataWriters {
-		g.Go(func() error { return proc.Process(gCtx, ld) })
+		g.Go(func() error { return proc.Process(ctx, ld) })
 	}
 	if err := g.Wait(); err != nil {
 		e.set.Logger.Error("logs processor error", zap.Error(err))

@@ -1,6 +1,7 @@
 package fieldvalues
 
 import (
+	"strconv"
 	"strings"
 
 	"go.opentelemetry.io/collector/pdata/pcommon"
@@ -22,24 +23,24 @@ const (
 	bodyMessageField = "message"
 )
 
-// appendBodyKeys lists the keys of a JSON log body: one key for each path,
-// named by its dotted path. The walk follows the JSON writer, so that the
-// keys and their data types are the same as in signoz_metadata.field_keys:
+// bodyPairs gives the pairs of a JSON log body: one pair for each primitive
+// value, named by its dotted path. The walk follows the JSON writer: it skips
+// keys that look like ids, stops at the depth limit, and skips maps with too
+// many keys, long arrays and nested arrays.
 //
-//   - An array has one key, with the type of the array.
-//   - The message field is a string key, with no keys below it.
-//   - Keys that look like ids, maps with too many keys, long arrays, nested
-//     arrays and paths below the depth limit have no key.
-func appendBodyKeys(dst []fieldKey, body pcommon.Value, limits BodyJSONLimits) []fieldKey {
+// The keys also follow the JSON writer. An array has one key, with the type
+// of the array. The message field and an array of objects have a key and no
+// value: their pair has the empty string, which is never a value.
+func bodyPairs(dst []pair, body pcommon.Value, limits BodyJSONLimits) []pair {
 	if body.Type() != pcommon.ValueTypeMap {
 		return dst
 	}
 	return walkBody(dst, "", body, 0, limits)
 }
 
-func walkBody(dst []fieldKey, prefix string, val pcommon.Value, level int, limits BodyJSONLimits) []fieldKey {
+func walkBody(dst []pair, prefix string, val pcommon.Value, level int, limits BodyJSONLimits) []pair {
 	if prefix == bodyMessageField {
-		return append(dst, fieldKey{ctx: contextBody, dataType: typeString, name: prefix})
+		return append(dst, stringPair(contextBody, prefix, ""))
 	}
 	if strings.HasPrefix(prefix, bodyMessageField+".") {
 		return dst
@@ -92,45 +93,83 @@ func walkBody(dst []fieldKey, prefix string, val pcommon.Value, level int, limit
 			}
 		}
 		primitives := strs || floats || ints || bools
-		var array dataType
+		var array arrayType
 		switch {
 		case objects && primitives:
-			array = typeArrayDynamic
+			array = arrayDynamic
 		case objects:
-			array = typeArrayJSON
+			array = arrayJSON
 		case strs && (floats || ints || bools):
-			array = typeArrayDynamic
+			array = arrayDynamic
 		case strs:
-			array = typeArrayString
+			array = arrayString
 		case floats:
-			array = typeArrayFloat64
+			array = arrayFloat64
 		case ints:
-			array = typeArrayInt64
+			array = arrayInt64
 		case bools:
-			array = typeArrayBool
+			array = arrayBool
 		default:
 			return dst
 		}
-		return append(dst, fieldKey{ctx: contextBody, dataType: array, name: prefix})
-	case pcommon.ValueTypeStr, pcommon.ValueTypeBytes:
-		return append(dst, fieldKey{ctx: contextBody, dataType: typeString, name: prefix})
-	case pcommon.ValueTypeInt:
-		return append(dst, fieldKey{ctx: contextBody, dataType: typeInt64, name: prefix})
-	case pcommon.ValueTypeDouble:
-		return append(dst, fieldKey{ctx: contextBody, dataType: typeFloat64, name: prefix})
-	case pcommon.ValueTypeBool:
-		return append(dst, fieldKey{ctx: contextBody, dataType: typeBool, name: prefix})
+		if !primitives {
+			p := stringPair(contextBody, prefix, "")
+			p.array = array
+			return append(dst, p)
+		}
+		for i := 0; i < s.Len(); i++ {
+			dst = appendBodyValue(dst, prefix, s.At(i), array)
+		}
+		return dst
+	default:
+		return appendBodyValue(dst, prefix, val, arrayNone)
 	}
-	return dst
+}
+
+func appendBodyValue(dst []pair, path string, val pcommon.Value, array arrayType) []pair {
+	var p pair
+	switch val.Type() {
+	case pcommon.ValueTypeStr, pcommon.ValueTypeBytes:
+		p = stringPair(contextBody, path, val.AsString())
+	case pcommon.ValueTypeInt:
+		p = intPair(contextBody, path, val.Int())
+	case pcommon.ValueTypeDouble:
+		p = numberPair(contextBody, path, val.Double())
+	case pcommon.ValueTypeBool:
+		p = boolPair(contextBody, path, val.Bool())
+	default:
+		return dst
+	}
+	p.array = array
+	return append(dst, p)
+}
+
+// BodyValues lists the values that the walk of a JSON body finds, as
+// "path=value", with "path=bool" for a bool value. The metadata exporter uses
+// it to check the walk against its JSON writer.
+func BodyValues(body pcommon.Value, limits BodyJSONLimits) []string {
+	var out []string
+	for _, p := range bodyPairs(nil, body, limits) {
+		switch {
+		case p.typ == typeNumber:
+			if hasValue(p.num) {
+				out = append(out, p.name+"="+strconv.FormatFloat(p.num, 'g', -1, 64))
+			}
+		case p.typ == typeBool:
+			out = append(out, p.name+"=bool")
+		case p.str != "":
+			out = append(out, p.name+"="+p.str)
+		}
+	}
+	return out
 }
 
 // BodyKeys lists the keys that the walk of a JSON body finds, as "path type".
-// A key that the walk finds more than once is listed more than once. The
-// metadata exporter uses it to check the walk against its JSON writer.
+// A key that the walk finds more than once is listed more than once.
 func BodyKeys(body pcommon.Value, limits BodyJSONLimits) []string {
 	var out []string
-	for _, k := range appendBodyKeys(nil, body, limits) {
-		out = append(out, k.name+" "+k.dataType.String())
+	for _, p := range bodyPairs(nil, body, limits) {
+		out = append(out, p.name+" "+p.keyDataType())
 	}
 	return out
 }
