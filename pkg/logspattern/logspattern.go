@@ -4,6 +4,7 @@
 package logspattern
 
 import (
+	"context"
 	"time"
 
 	"go.opentelemetry.io/collector/pdata/pcommon"
@@ -31,7 +32,16 @@ const (
 	// KindChange: a pattern that is new or widens, template as the body,
 	// timestamp when it changed.
 	KindChange = "change"
+	// KindSnapshot: the collector's miner state as the body, timestamp when
+	// it was taken.
+	KindSnapshot = "snapshot"
 )
+
+// StateSource gives a starting processor the miner state to load. Nil
+// state means none was found.
+type StateSource interface {
+	LatestState(ctx context.Context) ([]byte, error)
+}
 
 // NewBatch returns logs with one scope named scope, to append records to.
 func NewBatch(scope string) (plog.Logs, plog.LogRecordSlice) {

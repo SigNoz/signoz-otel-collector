@@ -2,6 +2,8 @@ package signozlogspatternprocessor
 
 import (
 	"context"
+	"fmt"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -12,6 +14,7 @@ import (
 	"go.opentelemetry.io/collector/pdata/pcommon"
 	"go.opentelemetry.io/collector/pdata/plog"
 	semconv "go.opentelemetry.io/otel/semconv/v1.27.0"
+	"go.uber.org/zap"
 
 	lp "github.com/SigNoz/signoz-otel-collector/pkg/logspattern"
 	"github.com/SigNoz/signoz-otel-collector/processor/signozlogspatternprocessor/internal/metadata"
@@ -22,10 +25,15 @@ import (
 // Drain3 tree and reports, as rows, each log's pattern and each pattern
 // that is new or widens.
 type logsProcessor struct {
+	cfg       *Config
 	next      consumer.Logs
 	instance  string
 	miner     drain3miner.Miner
+	logger    *zap.Logger
 	telemetry *metadata.TelemetryBuilder
+
+	stop chan struct{}
+	wg   sync.WaitGroup
 
 	lines   atomic.Int64
 	created atomic.Int64
@@ -37,7 +45,7 @@ func newProcessor(cfg *Config, settings component.TelemetrySettings, next consum
 	if err != nil {
 		return nil, err
 	}
-	p := &logsProcessor{next: next, miner: m, instance: instanceID(settings.Resource)}
+	p := &logsProcessor{cfg: cfg, next: next, miner: m, instance: instanceID(settings.Resource), logger: settings.Logger, stop: make(chan struct{})}
 	if p.telemetry, err = newTelemetry(settings, p); err != nil {
 		return nil, err
 	}
@@ -48,11 +56,79 @@ func (p *logsProcessor) Capabilities() consumer.Capabilities {
 	return consumer.Capabilities{MutatesData: false}
 }
 
-func (p *logsProcessor) Start(context.Context, component.Host) error { return nil }
+func (p *logsProcessor) Start(ctx context.Context, host component.Host) error {
+	if p.cfg.State != nil {
+		if err := p.loadState(ctx, host, *p.cfg.State); err != nil {
+			return err
+		}
+	}
+	if p.cfg.SnapshotInterval > 0 {
+		p.wg.Add(1)
+		go p.sendSnapshots(p.cfg.SnapshotInterval)
+	}
+	return nil
+}
 
 func (p *logsProcessor) Shutdown(context.Context) error {
+	close(p.stop)
+	p.wg.Wait()
 	p.telemetry.Shutdown()
 	return nil
+}
+
+// loadState fails only when the extension is missing or of the wrong kind; a
+// failed or empty read starts the tree empty.
+func (p *logsProcessor) loadState(ctx context.Context, host component.Host, id component.ID) error {
+	ext, ok := host.GetExtensions()[id]
+	if !ok {
+		return fmt.Errorf("extension %s not found", id)
+	}
+	src, ok := ext.(lp.StateSource)
+	if !ok {
+		return fmt.Errorf("extension %s is not a pattern state source", id)
+	}
+	state, err := src.LatestState(ctx)
+	if err != nil {
+		p.logger.Warn("starting with an empty pattern tree: reading state failed", zap.Error(err))
+		return nil
+	}
+	if len(state) == 0 {
+		return nil
+	}
+	if err := p.miner.LoadState(state); err != nil {
+		p.logger.Warn("starting with an empty pattern tree: loading state failed", zap.Error(err))
+	}
+	return nil
+}
+
+func (p *logsProcessor) sendSnapshots(interval time.Duration) {
+	defer p.wg.Done()
+	t := time.NewTicker(interval)
+	defer t.Stop()
+	for {
+		select {
+		case <-p.stop:
+			return
+		case <-t.C:
+			if err := p.sendSnapshot(context.Background()); err != nil {
+				p.logger.Warn("sending pattern state failed", zap.Error(err))
+			}
+		}
+	}
+}
+
+func (p *logsProcessor) sendSnapshot(ctx context.Context) error {
+	state, err := p.miner.State()
+	if err != nil {
+		return err
+	}
+	out, rows := lp.NewBatch(lp.ScopeOut)
+	s := rows.AppendEmpty()
+	s.Attributes().PutStr(lp.AttrKind, lp.KindSnapshot)
+	s.Attributes().PutStr(lp.AttrInstanceID, p.instance)
+	s.SetTimestamp(pcommon.NewTimestampFromTime(time.Now()))
+	s.Body().SetStr(string(state))
+	return p.next.ConsumeLogs(ctx, out)
 }
 
 func (p *logsProcessor) ConsumeLogs(ctx context.Context, ld plog.Logs) error {

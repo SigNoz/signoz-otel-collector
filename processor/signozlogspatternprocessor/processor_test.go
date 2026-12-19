@@ -2,10 +2,12 @@ package signozlogspatternprocessor
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/collector/component"
 	"go.opentelemetry.io/collector/component/componenttest"
 	"go.opentelemetry.io/collector/consumer/consumertest"
 	"go.opentelemetry.io/collector/pdata/plog"
@@ -167,4 +169,86 @@ func TestConsumeLogs_RowsCarryInstanceID(t *testing.T) {
 			assert.NotZero(t, changes[0].Timestamp())
 		})
 	}
+}
+
+type stateSource struct {
+	state []byte
+	err   error
+}
+
+func (s stateSource) Start(context.Context, component.Host) error { return nil }
+func (s stateSource) Shutdown(context.Context) error              { return nil }
+func (s stateSource) LatestState(context.Context) ([]byte, error) { return s.state, s.err }
+
+type notStateSource struct {
+	component.StartFunc
+	component.ShutdownFunc
+}
+
+type hostWith map[component.ID]component.Component
+
+func (h hostWith) GetExtensions() map[component.ID]component.Component { return h }
+
+func TestStart_State(t *testing.T) {
+	learned, err := newProcessor(createDefaultConfig(), componenttest.NewNopTelemetrySettings(), &consumertest.LogsSink{})
+	require.NoError(t, err)
+	require.NoError(t, learned.ConsumeLogs(context.Background(), batch(line{logID: "f1", text: "queue 3 drained"}, line{logID: "f2", text: "queue 8 drained"})))
+	state, err := learned.miner.State()
+	require.NoError(t, err)
+
+	id := component.MustNewID("signozlogspatternstate")
+	testCases := []struct {
+		name        string
+		host        hostWith
+		wantErr     bool
+		wantLearned bool
+	}{
+		{name: "StateFound_TreeLoaded", host: hostWith{id: stateSource{state: state}}, wantLearned: true},
+		{name: "NoState_StartsEmpty", host: hostWith{id: stateSource{}}},
+		{name: "ReadFails_StartsEmpty", host: hostWith{id: stateSource{err: errors.New("clickhouse down")}}},
+		{name: "StateInvalid_StartsEmpty", host: hostWith{id: stateSource{state: []byte("{")}}},
+		{name: "ExtensionMissing_Error", host: hostWith{}, wantErr: true},
+		{name: "ExtensionWrongKind_Error", host: hostWith{id: notStateSource{}}, wantErr: true},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			cfg := createDefaultConfig()
+			cfg.State = &id
+			cfg.SnapshotInterval = 0
+			sink := &consumertest.LogsSink{}
+			p, err := newProcessor(cfg, componenttest.NewNopTelemetrySettings(), sink)
+			require.NoError(t, err)
+			err = p.Start(context.Background(), testCase.host)
+			if testCase.wantErr {
+				assert.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, p.Shutdown(context.Background())) })
+
+			require.NoError(t, p.ConsumeLogs(context.Background(), batch(line{logID: "f3", text: "queue 5 drained"})))
+
+			assert.Equal(t, testCase.wantLearned, len(rowsOf(t, sink, lp.KindChange)) == 0)
+		})
+	}
+}
+
+func TestSendSnapshot_StateOfThisCollector(t *testing.T) {
+	settings := componenttest.NewNopTelemetrySettings()
+	settings.Resource.Attributes().PutStr("service.instance.id", "collector-3")
+	sink := &consumertest.LogsSink{}
+	p, err := newProcessor(createDefaultConfig(), settings, sink)
+	require.NoError(t, err)
+	require.NoError(t, p.ConsumeLogs(context.Background(), batch(line{logID: "g1", text: "shard 2 rebalanced"})))
+
+	require.NoError(t, p.sendSnapshot(context.Background()))
+
+	snapshots := rowsOf(t, sink, lp.KindSnapshot)
+	require.Len(t, snapshots, 1)
+	assert.Equal(t, "collector-3", lp.Str(snapshots[0], lp.AttrInstanceID))
+	assert.NotZero(t, snapshots[0].Timestamp())
+	restored, err := newProcessor(createDefaultConfig(), componenttest.NewNopTelemetrySettings(), &consumertest.LogsSink{})
+	require.NoError(t, err)
+	require.NoError(t, restored.miner.LoadState([]byte(snapshots[0].Body().Str())))
+	assert.Len(t, restored.miner.Patterns(), 1)
 }
