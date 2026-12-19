@@ -70,6 +70,12 @@ type Writer struct {
 	// lastWarn limits the warnings of failed inserts to one per warnInterval,
 	// so a missing table cannot flood the log.
 	lastWarn atomic.Int64
+
+	// valuesRetryAt is the time in Unix milliseconds before which no values
+	// are inserted. A failed insert sets it, so that a server that fails does
+	// not get an insert from each push. The pushes in between keep nothing:
+	// their resources are written at a later push.
+	valuesRetryAt atomic.Int64
 }
 
 func New(cfg Config, set Settings) (*Writer, error) {
@@ -170,9 +176,9 @@ func utcDay(t time.Time) uint64 {
 }
 
 // WriteLogs records the keys of the logs and writes the resources that are
-// new in the window. It does not wait for the insert of the keys, and a
-// failed insert is not an error, so the metadata never holds up the export
-// of the data.
+// new in the window. It does not wait for the insert of the keys. It waits
+// for the insert of the resources, which only a push with a new resource
+// has. A failed insert is not an error of the push.
 func (w *Writer) WriteLogs(ctx context.Context, ld plog.Logs) {
 	keys := keysPool.Get().(*[]fieldKey)
 	defer putKeys(keys)
@@ -208,14 +214,17 @@ func (w *Writer) newResourceRows() *resourceRows {
 	return &resourceRows{set: w.resources, window: w.resources.BucketStart(now), now: now}
 }
 
-// writeResources inserts the rows of the new resources. A resource counts as
-// written only when the insert passes: after a failed insert, its next push
-// writes it again.
+// writeResources inserts the rows of the new resources and waits for the
+// server. A resource counts as written only when the insert passes: after a
+// failed insert, a later push writes it again.
 func (w *Writer) writeResources(ctx context.Context, r *resourceRows) {
-	if len(r.rows) == 0 {
+	if len(r.rows) == 0 || r.now < w.valuesRetryAt.Load() {
 		return
 	}
+	ctx, cancel := context.WithTimeout(ctx, keysFlushTimeout)
+	defer cancel()
 	if err := w.rows.writeValues(ctx, r.rows, time.UnixMilli(r.now)); err != nil {
+		w.valuesRetryAt.Store(r.now + keysFlushInterval.Milliseconds())
 		w.warn("failed to insert field values", zap.Int("rows", len(r.rows)), zap.Error(err))
 		return
 	}

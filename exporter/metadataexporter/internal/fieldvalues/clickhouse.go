@@ -34,14 +34,16 @@ type clickhouseWriter struct {
 	adaptiveTimeout atomic.Int32
 }
 
-// asyncSettings gives the settings of an async insert, or no setting when
-// asyncTimeout is 0. The adaptive timeout of ClickHouse 24.3 and later would
-// flush sooner under a low load, so it is turned off where it exists.
-func (w *clickhouseWriter) asyncSettings(wait int) clickhouse.Settings {
-	settings := clickhouse.Settings{}
+// insertSettings makes an insert wait for the distributed table and for the
+// flush of the async insert, so that a caller marks as written only what the
+// server has. With asyncTimeout 0 the insert is sync. The adaptive timeout of
+// ClickHouse 24.3 and later would flush sooner under a low load, so it is
+// turned off where it exists.
+func (w *clickhouseWriter) insertSettings() clickhouse.Settings {
+	settings := clickhouse.Settings{"insert_distributed_sync": 1}
 	if w.asyncTimeout > 0 {
 		settings["async_insert"] = 1
-		settings["wait_for_async_insert"] = wait
+		settings["wait_for_async_insert"] = 1
 		settings["async_insert_busy_timeout_ms"] = w.asyncTimeout.Milliseconds()
 		adaptive := w.adaptiveTimeout.Load()
 		if adaptive == 0 {
@@ -60,13 +62,10 @@ func (w *clickhouseWriter) asyncSettings(wait int) clickhouse.Settings {
 	return settings
 }
 
-// writeKeys inserts the keys and waits for the distributed table and for the
-// flush of the async insert, so that a nil error means the keys are in the
+// writeKeys inserts the keys. A nil error means that the keys are in the
 // table of a shard.
 func (w *clickhouseWriter) writeKeys(ctx context.Context, keys []fieldKey, seen time.Time) error {
-	settings := w.asyncSettings(1)
-	settings["insert_distributed_sync"] = 1
-	stmt, err := w.conn.PrepareBatch(clickhouse.Context(ctx, clickhouse.WithSettings(settings)), keysInsertQuery)
+	stmt, err := w.conn.PrepareBatch(clickhouse.Context(ctx, clickhouse.WithSettings(w.insertSettings())), keysInsertQuery)
 	if err != nil {
 		return err
 	}
@@ -79,12 +78,10 @@ func (w *clickhouseWriter) writeKeys(ctx context.Context, keys []fieldKey, seen 
 	return stmt.Send()
 }
 
-// writeValues inserts the rows and does not wait for the flush of the async
-// insert: the insert is on the path of a push, and the flush takes the busy
-// timeout. A failed flush is not seen, and its rows are written again in the
-// next window.
+// writeValues inserts the rows. A nil error means that the rows are in the
+// table of a shard.
 func (w *clickhouseWriter) writeValues(ctx context.Context, rows []row, inserted time.Time) error {
-	stmt, err := w.conn.PrepareBatch(clickhouse.Context(ctx, clickhouse.WithSettings(w.asyncSettings(0))), valuesInsertQuery)
+	stmt, err := w.conn.PrepareBatch(clickhouse.Context(ctx, clickhouse.WithSettings(w.insertSettings())), valuesInsertQuery)
 	if err != nil {
 		return err
 	}

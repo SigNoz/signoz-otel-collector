@@ -218,13 +218,17 @@ alone.
   stores a map attribute as one attribute for each leaf.
 - **An empty value and a value of more than 256 bytes have no row** and are
   not a part of the id. The attribute still has its key.
-- **The insert is on the path of a push**, async and with no wait for the
-  flush. It runs beside the other writes of the push and not before them. A
-  push has rows only for a resource that is new in the day, so most pushes
-  have no insert. A resource counts as written only when the insert call
-  passes; after a failed call, the next push of the resource writes it
-  again. A flush that fails on the server is not seen, and its resources
-  have no rows until the next day.
+- **The insert is on the path of a push, and the push waits for it.** The
+  collector keeps no values in memory between pushes. A push has rows only
+  for a resource that is new in the day, so most pushes have no insert. The
+  insert is async and waits for the flush and for the distributed table, as
+  the insert of keys does, so the wait is about the busy timeout. It runs
+  beside the other writes of the push. After a restart of the collector each
+  push waits, until each resource has sent one time.
+- **A resource counts as written only when the server has its rows.** After
+  a failed insert no values are inserted for 15 seconds, and the pushes of
+  that time keep nothing. The next push of a resource after that writes it.
+  An insert has at most 30 seconds.
 - **The times of a row are the time of the collector** at the push, as for a
   key, and not the times of the records. A record of 23:50 that the collector
   exports at 00:05 gives a row of the new day.

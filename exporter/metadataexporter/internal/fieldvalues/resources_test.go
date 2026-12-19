@@ -38,12 +38,14 @@ func TestResourceIsWrittenOneTimeInAWindow(t *testing.T) {
 
 	w.failRows = 1
 	push(day)
+	push(day.Add(keysFlushInterval - time.Millisecond))
 	rows, _ := w.takeRows()
 	assert.Empty(t, rows, "the insert failed")
+	assert.Equal(t, 1, w.valueInserts, "no insert in the time after a failed insert")
 
-	push(day.Add(time.Minute))
+	push(day.Add(keysFlushInterval))
 	rows, resources := w.takeRows()
-	assert.Equal(t, want, rows, "the push after a failed insert writes the resource again; a record attribute has no row")
+	assert.Equal(t, want, rows, "a push after that time writes the resource; a record attribute has no row")
 	assert.Len(t, resources, 1, "the rows of a resource have one resource id")
 
 	push(day.Add(time.Hour))
@@ -134,8 +136,9 @@ func TestResourceIsWrittenAheadForTheNextDay(t *testing.T) {
 	end := day.Add(24*time.Hour - time.Millisecond)
 	w.failRows = 1
 	push(end)
+	e.valuesRetryAt.Store(0)
 	push(end)
-	require.Len(t, w.rows, 1, "the push after a failed insert writes the resource ahead")
+	require.Len(t, w.rows, 1, "a resource is marked for the next day only when the insert passes")
 	assert.Equal(t, day.Add(24*time.Hour).UnixMilli(), w.rows[0].seen, "the row has the start of the next day, so a read of the next day has it")
 	w.takeRows()
 
