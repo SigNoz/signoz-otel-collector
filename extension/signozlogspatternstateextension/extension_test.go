@@ -63,3 +63,45 @@ func TestLatestState(t *testing.T) {
 		})
 	}
 }
+
+func TestSaveState(t *testing.T) {
+	insert := `INSERT INTO signoz_logs\.distributed_log_pattern_snapshots \(instance_id, timestamp, state\)`
+	testCases := []struct {
+		name    string
+		expect  func(conn cmock.ClickConnMockCommon)
+		wantErr bool
+	}{
+		{
+			name: "Saved_OneRowSent",
+			expect: func(conn cmock.ClickConnMockCommon) {
+				b := conn.ExpectPrepareBatch(insert)
+				b.ExpectAppend()
+				b.ExpectSend()
+			},
+		},
+		{
+			name: "PrepareFails_Error",
+			expect: func(conn cmock.ClickConnMockCommon) {
+				conn.ExpectPrepareBatch(insert).WillReturnError(errors.New("connection refused"))
+			},
+			wantErr: true,
+		},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			conn, err := cmock.NewClickHouseWithQueryMatcher(nil, sqlmock.QueryMatcherRegexp)
+			require.NoError(t, err)
+			testCase.expect(conn)
+			e := &stateExtension{cfg: createDefaultConfig().(*Config), conn: conn}
+
+			err = e.SaveState(context.Background(), "collector-4", []byte(`{"version":1}`))
+
+			if testCase.wantErr {
+				assert.Error(t, err)
+			} else {
+				assert.NoError(t, err)
+			}
+			assert.NoError(t, conn.ExpectationsWereMet())
+		})
+	}
+}

@@ -3,7 +3,9 @@ package signozlogspatternprocessor
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -171,16 +173,46 @@ func TestConsumeLogs_RowsCarryInstanceID(t *testing.T) {
 	}
 }
 
-type stateSource struct {
+// fakeStore loads state and err; saves go to saved. block makes the first
+// save wait until its context ends.
+type fakeStore struct {
 	state []byte
 	err   error
+	block bool
+
+	mu      sync.Mutex
+	saved   [][]byte
+	ids     []string
+	blocked chan struct{}
 }
 
-func (s stateSource) Start(context.Context, component.Host) error { return nil }
-func (s stateSource) Shutdown(context.Context) error              { return nil }
-func (s stateSource) LatestState(context.Context) ([]byte, error) { return s.state, s.err }
+func (s *fakeStore) Start(context.Context, component.Host) error { return nil }
+func (s *fakeStore) Shutdown(context.Context) error              { return nil }
+func (s *fakeStore) LatestState(context.Context) ([]byte, error) { return s.state, s.err }
 
-type notStateSource struct {
+func (s *fakeStore) SaveState(ctx context.Context, instanceID string, state []byte) error {
+	s.mu.Lock()
+	first := len(s.saved) == 0 && s.blocked == nil
+	if first && s.block {
+		s.blocked = make(chan struct{})
+		close(s.blocked)
+		s.mu.Unlock()
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	s.saved = append(s.saved, state)
+	s.ids = append(s.ids, instanceID)
+	s.mu.Unlock()
+	return nil
+}
+
+func (s *fakeStore) saves() ([][]byte, []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([][]byte(nil), s.saved...), append([]string(nil), s.ids...)
+}
+
+type notStateStore struct {
 	component.StartFunc
 	component.ShutdownFunc
 }
@@ -203,12 +235,12 @@ func TestStart_State(t *testing.T) {
 		wantErr     bool
 		wantLearned bool
 	}{
-		{name: "StateFound_TreeLoaded", host: hostWith{id: stateSource{state: state}}, wantLearned: true},
-		{name: "NoState_StartsEmpty", host: hostWith{id: stateSource{}}},
-		{name: "ReadFails_StartsEmpty", host: hostWith{id: stateSource{err: errors.New("clickhouse down")}}},
-		{name: "StateInvalid_StartsEmpty", host: hostWith{id: stateSource{state: []byte("{")}}},
+		{name: "StateFound_TreeLoaded", host: hostWith{id: &fakeStore{state: state}}, wantLearned: true},
+		{name: "NoState_StartsEmpty", host: hostWith{id: &fakeStore{}}},
+		{name: "ReadFails_StartsEmpty", host: hostWith{id: &fakeStore{err: errors.New("clickhouse down")}}},
+		{name: "StateInvalid_StartsEmpty", host: hostWith{id: &fakeStore{state: []byte("{")}}},
 		{name: "ExtensionMissing_Error", host: hostWith{}, wantErr: true},
-		{name: "ExtensionWrongKind_Error", host: hostWith{id: notStateSource{}}, wantErr: true},
+		{name: "ExtensionWrongKind_Error", host: hostWith{id: notStateStore{}}, wantErr: true},
 	}
 	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {
@@ -233,22 +265,50 @@ func TestStart_State(t *testing.T) {
 	}
 }
 
-func TestSendSnapshot_StateOfThisCollector(t *testing.T) {
+func TestSaveState_EveryIntervalAndAtShutdown(t *testing.T) {
+	id := component.MustNewID("signozlogspatternstate")
+	store := &fakeStore{}
+	cfg := createDefaultConfig()
+	cfg.State = &id
+	cfg.SnapshotInterval = 10 * time.Millisecond
 	settings := componenttest.NewNopTelemetrySettings()
 	settings.Resource.Attributes().PutStr("service.instance.id", "collector-3")
-	sink := &consumertest.LogsSink{}
-	p, err := newProcessor(createDefaultConfig(), settings, sink)
+	p, err := newProcessor(cfg, settings, &consumertest.LogsSink{})
 	require.NoError(t, err)
+	require.NoError(t, p.Start(context.Background(), hostWith{id: store}))
+	require.Eventually(t, func() bool { saved, _ := store.saves(); return len(saved) > 0 }, 5*time.Second, 5*time.Millisecond)
 	require.NoError(t, p.ConsumeLogs(context.Background(), batch(line{logID: "g1", text: "shard 2 rebalanced"})))
 
-	require.NoError(t, p.sendSnapshot(context.Background()))
+	require.NoError(t, p.Shutdown(context.Background()))
 
-	snapshots := rowsOf(t, sink, lp.KindSnapshot)
-	require.Len(t, snapshots, 1)
-	assert.Equal(t, "collector-3", lp.Str(snapshots[0], lp.AttrInstanceID))
-	assert.NotZero(t, snapshots[0].Timestamp())
+	saved, ids := store.saves()
+	require.GreaterOrEqual(t, len(saved), 2)
+	assert.Equal(t, "collector-3", ids[len(ids)-1])
 	restored, err := newProcessor(createDefaultConfig(), componenttest.NewNopTelemetrySettings(), &consumertest.LogsSink{})
 	require.NoError(t, err)
-	require.NoError(t, restored.miner.LoadState([]byte(snapshots[0].Body().Str())))
+	require.NoError(t, restored.miner.LoadState(saved[len(saved)-1]))
 	assert.Len(t, restored.miner.Patterns(), 1)
+}
+
+func TestShutdown_CancelsSaveInFlight(t *testing.T) {
+	id := component.MustNewID("signozlogspatternstate")
+	store := &fakeStore{block: true}
+	cfg := createDefaultConfig()
+	cfg.State = &id
+	cfg.SnapshotInterval = 10 * time.Millisecond
+	p, err := newProcessor(cfg, componenttest.NewNopTelemetrySettings(), &consumertest.LogsSink{})
+	require.NoError(t, err)
+	require.NoError(t, p.Start(context.Background(), hostWith{id: store}))
+	require.Eventually(t, func() bool {
+		store.mu.Lock()
+		defer store.mu.Unlock()
+		return store.blocked != nil
+	}, 5*time.Second, 5*time.Millisecond)
+
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	assert.NoError(t, p.Shutdown(shutdownCtx))
+	saved, _ := store.saves()
+	assert.Len(t, saved, 1, "final save at shutdown")
 }

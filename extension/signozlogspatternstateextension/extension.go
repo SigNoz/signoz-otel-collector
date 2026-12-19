@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2"
+	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 	"go.opentelemetry.io/collector/component"
 
 	lp "github.com/SigNoz/signoz-otel-collector/pkg/logspattern"
@@ -18,18 +19,36 @@ type stateExtension struct {
 	conn clickhouse.Conn
 }
 
-var _ lp.StateSource = (*stateExtension)(nil)
+var _ lp.StateStore = (*stateExtension)(nil)
 
 func (e *stateExtension) Start(context.Context, component.Host) error { return nil }
 
 func (e *stateExtension) Shutdown(context.Context) error { return e.conn.Close() }
+
+func (e *stateExtension) table() string {
+	return e.cfg.Database + ".distributed_log_pattern_snapshots"
+}
+
+func (e *stateExtension) SaveState(ctx context.Context, instanceID string, state []byte) error {
+	ctx, cancel := context.WithTimeout(ctx, e.cfg.Timeout)
+	defer cancel()
+	b, err := e.conn.PrepareBatch(ctx, "INSERT INTO "+e.table()+" (instance_id, timestamp, state)", driver.WithReleaseConnection())
+	if err != nil {
+		return err
+	}
+	defer func() { _ = b.Close() }()
+	if err := b.Append(instanceID, uint64(time.Now().UnixNano()), string(state)); err != nil {
+		return err
+	}
+	return b.Send()
+}
 
 // LatestState returns the newest snapshot any collector wrote within the
 // lookback, or nil when there is none.
 func (e *stateExtension) LatestState(ctx context.Context) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, e.cfg.Timeout)
 	defer cancel()
-	table := e.cfg.Database + ".distributed_log_pattern_snapshots"
+	table := e.table()
 	var instance string
 	var ts uint64
 	err := e.conn.QueryRow(ctx,

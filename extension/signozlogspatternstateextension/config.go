@@ -10,7 +10,7 @@ type Config struct {
 	Database string `mapstructure:"database"`
 	// Lookback is how old a snapshot may be and still be loaded.
 	Lookback time.Duration `mapstructure:"lookback"`
-	// Timeout bounds the read at start.
+	// Timeout bounds each save and the read at start.
 	Timeout time.Duration `mapstructure:"timeout"`
 }
 

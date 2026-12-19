@@ -32,14 +32,12 @@ const (
 	// KindChange: a pattern that is new or widens, template as the body,
 	// timestamp when it changed.
 	KindChange = "change"
-	// KindSnapshot: the collector's miner state as the body, timestamp when
-	// it was taken.
-	KindSnapshot = "snapshot"
 )
 
-// StateSource gives a starting processor the miner state to load. Nil
-// state means none was found.
-type StateSource interface {
+// StateStore keeps the processor's miner state. LatestState returns nil when
+// there is none.
+type StateStore interface {
+	SaveState(ctx context.Context, instanceID string, state []byte) error
 	LatestState(ctx context.Context) ([]byte, error)
 }
 

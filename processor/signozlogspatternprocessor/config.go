@@ -12,10 +12,10 @@ type Config struct {
 	Depth        int     `mapstructure:"depth"`
 	SimThreshold float64 `mapstructure:"sim_threshold"`
 	MaxClusters  int     `mapstructure:"max_clusters"`
-	// State names the extension the processor loads its tree from at start.
-	// Unset starts empty.
+	// State names the extension that keeps the processor's tree: loaded at
+	// start, saved every SnapshotInterval and at shutdown. Unset keeps nothing.
 	State *component.ID `mapstructure:"state"`
-	// SnapshotInterval is how often the processor sends its state. 0 sends none.
+	// SnapshotInterval is how often the tree is saved. 0 saves only at shutdown.
 	SnapshotInterval time.Duration `mapstructure:"snapshot_interval"`
 }
 

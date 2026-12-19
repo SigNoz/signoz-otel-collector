@@ -32,8 +32,10 @@ type logsProcessor struct {
 	logger    *zap.Logger
 	telemetry *metadata.TelemetryBuilder
 
-	stop chan struct{}
-	wg   sync.WaitGroup
+	store  lp.StateStore
+	ctx    context.Context
+	cancel context.CancelFunc
+	wg     sync.WaitGroup
 
 	lines   atomic.Int64
 	created atomic.Int64
@@ -45,7 +47,8 @@ func newProcessor(cfg *Config, settings component.TelemetrySettings, next consum
 	if err != nil {
 		return nil, err
 	}
-	p := &logsProcessor{cfg: cfg, next: next, miner: m, instance: instanceID(settings.Resource), logger: settings.Logger, stop: make(chan struct{})}
+	p := &logsProcessor{cfg: cfg, next: next, miner: m, instance: instanceID(settings.Resource), logger: settings.Logger}
+	p.ctx, p.cancel = context.WithCancel(context.Background())
 	if p.telemetry, err = newTelemetry(settings, p); err != nil {
 		return nil, err
 	}
@@ -57,78 +60,92 @@ func (p *logsProcessor) Capabilities() consumer.Capabilities {
 }
 
 func (p *logsProcessor) Start(ctx context.Context, host component.Host) error {
-	if p.cfg.State != nil {
-		if err := p.loadState(ctx, host, *p.cfg.State); err != nil {
-			return err
-		}
+	if p.cfg.State == nil {
+		return nil
 	}
+	store, err := stateStore(host, *p.cfg.State)
+	if err != nil {
+		return err
+	}
+	p.store = store
+	p.loadState(ctx)
 	if p.cfg.SnapshotInterval > 0 {
 		p.wg.Add(1)
-		go p.sendSnapshots(p.cfg.SnapshotInterval)
+		go p.saveEvery(p.cfg.SnapshotInterval)
 	}
 	return nil
 }
 
-func (p *logsProcessor) Shutdown(context.Context) error {
-	close(p.stop)
-	p.wg.Wait()
+// Shutdown stops saves in flight, then saves the tree once more within ctx.
+func (p *logsProcessor) Shutdown(ctx context.Context) error {
+	p.cancel()
+	done := make(chan struct{})
+	go func() {
+		p.wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-ctx.Done():
+	}
+	if p.store != nil && ctx.Err() == nil {
+		if err := p.saveState(ctx); err != nil {
+			p.logger.Warn("saving pattern state at shutdown failed", zap.Error(err))
+		}
+	}
 	p.telemetry.Shutdown()
-	return nil
+	return ctx.Err()
 }
 
-// loadState fails only when the extension is missing or of the wrong kind; a
-// failed or empty read starts the tree empty.
-func (p *logsProcessor) loadState(ctx context.Context, host component.Host, id component.ID) error {
+func stateStore(host component.Host, id component.ID) (lp.StateStore, error) {
 	ext, ok := host.GetExtensions()[id]
 	if !ok {
-		return fmt.Errorf("extension %s not found", id)
+		return nil, fmt.Errorf("extension %s not found", id)
 	}
-	src, ok := ext.(lp.StateSource)
+	store, ok := ext.(lp.StateStore)
 	if !ok {
-		return fmt.Errorf("extension %s is not a pattern state source", id)
+		return nil, fmt.Errorf("extension %s is not a pattern state store", id)
 	}
-	state, err := src.LatestState(ctx)
+	return store, nil
+}
+
+// loadState leaves the tree empty when reading or loading fails.
+func (p *logsProcessor) loadState(ctx context.Context) {
+	state, err := p.store.LatestState(ctx)
 	if err != nil {
 		p.logger.Warn("starting with an empty pattern tree: reading state failed", zap.Error(err))
-		return nil
+		return
 	}
 	if len(state) == 0 {
-		return nil
+		return
 	}
 	if err := p.miner.LoadState(state); err != nil {
 		p.logger.Warn("starting with an empty pattern tree: loading state failed", zap.Error(err))
 	}
-	return nil
 }
 
-func (p *logsProcessor) sendSnapshots(interval time.Duration) {
+func (p *logsProcessor) saveEvery(interval time.Duration) {
 	defer p.wg.Done()
 	t := time.NewTicker(interval)
 	defer t.Stop()
 	for {
 		select {
-		case <-p.stop:
+		case <-p.ctx.Done():
 			return
 		case <-t.C:
-			if err := p.sendSnapshot(context.Background()); err != nil {
-				p.logger.Warn("sending pattern state failed", zap.Error(err))
+			if err := p.saveState(p.ctx); err != nil && p.ctx.Err() == nil {
+				p.logger.Warn("saving pattern state failed", zap.Error(err))
 			}
 		}
 	}
 }
 
-func (p *logsProcessor) sendSnapshot(ctx context.Context) error {
+func (p *logsProcessor) saveState(ctx context.Context) error {
 	state, err := p.miner.State()
 	if err != nil {
 		return err
 	}
-	out, rows := lp.NewBatch(lp.ScopeOut)
-	s := rows.AppendEmpty()
-	s.Attributes().PutStr(lp.AttrKind, lp.KindSnapshot)
-	s.Attributes().PutStr(lp.AttrInstanceID, p.instance)
-	s.SetTimestamp(pcommon.NewTimestampFromTime(time.Now()))
-	s.Body().SetStr(string(state))
-	return p.next.ConsumeLogs(ctx, out)
+	return p.store.SaveState(ctx, p.instance, state)
 }
 
 func (p *logsProcessor) ConsumeLogs(ctx context.Context, ld plog.Logs) error {
