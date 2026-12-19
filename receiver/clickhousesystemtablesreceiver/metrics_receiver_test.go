@@ -48,7 +48,7 @@ func newTestMetricsReceiver(t *testing.T, ch clickhouseQuerier, cfg SystemTables
 func defaultMetricsScrapeConfig() SystemTablesMetricsConfig {
 	return SystemTablesMetricsConfig{
 		CollectionInterval:   defaultMetricsCollectionInterval,
-		MetricsBuilderConfig: metadata.DefaultMetricsBuilderConfig(),
+		MetricsBuilderConfig: metadata.NewDefaultMetricsBuilderConfig(),
 	}
 }
 

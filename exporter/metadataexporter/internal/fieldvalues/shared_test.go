@@ -105,7 +105,7 @@ func TestSharedCacheKeepsSamples(t *testing.T) {
 
 func TestRedisCacheCommands(t *testing.T) {
 	db, mock := redismock.NewClientMock()
-	c := NewRedisCache(db, "tenant", "logs", "")
+	c := NewRedisCache(db, "tenant", "logs")
 	t.Cleanup(func() { _ = c.Close() })
 	day := Window{Start: 20718 * dayMillis, End: 20719 * dayMillis}
 	k1, k2 := uint64(256*3+5), uint64(256*7+5)
@@ -121,12 +121,12 @@ func TestRedisCacheCommands(t *testing.T) {
 	mock.ExpectExpireAt(key, expireAt).SetVal(true)
 	require.NoError(t, c.Add(context.Background(), day, []uint64{k2}))
 	assert.NoError(t, mock.ExpectationsWereMet())
-	assert.Equal(t, "tenant:field_values:logs::1790035200:5", key, "the set is named by the start of the window in seconds")
+	assert.Equal(t, "tenant:field_values:logs:1790035200:5", key, "the set is named by the start of the window in seconds")
 }
 
 func TestRedisCacheErrorIsReturned(t *testing.T) {
 	db, mock := redismock.NewClientMock()
-	c := NewRedisCache(db, "tenant", "logs", "")
+	c := NewRedisCache(db, "tenant", "logs")
 	t.Cleanup(func() { _ = c.Close() })
 	w := Window{Start: 0, End: dayMillis}
 	mock.ExpectSMIsMember(c.setKey(w, 1), member(1)).SetErr(errors.New("timeout"))

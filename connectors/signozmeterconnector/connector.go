@@ -15,9 +15,9 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.uber.org/zap"
 
-	"github.com/SigNoz/signoz-otel-collector/internal/common/semconvfamilies"
 	"github.com/SigNoz/signoz-otel-collector/pkg/metering"
 	v1 "github.com/SigNoz/signoz-otel-collector/pkg/metering/v1"
+	"github.com/SigNoz/signoz-otel-collector/pkg/metricreductionrule"
 	"github.com/google/uuid"
 )
 
@@ -31,6 +31,7 @@ type meterConnector struct {
 	logsMeter       metering.Logs
 	tracesMeter     metering.Traces
 	metricsMeter    metering.Metrics
+	rules           metricreductionrule.Source
 	// The semantic-convention family of each configured dimension.
 	dimensions             [][]string
 	aggregatedMeterMetrics *aggregatedMeterMetrics
@@ -39,15 +40,6 @@ type meterConnector struct {
 	done                   chan struct{}
 	wg                     sync.WaitGroup
 	telemetry              *meterTelemetry
-}
-
-func newDimensionFamilies(cfgDims []Dimension) [][]string {
-	families := make([][]string, 0, len(cfgDims))
-	for _, key := range cfgDims {
-		families = append(families, semconvfamilies.Members(key.Name))
-	}
-
-	return families
 }
 
 // initialize the signozmeterconnector
@@ -63,7 +55,7 @@ func newConnector(logger *zap.Logger, settings connector.Settings, config compon
 		logger:                 logger,
 		id:                     uuid.New(),
 		config:                 *cfg,
-		dimensions:             newDimensionFamilies(cfg.Dimensions),
+		dimensions:             metering.DimensionFamilies(cfg.Dimensions),
 		logsMeter:              v1.NewLogs(logger),
 		tracesMeter:            v1.NewTraces(logger),
 		metricsMeter:           v1.NewMetrics(logger),
@@ -79,6 +71,11 @@ func (*meterConnector) Capabilities() consumer.Capabilities {
 }
 
 func (meterconnector *meterConnector) Start(ctx context.Context, host component.Host) error {
+	rules, err := metricreductionrule.FromHost(host, meterconnector.config.Rules)
+	if err != nil {
+		return err
+	}
+	meterconnector.rules = rules
 	meterconnector.started = true
 	meterconnector.wg.Add(1)
 	go func() {
@@ -175,8 +172,8 @@ func (meterconnector *meterConnector) buildMetrics() pmetric.Metrics {
 		scopeMetrics.Scope().SetName("signozmeterconnector")
 		// add connector id for single-writer in case of multiple connectors
 		scopeMetrics.Scope().Attributes().PutStr("connector_id", meterconnector.id.String())
-		// for each resource metric key we need 6 metrics (2 for each telemetry data type)
-		scopeMetrics.Metrics().EnsureCapacity(6)
+		// for each resource metric key we need 7 metrics (2 for spans and logs, 3 for metrics)
+		scopeMetrics.Metrics().EnsureCapacity(7)
 
 		// generate the metrics from the aggregated telemetry data collected in memory
 		meterconnector.collectLogMeterMetrics(scopeMetrics, meterMetrics, timestamp)
@@ -263,7 +260,7 @@ func (meterconnector *meterConnector) collectTraceMeterMetrics(scopeMetrics pmet
 
 // generate metrics from the stored dimensions and data for metrics
 func (meterconnector *meterConnector) collectMetricMeterMetrics(scopeMetrics pmetric.ScopeMetrics, meterMetrics *meterMetric, timestamp pcommon.Timestamp) {
-	if meterMetrics.metricDataPointCount == 0 {
+	if meterMetrics.metricDataPointIngestedCount == 0 {
 		return
 	}
 
@@ -296,6 +293,21 @@ func (meterconnector *meterConnector) collectMetricMeterMetrics(scopeMetrics pme
 	if meterMetrics.attrs.Len() != 0 {
 		meterMetrics.attrs.CopyTo(dataPoint.Attributes())
 	}
+
+	metric = scopeMetrics.Metrics().AppendEmpty()
+	metric.SetName(metricNameMetricsDataPointsIngestedCount)
+	metric.SetDescription(metricDescMetricsDataPointsIngestedCount)
+	metric.SetUnit("1")
+	metric.SetEmptySum()
+	metric.Sum().SetAggregationTemporality(pmetric.AggregationTemporalityDelta)
+	metric.Sum().SetIsMonotonic(true)
+
+	dataPoint = metric.Sum().DataPoints().AppendEmpty()
+	dataPoint.SetTimestamp(timestamp)
+	dataPoint.SetIntValue(int64(meterMetrics.metricDataPointIngestedCount))
+	if meterMetrics.attrs.Len() != 0 {
+		meterMetrics.attrs.CopyTo(dataPoint.Attributes())
+	}
 }
 
 // reset the in-memory stored dimensions/metrics state
@@ -320,15 +332,20 @@ func (meterconnector *meterConnector) aggregateMeterMetricsFromTraces(traces ptr
 
 // generate the aggregated data from the metrics data stream
 func (meterconnector *meterConnector) aggregateMeterMetricsFromMetrics(metrics pmetric.Metrics) {
+	var rules metricreductionrule.RuleSet
+	if meterconnector.rules != nil {
+		rules = meterconnector.rules.Current()
+	}
 	for i := 0; i < metrics.ResourceMetrics().Len(); i++ {
 		resourceMetric := metrics.ResourceMetrics().At(i)
 		resourceAttr := resourceMetric.Resource().Attributes()
 		resourceMetricDimensions := meterconnector.buildDimensionsMapFromResourceAttributes(resourceAttr)
 
 		count := meterconnector.metricsMeter.CountPerResource(resourceMetric)
+		routed := meterconnector.metricsMeter.CountRoutedPerResource(resourceMetric, rules)
 		size := meterconnector.metricsMeter.SizePerResource(resourceMetric)
 		// update the meter metrics data against the resource metric key
-		meterconnector.aggregatedMeterMetrics.UpdateMetricDataPointsMeterMetrics(resourceMetricDimensions, count, size)
+		meterconnector.aggregatedMeterMetrics.UpdateMetricDataPointsMeterMetrics(resourceMetricDimensions, count-routed, count, size)
 	}
 }
 
@@ -350,18 +367,6 @@ func (meterconnector *meterConnector) aggregateMeterMetricsFromLogs(logs plog.Lo
 // buildDimensionsMapFromResourceAttributes builds the map to be stored against the resourceMetricKey
 func (meterconnector *meterConnector) buildDimensionsMapFromResourceAttributes(resourceAttributes pcommon.Map) pcommon.Map {
 	dimensionsMap := pcommon.NewMap()
-
-	// A dimension that has an old and a current name gives a label for each
-	// name, with the same value, so a reader of either name finds it.
-	for _, names := range meterconnector.dimensions {
-		value, ok := semconvfamilies.Value(names, resourceAttributes)
-		if !ok {
-			continue
-		}
-		for _, name := range names {
-			dimensionsMap.PutStr(name, value.AsString())
-		}
-	}
-
+	metering.PutDimensions(dimensionsMap, meterconnector.dimensions, resourceAttributes)
 	return dimensionsMap
 }

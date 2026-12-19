@@ -31,7 +31,7 @@ func newFieldValuesWriter(cfg Config, set exporter.Settings, signal pipeline.Sig
 			Password: cfg.Cache.Redis.Password,
 			DB:       cfg.Cache.Redis.DB,
 		})
-		settings.Shared = fieldvalues.NewRedisCache(client, cfg.TenantID, signal.String(), cfg.FieldValues.Source)
+		settings.Shared = fieldvalues.NewRedisCache(client, cfg.TenantID, signal.String())
 	}
 	if signal == pipeline.SignalLogs && cfg.JSON.Enabled {
 		settings.BodyJSON = &fieldvalues.BodyJSONLimits{

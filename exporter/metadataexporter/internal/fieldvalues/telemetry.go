@@ -17,7 +17,6 @@ const partAhead = 2
 type telemetry struct {
 	attrs               metric.MeasurementOption
 	signal              attribute.KeyValue
-	source              attribute.KeyValue
 	rowsWritten         metric.Int64Counter
 	valuesLeftOut       metric.Int64Counter
 	resourcesOverflowed metric.Int64Counter
@@ -40,13 +39,12 @@ type telemetry struct {
 	trackerCapacity atomic.Int64
 }
 
-func newTelemetry(set component.TelemetrySettings, signal, source string) (*telemetry, error) {
+func newTelemetry(set component.TelemetrySettings, signal string) (*telemetry, error) {
 	meter := set.MeterProvider.Meter(meterScope)
 	t := &telemetry{
 		signal: attribute.String("signal", signal),
-		source: attribute.String("source", source),
 	}
-	t.attrs = metric.WithAttributes(t.signal, t.source)
+	t.attrs = metric.WithAttributes(t.signal)
 	counters := []struct {
 		dst  *metric.Int64Counter
 		name string
@@ -84,9 +82,9 @@ func newTelemetry(set component.TelemetrySettings, signal, source string) (*tele
 		values := g.values
 		_, err := meter.Int64ObservableGauge(g.name, metric.WithDescription(g.desc),
 			metric.WithInt64Callback(func(_ context.Context, o metric.Int64Observer) error {
-				o.Observe(values[classExact].Load(), metric.WithAttributes(t.signal, t.source, attribute.String("part", "exact")))
-				o.Observe(values[classReserve].Load(), metric.WithAttributes(t.signal, t.source, attribute.String("part", "reserve")))
-				o.Observe(values[partAhead].Load(), metric.WithAttributes(t.signal, t.source, attribute.String("part", "ahead")))
+				o.Observe(values[classExact].Load(), metric.WithAttributes(t.signal, attribute.String("part", "exact")))
+				o.Observe(values[classReserve].Load(), metric.WithAttributes(t.signal, attribute.String("part", "reserve")))
+				o.Observe(values[partAhead].Load(), metric.WithAttributes(t.signal, attribute.String("part", "ahead")))
 				return nil
 			}))
 		if err != nil {
@@ -115,8 +113,8 @@ func newTelemetry(set component.TelemetrySettings, signal, source string) (*tele
 	_, err := meter.Int64ObservableGauge("signoz_metadata_exporter_field_keys",
 		metric.WithDescription("Keys in memory, by state: written (a row of today) and waiting (no insert that passed yet)."),
 		metric.WithInt64Callback(func(_ context.Context, o metric.Int64Observer) error {
-			o.Observe(t.keysKnown.Load(), metric.WithAttributes(t.signal, t.source, attribute.String("state", "written")))
-			o.Observe(t.keysPending.Load(), metric.WithAttributes(t.signal, t.source, attribute.String("state", "waiting")))
+			o.Observe(t.keysKnown.Load(), metric.WithAttributes(t.signal, attribute.String("state", "written")))
+			o.Observe(t.keysPending.Load(), metric.WithAttributes(t.signal, attribute.String("state", "waiting")))
 			return nil
 		}))
 	if err != nil {
@@ -137,7 +135,7 @@ func newTelemetry(set component.TelemetrySettings, signal, source string) (*tele
 
 func (t *telemetry) recordBatch(ctx context.Context, stats batchStats) {
 	for reason, n := range stats.leftOut {
-		t.valuesLeftOut.Add(ctx, int64(n), metric.WithAttributes(t.signal, t.source, attribute.String("reason", string(reason))))
+		t.valuesLeftOut.Add(ctx, int64(n), metric.WithAttributes(t.signal, attribute.String("reason", string(reason))))
 	}
 	if stats.resourcesOverflowed > 0 {
 		t.resourcesOverflowed.Add(ctx, int64(stats.resourcesOverflowed), t.attrs)

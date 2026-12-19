@@ -3,14 +3,39 @@ all_set:
   metrics:
     clickhouse.view_refresh.exception:
       enabled: true
+      attributes: ["database","view"]
     clickhouse.view_refresh.last_duration:
       enabled: true
+      attributes: ["database","view"]
     clickhouse.view_refresh.last_success_age:
       enabled: true
+      attributes: ["database","view"]
     clickhouse.view_refresh.progress:
       enabled: true
+      attributes: ["database","view"]
     clickhouse.view_refresh.retry:
       enabled: true
+      attributes: ["database","view"]
+  resource_attributes:
+    clickhouse.hostname:
+      enabled: true
+reaggregate_set:
+  metrics:
+    clickhouse.view_refresh.exception:
+      enabled: true
+      attributes: []
+    clickhouse.view_refresh.last_duration:
+      enabled: true
+      attributes: []
+    clickhouse.view_refresh.last_success_age:
+      enabled: true
+      attributes: []
+    clickhouse.view_refresh.progress:
+      enabled: true
+      attributes: []
+    clickhouse.view_refresh.retry:
+      enabled: true
+      attributes: []
   resource_attributes:
     clickhouse.hostname:
       enabled: true
@@ -18,14 +43,19 @@ none_set:
   metrics:
     clickhouse.view_refresh.exception:
       enabled: false
+      attributes: ["database","view"]
     clickhouse.view_refresh.last_duration:
       enabled: false
+      attributes: ["database","view"]
     clickhouse.view_refresh.last_success_age:
       enabled: false
+      attributes: ["database","view"]
     clickhouse.view_refresh.progress:
       enabled: false
+      attributes: ["database","view"]
     clickhouse.view_refresh.retry:
       enabled: false
+      attributes: ["database","view"]
   resource_attributes:
     clickhouse.hostname:
       enabled: false

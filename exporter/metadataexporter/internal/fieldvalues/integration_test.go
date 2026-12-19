@@ -57,20 +57,21 @@ func integrationConn(t *testing.T) driver.Conn {
 	ctx := context.Background()
 	require.NoError(t, conn.Exec(ctx, "DROP DATABASE IF EXISTS signoz_metadata ON CLUSTER "+cluster+" SYNC"))
 	require.NoError(t, conn.Exec(ctx, "CREATE DATABASE signoz_metadata ON CLUSTER "+cluster))
-	var migration *schemamigrator.SchemaMigrationRecord
-	for i := range schemamigrator.MetadataMigrations {
-		if schemamigrator.MetadataMigrations[i].MigrationID == 1003 {
-			migration = &schemamigrator.MetadataMigrations[i]
+	tables := 0
+	for _, migration := range schemamigrator.MetadataMigrations {
+		if migration.MigrationID < 1003 || migration.MigrationID > 1005 {
+			continue
+		}
+		for _, op := range migration.UpItems {
+			op = op.OnCluster(cluster)
+			if os.Getenv(replicatedEnv) != "" {
+				op = op.WithReplication()
+			}
+			require.NoError(t, conn.Exec(ctx, op.ToSQL()), op.ToSQL())
+			tables++
 		}
 	}
-	require.NotNil(t, migration)
-	for _, op := range migration.UpItems {
-		op = op.OnCluster(cluster)
-		if os.Getenv(replicatedEnv) != "" {
-			op = op.WithReplication()
-		}
-		require.NoError(t, conn.Exec(ctx, op.ToSQL()), op.ToSQL())
-	}
+	require.Equal(t, 6, tables)
 	return conn
 }
 
@@ -246,14 +247,12 @@ FROM signoz_metadata.distributed_field_values_sets WHERE field_name IN ('http.me
 	assert.Equal(t, "http.method:true,user.id:false,user.id:true,user.id:true,user.id:true", strings.Join(inHash, ","))
 }
 
-func TestIntegrationMetricKeysAndSource(t *testing.T) {
+func TestIntegrationMetricKeys(t *testing.T) {
 	conn := integrationConn(t)
-	cfg := testConfig()
-	cfg.Source = "meter"
-	e := newIntegrationExporter(t, conn, cfg, pipeline.SignalMetrics)
+	e := newIntegrationExporter(t, conn, testConfig(), pipeline.SignalMetrics)
 	setNow(e, testDay)
 	require.NoError(t, e.WriteMetrics(context.Background(), testMetrics()))
-	e.flushKeys()
+	e.flushKeys(context.Background(), keysFlushTimeout)
 	flush(t, conn)
 	if os.Getenv(replicatedEnv) != "" {
 		require.NoError(t, conn.Exec(context.Background(), "SYSTEM SYNC REPLICA ON CLUSTER "+integrationCluster()+" signoz_metadata.field_keys_v2"))
@@ -261,32 +260,29 @@ func TestIntegrationMetricKeysAndSource(t *testing.T) {
 
 	keys := queryStrings(t, conn, `SELECT concat(field_context, ':', field_name)
 FROM signoz_metadata.distributed_field_keys_v2
-WHERE signal = 'metrics' AND source = 'meter' AND metric_name = 'http_requests'
+WHERE signal = 'metrics' AND source = '' AND metric_name = 'http_requests'
 GROUP BY field_context, field_name`)
 	assert.Equal(t, []string{"attribute:code", "attribute:method", "resource:k8s.pod.name", "resource:service.name", "scope:library.lang"}, keys,
 		"the keys of a metric")
 
 	podValues := queryStrings(t, conn, `SELECT string_value FROM signoz_metadata.distributed_field_values_sets AS v
-WHERE signal = 'metrics' AND source = 'meter' AND metric_name = '' AND field_name = 'k8s.pod.name' AND field_context = 'resource'
+WHERE signal = 'metrics' AND source = '' AND metric_name = '' AND field_name = 'k8s.pod.name' AND field_context = 'resource'
   AND resource_hash IN (SELECT resource_hash FROM signoz_metadata.distributed_field_values_sets AS l
-      WHERE signal = 'metrics' AND source = 'meter' AND metric_name = '' AND field_name = '__name__' AND string_value = 'http_requests')
+      WHERE signal = 'metrics' AND source = '' AND metric_name = '' AND field_name = '__name__' AND string_value = 'http_requests')
 GROUP BY string_value
 SETTINGS distributed_product_mode = 'local'`)
 	assert.Equal(t, []string{"p1"}, podValues, "the values of a resource key for a metric, through its link rows")
 
 	metrics := queryStrings(t, conn, `SELECT string_value FROM signoz_metadata.distributed_field_values_sets AS l
-WHERE signal = 'metrics' AND source = 'meter' AND metric_name = '' AND field_name = '__name__'
+WHERE signal = 'metrics' AND source = '' AND metric_name = '' AND field_name = '__name__'
   AND resource_hash IN (SELECT resource_hash FROM signoz_metadata.distributed_field_values_sets AS r
-      WHERE signal = 'metrics' AND source = 'meter' AND metric_name = '' AND field_name = 'service.name' AND string_value = 'checkout')
+      WHERE signal = 'metrics' AND source = '' AND metric_name = '' AND field_name = 'service.name' AND string_value = 'checkout')
 GROUP BY string_value
 SETTINGS distributed_product_mode = 'local'`)
 	assert.Equal(t, []string{"http_requests", "latency.count"}, metrics, "the metrics of a resource")
 
-	assert.Empty(t, queryStrings(t, conn, `SELECT field_name FROM signoz_metadata.distributed_field_values_sets
-WHERE signal = 'metrics' AND source = '' GROUP BY field_name`), "the meter source is its own space")
-
 	allMetrics := queryStrings(t, conn, `SELECT string_value FROM signoz_metadata.distributed_field_values_sets
-WHERE signal = 'metrics' AND source = 'meter' AND field_name = 'code' AND field_context = 'attribute'
+WHERE signal = 'metrics' AND source = '' AND field_name = 'code' AND field_context = 'attribute'
   AND toDate(last_seen, 'UTC') >= ?
 GROUP BY string_value, number_value`, testDate)
 	assert.Equal(t, []string{"200", "500"}, allMetrics, "the values of a label for all metrics need no metric name")
@@ -348,7 +344,7 @@ func TestIntegrationBodyPairs(t *testing.T) {
 		"items":   []any{map[string]any{"sku": "a1"}},
 	}))
 	require.NoError(t, e.WriteLogs(context.Background(), ld))
-	e.flushKeys()
+	e.flushKeys(context.Background(), keysFlushTimeout)
 	assert.Equal(t, []string{"items:[]json", "items[].sku:string", "message:string", "user.plan:string", "user.seats:int64"}, queryStrings(t, conn, `SELECT concat(field_name, ':', field_data_type)
 FROM signoz_metadata.distributed_field_keys_v2 WHERE signal = 'logs' AND field_context = 'body' GROUP BY field_name, field_data_type ORDER BY field_name`))
 	flush(t, conn)
@@ -419,10 +415,10 @@ VALUES ('logs', '', '', 'attribute', 'http.method', 'string', 'GET', 1, 1, true,
 		args   []any
 		usable bool
 	}{
-		{"FieldsOverTheLimit", fmt.Sprintf(overLimitQuery, ""), []any{"logs", "", testDate, 100000, 4096, 1024}, true},
-		{"FieldsOverTheLimit_WithoutFlaggedFields", fmt.Sprintf(overLimitQuery, notFlagged), []any{"logs", "", testDate, skip, 100000, 4096, 1024}, true},
-		{"KnownFields", fmt.Sprintf(knownFieldsQuery, ""), []any{"logs", "", testDate, 100}, true},
-		{"KnownFields_WithoutFlaggedFields", fmt.Sprintf(knownFieldsQuery, notFlagged), []any{"logs", "", testDate, skip, 100}, true},
+		{"FieldsOverTheLimit", fmt.Sprintf(overLimitQuery, ""), []any{"logs", testDate, 100000, 4096, 1024}, true},
+		{"FieldsOverTheLimit_WithoutFlaggedFields", fmt.Sprintf(overLimitQuery, notFlagged), []any{"logs", testDate, skip, 100000, 4096, 1024}, true},
+		{"KnownFields", fmt.Sprintf(knownFieldsQuery, ""), []any{"logs", testDate, 100}, true},
+		{"KnownFields_WithoutFlaggedFields", fmt.Sprintf(knownFieldsQuery, notFlagged), []any{"logs", testDate, skip, 100}, true},
 		{"ValuesOfAField", `SELECT string_value, number_value FROM signoz_metadata.distributed_field_values_sets
 WHERE signal = 'logs' AND source = '' AND metric_name = '' AND field_name = 'http.method' AND field_context = 'attribute'
   AND toDate(last_seen, 'UTC') >= ?
@@ -558,9 +554,7 @@ func TestIntegrationKeysAreInTheTableWhenTheFlushReturns(t *testing.T) {
 	conn := integrationConn(t)
 	ctx := context.Background()
 	logs := newIntegrationExporter(t, conn, testConfig(), pipeline.SignalLogs)
-	meterConfig := testConfig()
-	meterConfig.Source = "meter"
-	meter := newIntegrationExporter(t, conn, meterConfig, pipeline.SignalMetrics)
+	meter := newIntegrationExporter(t, conn, testConfig(), pipeline.SignalMetrics)
 	read := func() []string {
 		if os.Getenv(replicatedEnv) != "" {
 			require.NoError(t, conn.Exec(ctx, "SYSTEM SYNC REPLICA ON CLUSTER "+integrationCluster()+" signoz_metadata.field_keys_v2"))
@@ -572,19 +566,19 @@ GROUP BY signal, source, metric_name, field_context, field_name, field_data_type
 	want := func(date, rows string) []string {
 		keys := []string{
 			"logs   attribute http.method string",
-			"logs   attribute http.status int64",
+			"logs   attribute http.status float64",
 			"logs   resource service.name string",
-			"metrics meter  resource k8s.pod.name string",
-			"metrics meter  resource service.name string",
-			"metrics meter http_requests attribute code string",
-			"metrics meter http_requests attribute method string",
-			"metrics meter http_requests resource k8s.pod.name string",
-			"metrics meter http_requests resource service.name string",
-			"metrics meter http_requests scope library.lang string",
-			"metrics meter latency.count attribute route string",
-			"metrics meter latency.count resource k8s.pod.name string",
-			"metrics meter latency.count resource service.name string",
-			"metrics meter latency.count scope library.lang string",
+			"metrics   resource k8s.pod.name string",
+			"metrics   resource service.name string",
+			"metrics  http_requests attribute code string",
+			"metrics  http_requests attribute method string",
+			"metrics  http_requests resource k8s.pod.name string",
+			"metrics  http_requests resource service.name string",
+			"metrics  http_requests scope library.lang string",
+			"metrics  latency.count attribute route string",
+			"metrics  latency.count resource k8s.pod.name string",
+			"metrics  latency.count resource service.name string",
+			"metrics  latency.count scope library.lang string",
 		}
 		for i := range keys {
 			keys[i] += " " + date + " " + rows
@@ -598,8 +592,8 @@ GROUP BY signal, source, metric_name, field_context, field_name, field_data_type
 		md := testMetrics()
 		setTimestamps(md, at)
 		require.NoError(t, meter.WriteMetrics(ctx, md))
-		logs.flushKeys()
-		meter.flushKeys()
+		logs.flushKeys(context.Background(), keysFlushTimeout)
+		meter.flushKeys(context.Background(), keysFlushTimeout)
 	}
 
 	push(testDay)

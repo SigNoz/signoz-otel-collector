@@ -9,9 +9,9 @@ import (
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 )
 
-const insertQuery = "INSERT INTO signoz_metadata.distributed_field_values_sets (signal, source, metric_name, field_context, field_name, field_data_type, string_value, number_value, resource_hash, attrs_hash, in_hash, first_seen, last_seen, inserted_at)"
+const insertQuery = "INSERT INTO signoz_metadata.distributed_field_values_sets (signal, metric_name, field_context, field_name, field_data_type, string_value, number_value, resource_hash, attrs_hash, in_hash, first_seen, last_seen, inserted_at)"
 
-const keysInsertQuery = "INSERT INTO signoz_metadata.distributed_field_keys_v2 (signal, source, metric_name, field_context, field_name, field_data_type, last_seen)"
+const keysInsertQuery = "INSERT INTO signoz_metadata.distributed_field_keys_v2 (signal, metric_name, field_context, field_name, field_data_type, last_seen)"
 
 type rowWriter interface {
 	write(ctx context.Context, rows []row) error
@@ -22,7 +22,6 @@ type rowWriter interface {
 type clickhouseWriter struct {
 	conn   driver.Conn
 	signal string
-	source string
 	// asyncTimeout is the busy timeout of async inserts, or 0 for sync
 	// inserts.
 	asyncTimeout time.Duration
@@ -71,7 +70,6 @@ func (w *clickhouseWriter) write(ctx context.Context, rows []row) error {
 		}
 		if err := stmt.Append(
 			w.signal,
-			w.source,
 			r.metricName,
 			r.p.ctx.String(),
 			r.p.name,
@@ -107,7 +105,7 @@ func (w *clickhouseWriter) writeKeys(ctx context.Context, keys []fieldKey, seen 
 	}
 	defer func() { _ = stmt.Close() }()
 	for _, k := range keys {
-		if err := stmt.Append(w.signal, w.source, k.metric, k.ctx.String(), k.name, k.dataType, seen); err != nil {
+		if err := stmt.Append(w.signal, k.metric, k.ctx.String(), k.name, k.dataType, seen); err != nil {
 			return err
 		}
 	}

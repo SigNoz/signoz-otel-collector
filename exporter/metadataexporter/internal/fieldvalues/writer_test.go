@@ -49,7 +49,7 @@ func TestAutoMemoryCountsWritersWithoutASize(t *testing.T) {
 	autoMemory.Unlock()
 	cfg := testConfig()
 	cfg.Cache.MaxBytes = 0
-	tel, err := newTelemetry(componenttest.NewNopTelemetrySettings(), "logs", "")
+	tel, err := newTelemetry(componenttest.NewNopTelemetrySettings(), "logs")
 	require.NoError(t, err)
 	a := newWriter(cfg, Settings{Signal: pipeline.SignalLogs, Logger: zap.NewNop()}, &fakeWriter{}, tel)
 	b := newWriter(cfg, Settings{Signal: pipeline.SignalMetrics, Logger: zap.NewNop()}, &fakeWriter{}, tel)
@@ -72,7 +72,7 @@ func TestAutoWritersShareTheirKeys(t *testing.T) {
 	setMemoryLimit(t, 4<<30)
 	cfg := testConfig()
 	cfg.Cache.MaxBytes = 0
-	tel, err := newTelemetry(componenttest.NewNopTelemetrySettings(), "logs", "")
+	tel, err := newTelemetry(componenttest.NewNopTelemetrySettings(), "logs")
 	require.NoError(t, err)
 	var writers []*Writer
 	for _, signal := range []pipeline.Signal{pipeline.SignalLogs, pipeline.SignalTraces, pipeline.SignalMetrics} {
@@ -124,7 +124,7 @@ func TestMemoryIsSplitBetweenCacheAndTracker(t *testing.T) {
 
 func TestFailedInsertsWarnOncePerInterval(t *testing.T) {
 	core, logs := observer.New(zap.WarnLevel)
-	tel, err := newTelemetry(componenttest.NewNopTelemetrySettings(), "logs", "")
+	tel, err := newTelemetry(componenttest.NewNopTelemetrySettings(), "logs")
 	require.NoError(t, err)
 	fw := &fakeWriter{fail: 3}
 	w := newWriter(testConfig(), Settings{Signal: pipeline.SignalLogs, Logger: zap.New(core), Telemetry: componenttest.NewNopTelemetrySettings()}, fw, tel)

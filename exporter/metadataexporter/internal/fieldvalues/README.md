@@ -26,7 +26,8 @@ of a signal, plain values and related values:
 - `signoz_metadata.field_days_over_limit`: one row per field and UTC day on
   which the field had more values than its limit.
 
-Migration 1003 of the schema migrator creates the tables.
+Migrations 1003 (keys), 1004 (values) and 1005 (days over the limit) of the
+schema migrator create the tables.
 
 ## Configuration
 
@@ -44,7 +45,6 @@ exporters:
         addr: redis:6379
     field_values:
       enabled: true
-      source: ""                # the space inside the signal, such as "meter"
       limits:
         max_record_field_values: 1024
         max_top_level_field_values: 4096
@@ -137,11 +137,12 @@ exporters:
     its key is the name of the attribute. The traces exporter stores a map
     attribute of a span as one attribute for each leaf, so the keys have
     dotted names.
-  - Data types: `string`, `bool`, `int64` or `float64` for the attributes of
-    a log record or a span, and `string` for resource, scope and event
-    fields, which the exporters store as strings. The exporters store `int64`
-    and `float64` in one number column, and their own key tables have
-    `float64` for both.
+  - Data types: `string`, `bool` or `float64` for the attributes of a log
+    record or a span, and `string` for resource, scope and event fields,
+    which the exporters store as strings. An int and a double attribute are
+    both `float64`: the exporters store the two in one column of Float64.
+  - An attribute of a log record with the prefix `signoz.__internal__.`, such
+    as the original body and the log id, has no key and no value.
   - The fields that the writer makes from columns (`severity_text`,
     `kind_string`, `scope.name` and so on) are keys too, with the context
     `log`, `span` or `scope`.
@@ -150,8 +151,8 @@ exporters:
     resource fields of a metric are recorded when the link of the metric to a
     resource is written. The resource fields are also keys with no metric
     name.
-  - `source` separates the spaces of a signal: `audit` for audit logs and
-    `meter` for meter metrics.
+  - The writer writes the default space only (`source = ''`). The keys of
+    audit logs and meter metrics are for the exporters that store that data.
   - Keys that have no row of today wait in memory. A loop inserts them each
     15 seconds, async and **with** wait, and for the shards in the same call.
     A key counts as written only when that insert passes. After a failed

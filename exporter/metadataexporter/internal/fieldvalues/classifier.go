@@ -51,12 +51,12 @@ func (c *classification) isOver(f fieldID) bool {
 // zone of the server.
 const flaggedQuery = `SELECT metric_name, field_context, field_name, toUInt16(max(day))
 FROM signoz_metadata.distributed_field_days_over_limit
-WHERE signal = ? AND source = ? AND day >= ?
+WHERE signal = ? AND source = '' AND day >= ?
 GROUP BY metric_name, field_context, field_name`
 
 // rowsOfValues leaves out the link rows of metrics, which are not values of
 // a field.
-const rowsOfValues = `signal = ? AND source = ? AND toDate(last_seen, 'UTC') >= ?
+const rowsOfValues = `signal = ? AND source = '' AND toDate(last_seen, 'UTC') >= ?
       AND field_name != '` + linkField + `'`
 
 // The inner statement has the shape of the projection p_field_values, one
@@ -84,12 +84,11 @@ GROUP BY metric_name, field_context, field_name
 ORDER BY count() DESC
 LIMIT ?`
 
-const overInsertQuery = "INSERT INTO signoz_metadata.distributed_field_days_over_limit (signal, source, metric_name, field_context, field_name, day)"
+const overInsertQuery = "INSERT INTO signoz_metadata.distributed_field_days_over_limit (signal, metric_name, field_context, field_name, day)"
 
 type classifier struct {
 	conn          driver.Conn
 	signal        string
-	source        string
 	lookbackDays  int
 	recordLimit   uint64
 	topLevelLimit uint64
@@ -154,7 +153,7 @@ func (c *classifier) refresh(ctx context.Context, prev *classification, now time
 }
 
 func (c *classifier) flagged(ctx context.Context, today uint64) (map[fieldID]overField, error) {
-	rows, err := c.conn.Query(ctx, flaggedQuery, c.signal, c.source, dayString(today-uint64(c.lookbackDays-1)))
+	rows, err := c.conn.Query(ctx, flaggedQuery, c.signal, dayString(today-uint64(c.lookbackDays-1)))
 	if err != nil {
 		return nil, fmt.Errorf("query fields with a day over the limit: %w", err)
 	}
@@ -182,7 +181,7 @@ func (c *classifier) flagged(ctx context.Context, today uint64) (map[fieldID]ove
 // of day, and the condition that leaves out the fields in skip. The fields
 // over the limit hold most of the values, so the reads leave them out.
 func (c *classifier) valueRows(day uint64, skip map[fieldID]overField) (clause string, args []any) {
-	args = []any{c.signal, c.source, dayString(day)}
+	args = []any{c.signal, dayString(day)}
 	if len(skip) == 0 {
 		return "", args
 	}
@@ -246,7 +245,7 @@ func (c *classifier) write(ctx context.Context, fields []overField) error {
 	}
 	defer func() { _ = stmt.Close() }()
 	for _, f := range fields {
-		if err := stmt.Append(c.signal, c.source, f.metric, f.ctx.String(), f.name, dayString(f.day)); err != nil {
+		if err := stmt.Append(c.signal, f.metric, f.ctx.String(), f.name, dayString(f.day)); err != nil {
 			return err
 		}
 	}

@@ -3,7 +3,7 @@ package fieldvalues
 import (
 	"go.opentelemetry.io/collector/pdata/ptrace"
 
-	"github.com/SigNoz/signoz-otel-collector/internal/common/spanfields"
+	tracesschema "github.com/SigNoz/signoz-otel-collector/pkg/schema/traces"
 )
 
 func (in *recordsInput) addTraces(td ptrace.Traces) {
@@ -12,7 +12,7 @@ func (in *recordsInput) addTraces(td ptrace.Traces) {
 		rs := rss.At(i)
 		res := len(in.resources)
 		lo := len(in.pairs)
-		in.pairs = appendAttrPairs(in.pairs, contextResource, rs.Resource().Attributes(), "", true)
+		in.pairs = appendAttrPairs(in.pairs, contextResource, rs.Resource().Attributes(), false, true)
 		in.resources = append(in.resources, pairRange{lo: lo, hi: len(in.pairs)})
 		sss := rs.ScopeSpans()
 		for j := 0; j < sss.Len(); j++ {
@@ -33,13 +33,13 @@ func (in *recordsInput) addTraces(td ptrace.Traces) {
 					intPair(contextSpan, "status_code", int64(span.Status().Code())),
 				)
 				in.pairs = appendCalculatedPairs(in.pairs, span)
-				in.pairs = appendAttrPairs(in.pairs, contextAttribute, span.Attributes(), "", true)
+				in.pairs = appendAttrPairs(in.pairs, contextAttribute, span.Attributes(), false, true)
 				mid := len(in.pairs)
 				events := span.Events()
 				for e := 0; e < events.Len(); e++ {
 					ev := events.At(e)
 					in.pairs = append(in.pairs, stringPair(contextEvent, "name", ev.Name()))
-					in.pairs = appendAttrPairs(in.pairs, contextEvent, ev.Attributes(), "", false)
+					in.pairs = appendAttrPairs(in.pairs, contextEvent, ev.Attributes(), false, false)
 				}
 				in.records = append(in.records, preparedRecord{
 					resource: res,
@@ -61,13 +61,27 @@ func appendSpanScopePairs(dst []pair, ss ptrace.ScopeSpans) []pair {
 	if version := ss.Scope().Version(); version != "" {
 		dst = append(dst, stringPair(contextScope, "scope.version", version))
 	}
-	return appendAttrPairs(dst, contextScope, ss.Scope().Attributes(), "", false)
+	return appendAttrPairs(dst, contextScope, ss.Scope().Attributes(), false, false)
 }
+
+// The masks of the W3C trace flags that say whether the parent of a span is
+// remote.
+const (
+	hasIsRemoteMask uint32 = 0x00000100
+	isRemoteMask    uint32 = 0x00000200
+)
 
 // appendCalculatedPairs adds the span fields that the traces exporter derives
 // from attributes and flags, with the same names and values.
 func appendCalculatedPairs(dst []pair, span ptrace.Span) []pair {
-	c := spanfields.Calculate(span.Attributes(), int8(span.Kind()))
+	isRemote := "unknown"
+	if flags := span.Flags(); flags&hasIsRemoteMask != 0 {
+		isRemote = "no"
+		if flags&isRemoteMask != 0 {
+			isRemote = "yes"
+		}
+	}
+	c := tracesschema.NewCalculatedColumns(span)
 	for _, f := range [...]struct{ name, value string }{
 		{"http_method", c.HTTPMethod},
 		{"http_host", c.HTTPHost},
@@ -77,11 +91,11 @@ func appendCalculatedPairs(dst []pair, span ptrace.Span) []pair {
 		{"db_operation", c.DBOperation},
 		{"external_http_method", c.ExternalHTTPMethod},
 		{"external_http_url", c.ExternalHTTPURL},
-		{"is_remote", spanfields.IsRemote(span.Flags())},
+		{"is_remote", isRemote},
 	} {
 		if f.value != "" {
 			dst = append(dst, stringPair(contextSpan, f.name, f.value))
 		}
 	}
-	return append(dst, boolPair(contextSpan, "has_error", span.Status().Code() == ptrace.StatusCodeError))
+	return append(dst, boolPair(contextSpan, "has_error", c.HasError))
 }
