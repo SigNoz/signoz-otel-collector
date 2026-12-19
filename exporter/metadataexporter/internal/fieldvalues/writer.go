@@ -58,6 +58,9 @@ type Writer struct {
 	// When a bucket is full it drops its oldest ids, and such a resource is
 	// written again.
 	resources *timebucketedset.Set
+	// fields counts the values of the resource attributes, and takes an
+	// attribute over its limit out of the ids.
+	fields *resourceFields
 
 	keysNow  chan struct{}
 	stop     chan struct{}
@@ -99,6 +102,7 @@ func newWriter(set Settings, rows rowWriter) (*Writer, error) {
 		now:       time.Now,
 		keys:      newFieldKeys(),
 		resources: resources,
+		fields:    &resourceFields{limit: maxResourceFieldValues},
 		keysNow:   make(chan struct{}, 1),
 		stop:      make(chan struct{}),
 	}, nil
@@ -210,8 +214,9 @@ func (w *Writer) WriteTraces(ctx context.Context, td ptrace.Traces) {
 }
 
 func (w *Writer) newResourceRows() *resourceRows {
-	now := w.now().UnixMilli()
-	return &resourceRows{set: w.resources, window: w.resources.BucketStart(now), now: now}
+	t := w.now()
+	now := t.UnixMilli()
+	return &resourceRows{set: w.resources, fields: w.fields, window: w.resources.BucketStart(now), now: now, day: utcDay(t)}
 }
 
 // writeResources inserts the rows of the new resources and waits for the

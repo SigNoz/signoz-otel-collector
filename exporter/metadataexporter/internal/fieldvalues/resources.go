@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/cespare/xxhash/v2"
 	"go.opentelemetry.io/collector/pdata/pcommon"
 
 	"github.com/SigNoz/signoz-otel-collector/pkg/timebucketedset"
@@ -37,53 +38,28 @@ type pair struct {
 type row struct {
 	p            pair
 	resourceHash uint64
+	// inHash says whether the field is in the id of the resource.
+	inHash bool
 	// seen is the time of the row in Unix milliseconds: the time of the
 	// push, or the start of the next window for a row that is written ahead.
 	seen int64
-}
-
-// appendResourcePairs converts the attributes of a resource to pairs, with
-// the names and the values under which the exporter of the signal stores
-// them. Both exporters store each resource attribute as a string.
-// flattenMaps is for traces: the traces exporter stores a map attribute as
-// one attribute for each leaf, with a dotted name.
-//
-// An attribute with an empty value, or with a value of more than
-// maxValueBytes, gives no pair. It still has its key.
-func appendResourcePairs(dst []pair, attrs pcommon.Map, flattenMaps bool) []pair {
-	add := func(name, value string) {
-		if value == "" || len(value) > maxValueBytes {
-			return
-		}
-		dst = append(dst, pair{name: name, value: value})
-	}
-	attrs.Range(func(k string, v pcommon.Value) bool {
-		if flattenMaps && v.Type() == pcommon.ValueTypeMap {
-			for name, leaf := range flatten.FlattenJSON(v.Map().AsRaw(), k) {
-				add(name, fmt.Sprintf("%v", leaf))
-			}
-			return true
-		}
-		add(k, v.AsString())
-		return true
-	})
-	return dst
 }
 
 // resourceRows collects the rows of the resources of one push that have no
 // rows in the window yet, or that are due to be written ahead for the next
 // window.
 type resourceRows struct {
-	set *timebucketedset.Set
+	set    *timebucketedset.Set
+	fields *resourceFields
 	// window is the start of the window and now the time of the push, both
-	// in Unix milliseconds.
+	// in Unix milliseconds. day is the UTC day of now.
 	window, now int64
+	day         uint64
 	hasher      fingerprint.MapHasher
-	pairs       []pair
 	rows        []row
-	// written holds the ids of the resources that are new in this push,
-	// with the start of the window of their rows. They are marked in the set
-	// only after the insert passed.
+	// written holds the ids of the resources and of the values outside the
+	// id that are new in this push, with the start of the window of their
+	// rows. They are marked in the set only after the insert passed.
 	written map[uint64]int64
 }
 
@@ -91,19 +67,67 @@ type resourceRows struct {
 // a resource is the hash in the resource fingerprint that the logs and
 // traces exporters store: the hash of all its attributes, also of those
 // with no row here.
+//
+// An attribute over its limit of values is not in the id. Each of its values
+// is written one time for the id of the other attributes.
 func (r *resourceRows) add(attrs pcommon.Map, flattenMaps bool) {
-	hash := r.hasher.Hash(attrs)
-	if _, ok := r.written[hash]; ok {
+	over := r.fields.at(r.day)
+	id := r.hasher.Hash(attrs, over.names)
+	write, ahead := r.plan(id)
+	if write {
+		// The values are counted only here. A resource with a new value of
+		// an attribute in the id is a new resource, so a push of known
+		// resources counts nothing.
+		if after := r.fields.countResource(attrs, over); after != over {
+			over = after
+			id = r.hasher.Hash(attrs, over.names)
+			write, ahead = r.plan(id)
+		}
+	}
+	if write || ahead {
+		seen := r.mark(id, ahead)
+		attrs.Range(func(name string, v pcommon.Value) bool {
+			if _, ok := over.names[name]; !ok {
+				r.appendRows(name, v, flattenMaps, id, true, seen)
+			}
+			return true
+		})
+	}
+	if len(over.names) == 0 {
 		return
 	}
-	var id [8]byte
-	binary.LittleEndian.PutUint64(id[:], hash)
-	write, ahead := r.set.Plan(id[:], r.window, r.now)
-	if !write && !ahead {
-		return
+	attrs.Range(func(name string, v pcommon.Value) bool {
+		if _, ok := over.names[name]; !ok {
+			return true
+		}
+		vh := valueHash(v)
+		key := mix64(mix64(id^xxhash.Sum64String(name)) ^ vh)
+		write, ahead := r.plan(key)
+		if write {
+			r.fields.countValue(name, vh)
+		}
+		if write || ahead {
+			r.appendRows(name, v, flattenMaps, id, false, r.mark(key, ahead))
+		}
+		return true
+	})
+}
+
+// plan says whether the id has no rows in the window yet (write), or is due
+// to be written ahead for the next window (ahead).
+func (r *resourceRows) plan(id uint64) (write, ahead bool) {
+	if _, ok := r.written[id]; ok {
+		return false, false
 	}
-	// A row that is written ahead has the start of the next window as its
-	// time, so that a read of the next day has it.
+	var key [8]byte
+	binary.LittleEndian.PutUint64(key[:], id)
+	return r.set.Plan(key[:], r.window, r.now)
+}
+
+// mark notes the id as written in this push and returns the time of its
+// rows. A row that is written ahead has the start of the next window as its
+// time, so that a read of the next day has it.
+func (r *resourceRows) mark(id uint64, ahead bool) int64 {
 	window, seen := r.window, r.now
 	if ahead {
 		window += valuesWindow.Milliseconds()
@@ -112,9 +136,28 @@ func (r *resourceRows) add(attrs pcommon.Map, flattenMaps bool) {
 	if r.written == nil {
 		r.written = make(map[uint64]int64)
 	}
-	r.written[hash] = window
-	r.pairs = appendResourcePairs(r.pairs[:0], attrs, flattenMaps)
-	for _, p := range r.pairs {
-		r.rows = append(r.rows, row{p: p, resourceHash: hash, seen: seen})
+	r.written[id] = window
+	return seen
+}
+
+// appendRows adds the rows of one resource attribute, with the names and
+// the values under which the exporter of the signal stores it. Both
+// exporters store each resource attribute as a string. flattenMaps is for
+// traces: the traces exporter stores a map attribute as one attribute for
+// each leaf, with a dotted name.
+//
+// An empty value, or a value of more than maxValueBytes, gives no row. The
+// attribute still has its key.
+func (r *resourceRows) appendRows(name string, v pcommon.Value, flattenMaps bool, resourceHash uint64, inHash bool, seen int64) {
+	if flattenMaps && v.Type() == pcommon.ValueTypeMap {
+		for leaf, value := range flatten.FlattenJSON(v.Map().AsRaw(), name) {
+			if s := fmt.Sprintf("%v", value); s != "" && len(s) <= maxValueBytes {
+				r.rows = append(r.rows, row{p: pair{name: leaf, value: s}, resourceHash: resourceHash, inHash: inHash, seen: seen})
+			}
+		}
+		return
+	}
+	if s := v.AsString(); s != "" && len(s) <= maxValueBytes {
+		r.rows = append(r.rows, row{p: pair{name: name, value: s}, resourceHash: resourceHash, inHash: inHash, seen: seen})
 	}
 }

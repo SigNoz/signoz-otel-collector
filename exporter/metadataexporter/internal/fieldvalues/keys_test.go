@@ -6,6 +6,7 @@ import (
 	"math"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -20,6 +21,8 @@ import (
 )
 
 type fakeWriter struct {
+	// mu is for the pushes of a test that run at the same time.
+	mu       sync.Mutex
 	keys     []fieldKey
 	failKeys int
 	rows     []row
@@ -49,6 +52,8 @@ func (w *fakeWriter) writeKeys(ctx context.Context, keys []fieldKey, _ time.Time
 }
 
 func (w *fakeWriter) writeValues(_ context.Context, rows []row, _ time.Time) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
 	w.valueInserts++
 	if w.failRows > 0 {
 		w.failRows--

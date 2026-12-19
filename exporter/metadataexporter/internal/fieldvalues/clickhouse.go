@@ -88,7 +88,7 @@ func (w *clickhouseWriter) writeValues(ctx context.Context, rows []row, inserted
 	defer func() { _ = stmt.Close() }()
 	for _, r := range rows {
 		seen := time.UnixMilli(r.seen)
-		if err := stmt.Append(w.signal, contextResource.String(), r.p.name, typeString.String(), r.p.value, r.resourceHash, true, seen, seen, inserted); err != nil {
+		if err := stmt.Append(w.signal, contextResource.String(), r.p.name, typeString.String(), r.p.value, r.resourceHash, r.inHash, seen, seen, inserted); err != nil {
 			return err
 		}
 	}

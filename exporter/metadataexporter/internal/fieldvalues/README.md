@@ -233,7 +233,8 @@ alone.
   number (`fingerprint.FingerprintHash`), so the rows of a resource here and
   there have the same number. The hash has all attributes of the resource,
   in any order. A resource with one more attribute, or with another value,
-  is another resource.
+  is another resource. This holds while no attribute is over its limit of
+  values (below).
 - **The values are those that the exporter of the signal stores.** Both
   exporters store each resource attribute as a string. The traces exporter
   stores a map attribute as one attribute for each leaf.
@@ -263,7 +264,40 @@ alone.
 - **The set has its own metrics** (`otelcol.timebucketedset.*`, with the
   exporter and the signal): the ids in memory, the memory in use and its
   limit, the buckets and their evictions, and the answers of the lookups.
-- **Not in the writer yet:** a limit for a resource attribute with too many
-  values. An attribute with a new value in each record, such as a request
-  id, makes each record a new resource. Do not enable the writer on such
-  data until the limits are in.
+- **An attribute with too many values leaves the id.** The id has each
+  attribute, so an attribute with a new value for each process or request
+  makes each of them a new resource, with one row for each of its
+  attributes. The writer counts the values of each attribute in the UTC day.
+  An attribute with more than 100,000 values is not in the id for the rest
+  of the day and on the next day. The id is then the fingerprint hash of the
+  other attributes, and is not the hash that the logs and traces exporters
+  store. Each value of the attribute is one row with `in_hash = false` and
+  that id. `service.name` has no limit, because most reads filter on it.
+
+  With `k8s.pod.name` over its limit, the pod `checkout-7f9c` of the example
+  has these rows:
+
+  | `field_name` | `string_value` | `resource_hash` | `in_hash` |
+  |---|---|---|---|
+  | `service.name` | `checkout` | 15317909649950033199 | true |
+  | `k8s.pod.name` | `checkout-7f9c` | 15317909649950033199 | false |
+
+  The two reads above do not change. The pods of a service are the rows of
+  `k8s.pod.name` with the ids of the service. Two attributes that are both
+  out of the id are related only through the other attributes: the read
+  gives each value of the one that has the id of the other.
+- **The count is an estimate, and it is of one collector.** It is a
+  HyperLogLog count with an error of about 3%, in one KiB for each attribute
+  name. It keeps no value. It counts each value that changes the id, also an
+  empty value, a value of more than 256 bytes, and a map. A signal counts at
+  most 4,096 attribute names, which is 4 MiB; a later name is not counted and
+  stays in the id. A restart of the collector loses the counts, and each
+  collector counts alone, so each collector writes up to 100,000 values of
+  an attribute as full resources before the attribute leaves the id.
+- **The limit does not stop the values.** Each new value of an attribute
+  over its limit is still written, so a push with a new value has an insert
+  and waits for it. The ids of these values are in the same set as the ids
+  of the resources, and take the same memory. An attribute with a new value
+  in each record, such as a request id, fills the set (the metric
+  `otelcol.timebucketedset.bucket.evictions`) and gives one row for each
+  record. Do not enable the writer on such data.

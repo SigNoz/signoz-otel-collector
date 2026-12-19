@@ -5,9 +5,11 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/cespare/xxhash/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/collector/pdata/ptrace"
@@ -16,12 +18,20 @@ import (
 	"github.com/SigNoz/signoz-otel-collector/utils/fingerprint"
 )
 
+// outsideID marks in a line of takeRows the row of a field that is not in
+// the id of its resource.
+const outsideID = " (not in the id)"
+
 // takeRows returns the rows written since the last call, as sorted lines of
 // name and value, and the resource ids of the rows.
 func (w *fakeWriter) takeRows() (lines []string, resources map[uint64]struct{}) {
 	resources = make(map[uint64]struct{})
 	for _, r := range w.rows {
-		lines = append(lines, r.p.name+"="+r.p.value)
+		line := r.p.name + "=" + r.p.value
+		if !r.inHash {
+			line += outsideID
+		}
+		lines = append(lines, line)
 		resources[r.resourceHash] = struct{}{}
 	}
 	w.rows = nil
@@ -194,4 +204,144 @@ func TestResourceWithNoValueHasNoRows(t *testing.T) {
 		resources.add(ld.ResourceLogs().At(i).Resource().Attributes(), false)
 	}
 	assert.Empty(t, resources.written, "the resources count as written, so the next push does not collect them again")
+}
+
+// An attribute with more values in a day than the limit leaves the id of a
+// resource, so that each new value is one row and not a new resource. The
+// id is then the fingerprint hash of the other attributes.
+func TestResourceAttributeOverItsLimitLeavesTheID(t *testing.T) {
+	e, w := newTestWriter(t, Settings{Signal: pipeline.SignalLogs})
+	e.fields.limit = 3
+	resource := func(pod string) map[string]any {
+		return map[string]any{"service.name": "checkout", "k8s.namespace.name": "shop", "k8s.pod.name": pod}
+	}
+	push := func(pod string) {
+		e.WriteLogs(context.Background(), logsOf(t, resource(pod), nil))
+	}
+	withoutPod := fingerprint.FingerprintHash(map[string]any{"service.name": "checkout", "k8s.namespace.name": "shop"})
+
+	want := map[uint64]struct{}{}
+	for _, pod := range []string{"pod-1", "pod-2", "pod-3"} {
+		push(pod)
+		want[fingerprint.FingerprintHash(resource(pod))] = struct{}{}
+	}
+	rows, resources := w.takeRows()
+	assert.Len(t, rows, 9)
+	assert.Equal(t, want, resources, "up to the limit, the id has each attribute")
+
+	w.failRows = 1
+	push("pod-4")
+	e.valuesRetryAt.Store(0)
+	push("pod-4")
+	rows, resources = w.takeRows()
+	assert.Equal(t, []string{"k8s.namespace.name=shop", "k8s.pod.name=pod-4" + outsideID, "service.name=checkout"}, rows, "the value that passes the limit, after a failed insert")
+	assert.Equal(t, map[uint64]struct{}{withoutPod: {}}, resources)
+
+	push("pod-5")
+	push("pod-5")
+	push("pod-1")
+	rows, resources = w.takeRows()
+	assert.Equal(t, []string{"k8s.pod.name=pod-1" + outsideID, "k8s.pod.name=pod-5" + outsideID}, rows, "a value is one row, written one time")
+	assert.Equal(t, map[uint64]struct{}{withoutPod: {}}, resources)
+}
+
+// The count is of the attribute as the id has it: a value with no row and a
+// map of a trace resource change the id too.
+func TestValuesWithNoRowAndMapsCountForTheLimit(t *testing.T) {
+	e, w := newTestWriter(t, Settings{Signal: pipeline.SignalTraces})
+	e.fields.limit = 3
+	withoutBoth := fingerprint.FingerprintHash(map[string]any{"service.name": "checkout"})
+	for i := 1; i <= 5; i++ {
+		td := ptrace.NewTraces()
+		rs := td.ResourceSpans().AppendEmpty()
+		require.NoError(t, rs.Resource().Attributes().FromRaw(map[string]any{
+			"service.name":         "checkout",
+			"process.command_line": strings.Repeat("x", maxValueBytes) + fmt.Sprint(i),
+			"deployment":           map[string]any{"tier": fmt.Sprintf("canary-%d", i)},
+		}))
+		rs.ScopeSpans().AppendEmpty().Spans().AppendEmpty()
+		e.WriteTraces(context.Background(), td)
+		if i == 4 {
+			w.takeRows()
+		}
+	}
+	rows, resources := w.takeRows()
+	assert.Equal(t, []string{"deployment.tier=canary-5" + outsideID}, rows)
+	assert.Equal(t, map[uint64]struct{}{withoutBoth: {}}, resources)
+}
+
+func TestServiceNameHasNoLimit(t *testing.T) {
+	e, w := newTestWriter(t, Settings{Signal: pipeline.SignalLogs})
+	e.fields.limit = 3
+	want := map[uint64]struct{}{}
+	for i := 0; i < 10; i++ {
+		resource := map[string]any{"service.name": fmt.Sprintf("service-%d", i)}
+		e.WriteLogs(context.Background(), logsOf(t, resource, nil))
+		want[fingerprint.FingerprintHash(resource)] = struct{}{}
+	}
+	rows, resources := w.takeRows()
+	assert.Len(t, rows, 10)
+	assert.Equal(t, want, resources)
+}
+
+// An attribute that passed the limit stays out of the id on the next day,
+// and comes back on the day after a day on which it did not pass the limit.
+func TestAttributeOverItsLimitStaysOutForOneMoreDay(t *testing.T) {
+	e, w := newTestWriter(t, Settings{Signal: pipeline.SignalLogs})
+	e.fields.limit = 3
+	day := time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)
+	push := func(at time.Time, pod string) map[uint64]struct{} {
+		e.now = func() time.Time { return at }
+		e.WriteLogs(context.Background(), logsOf(t, map[string]any{"service.name": "checkout", "k8s.pod.name": pod}, nil))
+		_, resources := w.takeRows()
+		return resources
+	}
+	withoutPod := fingerprint.FingerprintHash(map[string]any{"service.name": "checkout"})
+	withPod := fingerprint.FingerprintHash(map[string]any{"service.name": "checkout", "k8s.pod.name": "pod-9"})
+
+	for i := 1; i <= 4; i++ {
+		push(day, fmt.Sprintf("pod-%d", i))
+	}
+	assert.Equal(t, map[uint64]struct{}{withoutPod: {}}, push(day, "pod-9"))
+	assert.Equal(t, map[uint64]struct{}{withoutPod: {}}, push(day.Add(24*time.Hour), "pod-9"), "the day after")
+	assert.Equal(t, map[uint64]struct{}{withPod: {}}, push(day.Add(48*time.Hour), "pod-9"), "one value on the day before")
+}
+
+func TestPushesAtTheSameTimeCountTheValues(t *testing.T) {
+	e, w := newTestWriter(t, Settings{Signal: pipeline.SignalLogs})
+	e.fields.limit = 3
+	const pushers, pods = 8, 50
+	var wg sync.WaitGroup
+	for p := 0; p < pushers; p++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := 0; i < pods; i++ {
+				e.WriteLogs(context.Background(), logsOf(t, map[string]any{"service.name": "checkout", "k8s.pod.name": fmt.Sprintf("pod-%d-%d", p, i)}, nil))
+			}
+		}()
+	}
+	wg.Wait()
+	values := map[string]struct{}{}
+	for _, r := range w.rows {
+		if r.p.name == "k8s.pod.name" {
+			values[r.p.value] = struct{}{}
+		}
+	}
+	assert.Len(t, values, pushers*pods, "each value has a row")
+	_, over := e.fields.at(utcDay(e.now())).names["k8s.pod.name"]
+	assert.True(t, over)
+}
+
+// The limit of the writer is 100,000, so the estimate must hold from a few
+// values to more than the limit.
+func TestValueCountEstimate(t *testing.T) {
+	for _, n := range []int{1, 4, 100, 5_000, 100_000, 1_000_000} {
+		var c valueCount
+		for i := 0; i < n; i++ {
+			c.add(xxhash.Sum64String(fmt.Sprintf("value-%d", i)))
+			c.add(xxhash.Sum64String(fmt.Sprintf("value-%d", i/2)))
+		}
+		assert.InEpsilon(t, float64(n), float64(c.estimate()), 0.1, "%d values", n)
+	}
 }

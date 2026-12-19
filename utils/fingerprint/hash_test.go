@@ -27,7 +27,7 @@ func TestMapHasherEqualsFingerprintHash(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			m := pcommon.NewMap()
 			require.NoError(t, m.FromRaw(attrs))
-			assert.Equal(t, FingerprintHash(m.AsRaw()), h.Hash(m))
+			assert.Equal(t, FingerprintHash(m.AsRaw()), h.Hash(m, nil))
 		})
 	}
 }
@@ -43,6 +43,14 @@ func TestMapHasherWithANameTwoTimes(t *testing.T) {
 	require.Equal(t, 3, m.Len())
 
 	var h MapHasher
-	assert.Equal(t, FingerprintHash(m.AsRaw()), h.Hash(m))
-	assert.Equal(t, FingerprintHash(map[string]any{"service.name": "checkout", "k8s.pod.name": "checkout-7f9c"}), h.Hash(m))
+	assert.Equal(t, FingerprintHash(m.AsRaw()), h.Hash(m, nil))
+	assert.Equal(t, FingerprintHash(map[string]any{"service.name": "checkout", "k8s.pod.name": "checkout-7f9c"}), h.Hash(m, nil))
+}
+
+func TestMapHasherLeavesOutTheSkippedNames(t *testing.T) {
+	m := pcommon.NewMap()
+	require.NoError(t, m.FromRaw(map[string]any{"service.name": "checkout", "k8s.pod.name": "checkout-7f9c", "process.pid": int64(7)}))
+	var h MapHasher
+	skip := map[string]struct{}{"k8s.pod.name": {}, "not.in.the.map": {}}
+	assert.Equal(t, FingerprintHash(map[string]any{"service.name": "checkout", "process.pid": int64(7)}), h.Hash(m, skip))
 }

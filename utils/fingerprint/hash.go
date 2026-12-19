@@ -58,6 +58,9 @@ func FingerprintHash(attribs map[string]any) uint64 {
 // MapHasher gives FingerprintHash(attrs.AsRaw()) for a pcommon.Map without
 // the copy of the map. It keeps a buffer between calls, so one MapHasher
 // must not be used by two goroutines at the same time.
+//
+// Hash leaves out the attributes with a name in skip, as if the map did not
+// have them.
 type MapHasher struct {
 	attrs []mapAttr
 }
@@ -67,10 +70,12 @@ type mapAttr struct {
 	value pcommon.Value
 }
 
-func (h *MapHasher) Hash(attrs pcommon.Map) uint64 {
+func (h *MapHasher) Hash(attrs pcommon.Map, skip map[string]struct{}) uint64 {
 	h.attrs = h.attrs[:0]
 	attrs.Range(func(k string, v pcommon.Value) bool {
-		h.attrs = append(h.attrs, mapAttr{name: k, value: v})
+		if _, ok := skip[k]; !ok {
+			h.attrs = append(h.attrs, mapAttr{name: k, value: v})
+		}
 		return true
 	})
 	slices.SortStableFunc(h.attrs, func(a, b mapAttr) int { return strings.Compare(a.name, b.name) })
