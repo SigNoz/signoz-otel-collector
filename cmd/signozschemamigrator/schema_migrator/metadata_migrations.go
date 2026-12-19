@@ -216,14 +216,14 @@ var MetadataMigrations = []SchemaMigrationRecord{
 				Projections: []Projection{
 					{
 						Name: "p_field_values",
-						Query: `SELECT signal, source, field_name, field_context, field_data_type, metric_name, string_value, number_value, toDate(last_seen, 'UTC'), min(first_seen), max(last_seen), count()
-GROUP BY signal, source, field_name, field_context, field_data_type, metric_name, string_value, number_value, toDate(last_seen, 'UTC')`,
+						Query: `SELECT signal, source, field_name, metric_name, field_context, field_data_type, string_value, number_value, toDate(last_seen, 'UTC'), min(first_seen), max(last_seen), count()
+GROUP BY signal, source, field_name, metric_name, field_context, field_data_type, string_value, number_value, toDate(last_seen, 'UTC')`,
 					},
 				},
 				Engine: AggregatingMergeTree{
 					MergeTree: MergeTree{
 						PartitionBy: "toMonday(last_seen, 'UTC')",
-						OrderBy:     "(signal, source, metric_name, field_name, field_context, field_data_type, string_value, number_value, resource_hash, attrs_hash)",
+						OrderBy:     "(signal, source, field_name, metric_name, field_context, field_data_type, string_value, number_value, resource_hash, attrs_hash)",
 						TTL:         "last_seen + toIntervalDay(30)",
 						Settings: TableSettings{
 							{Name: "ttl_only_drop_parts", Value: "1"},
