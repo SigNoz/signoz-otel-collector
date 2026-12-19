@@ -22,12 +22,11 @@ import (
 
 type fakeWriter struct {
 	// mu is for the pushes of a test that run at the same time.
-	mu       sync.Mutex
-	keys     []fieldKey
-	failKeys int
-	rows     []row
-	failRows int
-	// valueInserts counts the calls of writeValues.
+	mu           sync.Mutex
+	keys         []fieldKey
+	failKeys     int
+	rows         []row
+	failRows     int
 	valueInserts int
 	// beforeFailedRows runs in an insert of values that fails.
 	beforeFailedRows func()

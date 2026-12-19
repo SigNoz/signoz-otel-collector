@@ -78,34 +78,34 @@ func (r *resourceRows) add(attrs pcommon.Map, flattenMaps bool) {
 		// The values are counted only here. A resource with a new value of
 		// an attribute in the id is a new resource, so a push of known
 		// resources counts nothing.
-		if after := r.fields.countResource(r.day, attrs); len(after) != len(over) {
+		if after := r.fields.countResource(r.day, r.hasher.Attrs()); len(after) != len(over) {
 			over = after
 			id = r.hasher.Hash(attrs, over)
 			write, ahead = r.plan(id)
 		}
 	}
+	// The rows are of the attributes as the hasher has them: a name that
+	// the map has two times has one row, with the value that is in the id.
 	if write || ahead {
 		seen := r.mark(id, ahead)
-		attrs.Range(func(name string, v pcommon.Value) bool {
+		for name, v := range r.hasher.Attrs() {
 			if _, ok := over[name]; !ok {
 				r.appendRows(name, v, flattenMaps, id, true, seen)
 			}
-			return true
-		})
+		}
 	}
 	if len(over) == 0 {
 		return
 	}
-	attrs.Range(func(name string, v pcommon.Value) bool {
+	for name, v := range r.hasher.Attrs() {
 		if _, ok := over[name]; !ok {
-			return true
+			continue
 		}
 		key := mix64(mix64(id^xxhash.Sum64String(name)) ^ valueHash(v))
 		if write, ahead := r.plan(key); write || ahead {
 			r.appendRows(name, v, flattenMaps, id, false, r.mark(key, ahead))
 		}
-		return true
-	})
+	}
 }
 
 // plan says whether the id has no rows in the window yet (write), or is due

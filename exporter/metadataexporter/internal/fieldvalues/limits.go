@@ -1,6 +1,7 @@
 package fieldvalues
 
 import (
+	"iter"
 	"maps"
 	"math"
 	"math/bits"
@@ -23,7 +24,8 @@ const (
 	maxResourceFieldValues = 100_000
 	// maxCountedResourceFields bounds the memory of the counts of a signal:
 	// 4,096 attribute names of one KiB each are 4 MiB. A later name is not
-	// counted and stays in the id.
+	// counted and stays in the id. It also bounds the attributes that are
+	// out of the id.
 	maxCountedResourceFields = 4096
 	// serviceNameField has no limit, because most reads filter on it.
 	serviceNameField = "service.name"
@@ -95,8 +97,8 @@ func (f *resourceFields) overLimit() map[string]struct{} {
 
 // countResource counts the values of the attributes in the id of a resource
 // that is new on the day, and returns the attributes over their limit after
-// that.
-func (f *resourceFields) countResource(day uint64, attrs pcommon.Map) map[string]struct{} {
+// that. attrs has each name one time, with the value that is in the id.
+func (f *resourceFields) countResource(day uint64, attrs iter.Seq2[string, pcommon.Value]) map[string]struct{} {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.counts == nil || day > f.day {
@@ -104,23 +106,22 @@ func (f *resourceFields) countResource(day uint64, attrs pcommon.Map) map[string
 	}
 	over := f.overLimit()
 	var passed []string
-	attrs.Range(func(name string, v pcommon.Value) bool {
+	for name, v := range attrs {
 		if _, ok := over[name]; ok || name == serviceNameField {
-			return true
+			continue
 		}
 		c := f.counts[name]
 		if c == nil {
 			if len(f.counts) >= maxCountedResourceFields {
-				return true
+				continue
 			}
 			c = new(valueCount)
 			f.counts[strings.Clone(name)] = c
 		}
-		if c.add(valueHash(v)) && c.estimate() > f.limit {
+		if c.add(valueHash(v)) && c.estimate() > f.limit && len(over)+len(passed) < maxCountedResourceFields {
 			passed = append(passed, name)
 		}
-		return true
-	})
+	}
 	if len(passed) == 0 {
 		return over
 	}

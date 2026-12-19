@@ -240,6 +240,9 @@ alone.
   stores a map attribute as one attribute for each leaf.
 - **An empty value and a value of more than 256 bytes have no row.** They
   are a part of the id, and the attribute still has its key.
+- **A name that a resource has two times has one row.** The id and the
+  exporters of the signals keep the last value of such a name, and the row
+  is of that value.
 - **The insert is on the path of a push, and the push waits for it.** The
   collector keeps no values in memory between pushes. A push has rows only
   for a resource that is new in the day, so most pushes have no insert. The
@@ -299,7 +302,7 @@ alone.
   when its resource is new for the collector on the day, so a resource that
   was written ahead on the day before adds nothing. A signal counts at
   most 4,096 attribute names, which is 4 MiB; a later name is not counted and
-  stays in the id. A restart of the collector loses the counts, and each
+  stays in the id. At most 4,096 names leave the id. A restart of the collector loses the counts, and each
   collector counts alone, so each collector writes up to 100,000 values of
   an attribute as full resources before the attribute leaves the id.
 - **The limit does not stop the values.** Each new value of an attribute

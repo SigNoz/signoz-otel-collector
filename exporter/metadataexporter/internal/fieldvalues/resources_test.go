@@ -12,24 +12,22 @@ import (
 	"github.com/cespare/xxhash/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/collector/pdata/plog"
 	"go.opentelemetry.io/collector/pdata/ptrace"
 	"go.opentelemetry.io/collector/pipeline"
 
 	"github.com/SigNoz/signoz-otel-collector/utils/fingerprint"
 )
 
-// outsideID marks in a line of takeRows the row of a field that is not in
-// the id of its resource.
-const outsideID = " (not in the id)"
-
 // takeRows returns the rows written since the last call, as sorted lines of
-// name and value, and the resource ids of the rows.
+// name and value, and the resource ids of the rows. The line of a field that
+// is not in the id of its resource says so.
 func (w *fakeWriter) takeRows() (lines []string, resources map[uint64]struct{}) {
 	resources = make(map[uint64]struct{})
 	for _, r := range w.rows {
 		line := r.p.name + "=" + r.p.value
 		if !r.inHash {
-			line += outsideID
+			line += " (not in the id)"
 		}
 		lines = append(lines, line)
 		resources[r.resourceHash] = struct{}{}
@@ -234,14 +232,14 @@ func TestResourceAttributeOverItsLimitLeavesTheID(t *testing.T) {
 	e.valuesRetryAt.Store(0)
 	push("pod-4")
 	rows, resources = w.takeRows()
-	assert.Equal(t, []string{"k8s.namespace.name=shop", "k8s.pod.name=pod-4" + outsideID, "service.name=checkout"}, rows, "the value that passes the limit, after a failed insert")
+	assert.Equal(t, []string{"k8s.namespace.name=shop", "k8s.pod.name=pod-4 (not in the id)", "service.name=checkout"}, rows, "the value that passes the limit, after a failed insert")
 	assert.Equal(t, map[uint64]struct{}{withoutPod: {}}, resources)
 
 	push("pod-5")
 	push("pod-5")
 	push("pod-1")
 	rows, resources = w.takeRows()
-	assert.Equal(t, []string{"k8s.pod.name=pod-1" + outsideID, "k8s.pod.name=pod-5" + outsideID}, rows, "a value is one row, written one time")
+	assert.Equal(t, []string{"k8s.pod.name=pod-1 (not in the id)", "k8s.pod.name=pod-5 (not in the id)"}, rows, "a value is one row, written one time")
 	assert.Equal(t, map[uint64]struct{}{withoutPod: {}}, resources)
 }
 
@@ -266,7 +264,7 @@ func TestValuesWithNoRowAndMapsCountForTheLimit(t *testing.T) {
 		}
 	}
 	rows, resources := w.takeRows()
-	assert.Equal(t, []string{"deployment.tier=canary-5" + outsideID}, rows)
+	assert.Equal(t, []string{"deployment.tier=canary-5 (not in the id)"}, rows)
 	assert.Equal(t, map[uint64]struct{}{withoutBoth: {}}, resources)
 }
 
@@ -297,7 +295,7 @@ func TestAttributeOverItsLimitStaysOutOfTheID(t *testing.T) {
 		return w.takeRows()
 	}
 	withoutPod := map[uint64]struct{}{fingerprint.FingerprintHash(map[string]any{"service.name": "checkout"}): {}}
-	want := []string{"k8s.pod.name=pod-9" + outsideID, "service.name=checkout"}
+	want := []string{"k8s.pod.name=pod-9 (not in the id)", "service.name=checkout"}
 
 	for i := 1; i <= 4; i++ {
 		push(day.Add(12*time.Hour), fmt.Sprintf("pod-%d", i))
@@ -358,12 +356,70 @@ func TestPushesAtTheSameTimeCountTheValues(t *testing.T) {
 // The limit of the writer is 100,000, so the estimate must hold from a few
 // values to more than the limit.
 func TestValueCountEstimate(t *testing.T) {
-	for _, n := range []int{1, 4, 100, 5_000, 100_000, 1_000_000} {
-		var c valueCount
-		for i := 0; i < n; i++ {
-			c.add(xxhash.Sum64String(fmt.Sprintf("value-%d", i)))
-			c.add(xxhash.Sum64String(fmt.Sprintf("value-%d", i/2)))
-		}
-		assert.InEpsilon(t, float64(n), float64(c.estimate()), 0.1, "%d values", n)
+	testCases := []struct {
+		name   string
+		values int
+	}{
+		{name: "OneValue", values: 1},
+		{name: "FewValues", values: 4},
+		{name: "BelowTheRegisters", values: 100},
+		{name: "AboveTheRegisters", values: 5_000},
+		{name: "AtTheLimit", values: 100_000},
+		{name: "TenTimesTheLimit", values: 1_000_000},
 	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			var c valueCount
+			for i := 0; i < testCase.values; i++ {
+				c.add(xxhash.Sum64String(fmt.Sprintf("value-%d", i)))
+				c.add(xxhash.Sum64String(fmt.Sprintf("value-%d", i/2)))
+			}
+			assert.InEpsilon(t, float64(testCase.values), float64(c.estimate()), 0.1)
+		})
+	}
+}
+
+// A map from the wire can have a name two times. The id and the exporters
+// of the signals keep the last value, so the first value must have no row:
+// a filter on it would give the resource.
+func TestResourceWithANameTwoTimesHasOneRowForIt(t *testing.T) {
+	e, w := newTestWriter(t, Settings{Signal: pipeline.SignalLogs})
+	e.fields.limit = 1
+	push := func(pod string) ([]string, map[uint64]struct{}) {
+		ld, err := (&plog.JSONUnmarshaler{}).UnmarshalLogs([]byte(`{"resourceLogs":[{"resource":{"attributes":[
+			{"key":"service.name","value":{"stringValue":"cart"}},
+			{"key":"k8s.pod.name","value":{"stringValue":"old-` + pod + `"}},
+			{"key":"service.name","value":{"stringValue":"checkout"}},
+			{"key":"k8s.pod.name","value":{"stringValue":"` + pod + `"}}]},"scopeLogs":[{"logRecords":[{}]}]}]}`))
+		require.NoError(t, err)
+		e.WriteLogs(context.Background(), ld)
+		return w.takeRows()
+	}
+
+	rows, resources := push("checkout-7f9c")
+	assert.Equal(t, []string{"k8s.pod.name=checkout-7f9c", "service.name=checkout"}, rows)
+	assert.Equal(t, map[uint64]struct{}{fingerprint.FingerprintHash(map[string]any{"service.name": "checkout", "k8s.pod.name": "checkout-7f9c"}): {}}, resources)
+
+	push("checkout-2b1d")
+	rows, _ = push("checkout-9a3e")
+	assert.Equal(t, []string{"k8s.pod.name=checkout-9a3e (not in the id)"}, rows, "also for an attribute that is not in the id")
+}
+
+// The attributes that are out of the id are held until a restart, so their
+// count has a bound. An attribute that leaves the id gives its place in the
+// counts to a new name.
+func TestAttributesOutOfTheIDHaveABound(t *testing.T) {
+	e, _ := newTestWriter(t, Settings{Signal: pipeline.SignalLogs})
+	e.fields.limit = 1
+	for _, push := range []struct{ names, value string }{{"first", "a"}, {"first", "b"}, {"second", "a"}, {"second", "b"}} {
+		resource := map[string]any{}
+		for i := 0; i < maxCountedResourceFields; i++ {
+			resource[fmt.Sprintf("%s-%d", push.names, i)] = push.value
+		}
+		e.WriteLogs(context.Background(), logsOf(t, resource, nil))
+	}
+	over := e.fields.overLimit()
+	assert.Len(t, over, maxCountedResourceFields)
+	assert.Contains(t, over, "first-0")
+	assert.NotContains(t, over, "second-0")
 }
