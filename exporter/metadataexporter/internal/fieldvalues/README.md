@@ -428,6 +428,12 @@ SETTINGS distributed_product_mode = 'local'
   of the resource. The counts are in a table with 65,536 places, which is
   256 KiB. Resources with the same place share a count and reach the limit
   sooner.
+- **The ids of the sets are in the set of the ids of the resources.** It
+  holds 2.8 million ids for a day: those of the resources, of the sets, and
+  of the pairs that are not in a set. When it is full it drops its oldest
+  ids (the metric `otelcol.timebucketedset.bucket.evictions`). A set with a
+  dropped id is written one more time, and it takes one more place of the
+  limit of its resource.
 - **The limits are not measured on the data of a tenant.** They are
   constants of this package until the limits come from the database.
 - **The insert is the insert of the resources.** A push inserts its new

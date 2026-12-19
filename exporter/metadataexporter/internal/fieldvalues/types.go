@@ -122,6 +122,10 @@ type pair struct {
 	// repeats says that a record can have the key more than one time: an
 	// element of an array of a body, and a field of a span event.
 	repeats bool
+	// shadowed says that the record has the key one more time after this
+	// pair. A map from the wire can have a name two times. The exporters of
+	// the signals keep the last value, so the first value must have no row.
+	shadowed bool
 }
 
 // row is one row of field_values_sets.

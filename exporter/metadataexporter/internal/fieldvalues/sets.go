@@ -1,5 +1,7 @@
 package fieldvalues
 
+import "math/bits"
+
 const (
 	// overflowSet is the id of the set that holds the fields of a resource
 	// at its limit of sets. 0 is the id of the rows of a resource.
@@ -46,11 +48,17 @@ func setOf(pairs []pair) (id uint64, outside bool) {
 //   - each field of a resource at its limit of sets. These rows have the
 //     overflow set of the resource.
 func (p *push) addRecord(resource uint64, fields, events []pair) {
+	p.deduped = false
 	var set, id uint64
-	var outside, write, ahead bool
+	var outside, write, ahead, overflowed bool
+	var overflow *uint64
 	for {
 		set, outside = setOf(fields)
 		id = mix64(resource ^ set)
+		overflow = &p.overflowed[id%uint64(len(p.overflowed))]
+		if overflowed = *overflow == id; overflowed {
+			break
+		}
 		write, ahead = p.plan(id)
 		// The values are counted only for a set that is new. A field that
 		// passes its limit with them leaves the hash of this set also.
@@ -60,8 +68,11 @@ func (p *push) addRecord(resource uint64, fields, events []pair) {
 	}
 	count := p.sets.of(resource)
 	switch {
+	case overflowed:
+		set = overflowSet
 	case write && count.Add(1) > p.w.maxSets:
 		count.Add(^uint32(0))
+		*overflow = id
 		set = overflowSet
 		for i := range fields {
 			if fields[i].in {
@@ -74,7 +85,7 @@ func (p *push) addRecord(resource uint64, fields, events []pair) {
 			p.newSets = append(p.newSets, newSet{id: id, count: count})
 		}
 		for i := range fields {
-			if fields[i].in && !hasLater(fields, i) {
+			if fields[i].in && !p.shadowed(fields, i) {
 				p.rows = append(p.rows, fields[i].row(resource, set, true, seen))
 			}
 		}
@@ -105,7 +116,7 @@ func (p *push) addOutside(resource, set uint64, pairs []pair, i int) {
 	id := mix64(mix64(resource^outsideSeed) ^ pr.hash)
 	write, ahead := p.plan(id)
 	// A sample is of the values of one day, so it is not written ahead.
-	if !write && (!ahead || over) || hasLater(pairs, i) {
+	if !write && (!ahead || over) || p.shadowed(pairs, i) {
 		return
 	}
 	switch {
@@ -122,19 +133,35 @@ func (p *push) addOutside(resource, set uint64, pairs []pair, i int) {
 	p.rows = append(p.rows, pr.row(resource, set, false, p.mark(id, ahead)))
 }
 
-// hasLater says whether the record has the field of pairs[i] one more time
-// after it. A map from the wire can have a name two times. The exporters of
-// the signals keep the last value, so the first value must have no row.
-func hasLater(pairs []pair, i int) bool {
+// shadowed says whether the record has the key of pairs[i] one more time
+// after it. The pairs of a record are marked one time, and only for a
+// record with a new row.
+func (p *push) shadowed(pairs []pair, i int) bool {
 	if pairs[i].repeats {
 		return false
 	}
-	for j := i + 1; j < len(pairs); j++ {
-		if pairs[j].key.ctx == pairs[i].key.ctx && pairs[j].key.name == pairs[i].key.name {
-			return true
+	if !p.deduped {
+		p.deduped = true
+		size := 1 << bits.Len(uint(2*len(p.pairs)))
+		if cap(p.keySeen) < size {
+			p.keySeen = make([]uint64, size)
+		}
+		seen := p.keySeen[:size]
+		clear(seen)
+		for i := len(p.pairs) - 1; i >= 0; i-- {
+			pr := &p.pairs[i]
+			if pr.repeats {
+				continue
+			}
+			at := pr.id % uint64(size)
+			for seen[at] != 0 && seen[at] != pr.id {
+				at = (at + 1) % uint64(size)
+			}
+			pr.shadowed = seen[at] == pr.id
+			seen[at] = pr.id
 		}
 	}
-	return false
+	return pairs[i].shadowed
 }
 
 func (pr *pair) row(resource, set uint64, inHash bool, seen int64) row {

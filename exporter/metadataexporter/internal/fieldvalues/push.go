@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 
 	"github.com/cespare/xxhash/v2"
+	"go.uber.org/zap"
 
 	"github.com/SigNoz/signoz-otel-collector/pkg/timebucketedset"
 	"github.com/SigNoz/signoz-otel-collector/utils/fingerprint"
@@ -75,9 +76,17 @@ type push struct {
 	written map[uint64]int64
 	// known holds ids with rows in the window, so that ids is asked for
 	// most of them one time in a push.
-	known   [1 << 12]uint64
-	newSets []newSet
-	samples []sample
+	known [1 << 12]uint64
+	// overflowed holds the sets that had no room in the count of their
+	// resource in this push, so that the next record of such a set does not
+	// ask for room again.
+	overflowed [1 << 8]uint64
+	newSets    []newSet
+	samples    []sample
+	// keySeen is the table of dedupe, and deduped says that the record of
+	// the walk has its shadowed pairs marked.
+	keySeen []uint64
+	deduped bool
 }
 
 var pushPool = sync.Pool{New: func() any { return &push{written: make(map[uint64]int64)} }}
@@ -92,7 +101,7 @@ func (p *push) release() {
 	clear(p.keys)
 	clear(p.rows[:cap(p.rows)])
 	clear(p.written)
-	*p = push{pairs: p.pairs[:0], keys: p.keys[:0], rows: p.rows[:0], written: p.written, newSets: p.newSets[:0], samples: p.samples[:0]}
+	*p = push{pairs: p.pairs[:0], keys: p.keys[:0], rows: p.rows[:0], written: p.written, newSets: p.newSets[:0], samples: p.samples[:0], keySeen: p.keySeen}
 	pushPool.Put(p)
 }
 
@@ -147,6 +156,9 @@ func (p *push) setValue(pr *pair, value uint64) {
 	pr.field = p.w.records.get(pr.id)
 	if pr.field == nil && !p.w.records.full.Load() {
 		pr.field = p.w.records.admit(pr.key, pr.id)
+		if p.w.records.full.Load() {
+			p.w.warn("the count of the fields with values is at its limit: a field that is new has its key only", zap.Int("fields", maxCountedRecordFields))
+		}
 	}
 }
 
