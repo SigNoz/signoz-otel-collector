@@ -3,6 +3,7 @@ package metadataexporter
 import (
 	"context"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -719,7 +720,9 @@ func (e *metadataExporter) PushTraces(ctx context.Context, td ptrace.Traces) err
 		return nil
 	}
 	if e.fieldKeys != nil {
-		e.fieldKeys.WriteTraces(ctx, td)
+		var fieldValues sync.WaitGroup
+		fieldValues.Go(func() { e.fieldKeys.WriteTraces(ctx, td) })
+		defer fieldValues.Wait()
 	}
 	stmt, err := e.conn.PrepareBatch(ctx, insertStmtQuery, driver.WithReleaseConnection())
 	if err != nil {
@@ -891,10 +894,15 @@ func (e *metadataExporter) PushLogs(ctx context.Context, ld plog.Logs) error {
 	if !e.cfg.Enabled {
 		return nil
 	}
-	if e.fieldKeys != nil {
-		e.fieldKeys.WriteLogs(ctx, ld)
-	}
 	g, gCtx := errgroup.WithContext(ctx)
+	if e.fieldKeys != nil {
+		// The context of the push: an error of another writer must not stop
+		// the insert of the resource values.
+		g.Go(func() error {
+			e.fieldKeys.WriteLogs(ctx, ld)
+			return nil
+		})
+	}
 	for _, proc := range e.logsMetadataWriters {
 		g.Go(func() error { return proc.Process(gCtx, ld) })
 	}

@@ -126,10 +126,11 @@ and the values of the fields.
   traces exporter leaves out a span attribute that is NaN. Both are keys here.
 - A field with values of two types has two keys.
 
-## Inserts
+## Inserts of keys
 
-A push only records the keys of its records in memory. It does not wait for
-ClickHouse, so the metadata never holds up the export of the data.
+A push only records the keys of its records in memory. For the keys it does
+not wait for ClickHouse, so the metadata never holds up the export of the
+data.
 
 A loop inserts the keys that wait every 15 seconds, sooner when 65,536 keys
 wait, and once more when the collector stops.
@@ -211,15 +212,21 @@ alone.
 - **An empty value and a value of more than 256 bytes have no row** and are
   not a part of the id. The attribute still has its key.
 - **The insert is on the path of a push**, async and with no wait for the
-  flush. A resource counts as written only when the insert call passes; after
-  a failed call, the next push of the resource writes it again. A flush that
-  fails on the server is not seen, and its resources have no rows until the
-  next day.
+  flush. It runs beside the other writes of the push and not before them. A
+  push has rows only for a resource that is new in the day, so most pushes
+  have no insert. A resource counts as written only when the insert call
+  passes; after a failed call, the next push of the resource writes it
+  again. A flush that fails on the server is not seen, and its resources
+  have no rows until the next day.
 - **The times of a row are the time of the collector** at the push, as for a
   key.
 - **The memory is bounded.** The set holds about 2 million resources for a
-  day in 32 MiB. Past that, it drops its oldest ids, and such a resource is
-  written again at its next push.
+  day in 32 MiB, and it keeps the day before until the next day starts, so a
+  signal uses at most 64 MiB. Past 32 MiB for a day, the set drops its oldest
+  ids, and such a resource is written again at its next push.
+- **The set has its own metrics** (`otelcol.timebucketedset.*`, with the
+  exporter and the signal): the ids in memory, the memory in use and its
+  limit, the buckets and their evictions, and the answers of the lookups.
 - **Not in the writer yet:** a limit for a resource attribute with too many
   values. An attribute with a new value in each record, such as a request
   id, makes each record a new resource. Do not enable the writer on such
