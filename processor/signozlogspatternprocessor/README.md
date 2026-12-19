@@ -15,7 +15,7 @@ Mines each log's `body_v2.message` (the body, or its `message` key when the body
 
 ```yaml
 connectors:
-  signozforward/patterns: {}   # SigNoz/signoz-otel-collector#1046; exporter defaults: sending_queue, timeout, retry_on_failure
+  signozforward/patterns: {}   # exporter defaults: sending_queue, timeout, retry_on_failure
 processors:
   signozidgenerator: {}
   signozlogspatternprocessor:
