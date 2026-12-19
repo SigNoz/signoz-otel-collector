@@ -2,7 +2,11 @@ package fingerprint
 
 import (
 	"fmt"
+	"slices"
 	"sort"
+	"strings"
+
+	"go.opentelemetry.io/collector/pdata/pcommon"
 )
 
 const (
@@ -48,5 +52,44 @@ func FingerprintHash(attribs map[string]any) uint64 {
 		sum = hashAdd(sum, fmt.Sprintf("%v", attribs[k]))
 		sum = hashAddByte(sum, separatorByte)
 	}
+	return sum
+}
+
+// MapHasher gives FingerprintHash(attrs.AsRaw()) for a pcommon.Map without
+// the copy of the map. It keeps a buffer between calls, so one MapHasher
+// must not be used by two goroutines at the same time.
+type MapHasher struct {
+	attrs []mapAttr
+}
+
+type mapAttr struct {
+	name  string
+	value pcommon.Value
+}
+
+func (h *MapHasher) Hash(attrs pcommon.Map) uint64 {
+	h.attrs = h.attrs[:0]
+	attrs.Range(func(k string, v pcommon.Value) bool {
+		h.attrs = append(h.attrs, mapAttr{name: k, value: v})
+		return true
+	})
+	slices.SortStableFunc(h.attrs, func(a, b mapAttr) int { return strings.Compare(a.name, b.name) })
+
+	sum := offset64
+	for i, a := range h.attrs {
+		// AsRaw keeps the last value of a name that the map has two times.
+		if i+1 < len(h.attrs) && h.attrs[i+1].name == a.name {
+			continue
+		}
+		sum = hashAdd(sum, a.name)
+		sum = hashAddByte(sum, separatorByte)
+		if a.value.Type() == pcommon.ValueTypeStr {
+			sum = hashAdd(sum, a.value.Str())
+		} else {
+			sum = hashAdd(sum, fmt.Sprintf("%v", a.value.AsRaw()))
+		}
+		sum = hashAddByte(sum, separatorByte)
+	}
+	clear(h.attrs)
 	return sum
 }

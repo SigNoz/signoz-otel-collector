@@ -5,10 +5,10 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/cespare/xxhash/v2"
 	"go.opentelemetry.io/collector/pdata/pcommon"
 
 	"github.com/SigNoz/signoz-otel-collector/pkg/timebucketedset"
+	"github.com/SigNoz/signoz-otel-collector/utils/fingerprint"
 	"github.com/SigNoz/signoz-otel-collector/utils/flatten"
 )
 
@@ -30,8 +30,6 @@ const (
 type pair struct {
 	name  string
 	value string
-	// hash identifies the pair: the field and the value.
-	hash uint64
 }
 
 // row is one row of field_values_sets: a pair of the resource with the id
@@ -57,11 +55,7 @@ func appendResourcePairs(dst []pair, attrs pcommon.Map, flattenMaps bool) []pair
 		if value == "" || len(value) > maxValueBytes {
 			return
 		}
-		field := mix64(xxhash.Sum64String(name) ^ uint64(contextResource)*0x9e3779b97f4a7c15)
-		// The data type is a part of the hash of a value, so that a string
-		// and a number with the same text are two values.
-		valueHash := mix64(xxhash.Sum64String(value) ^ uint64(typeString)<<56)
-		dst = append(dst, pair{name: name, value: value, hash: mix64(field ^ valueHash*0xff51afd7ed558ccd)})
+		dst = append(dst, pair{name: name, value: value})
 	}
 	attrs.Range(func(k string, v pcommon.Value) bool {
 		if flattenMaps && v.Type() == pcommon.ValueTypeMap {
@@ -76,16 +70,6 @@ func appendResourcePairs(dst []pair, attrs pcommon.Map, flattenMaps bool) []pair
 	return dst
 }
 
-// resourceHash identifies a resource by its pairs. It adds the pair hashes,
-// so the order of the attributes does not change the id.
-func resourceHash(pairs []pair) uint64 {
-	var sum uint64
-	for i := range pairs {
-		sum += pairs[i].hash
-	}
-	return mix64(sum ^ uint64(len(pairs)))
-}
-
 // resourceRows collects the rows of the resources of one push that have no
 // rows in the window yet, or that are due to be written ahead for the next
 // window.
@@ -94,20 +78,21 @@ type resourceRows struct {
 	// window is the start of the window and now the time of the push, both
 	// in Unix milliseconds.
 	window, now int64
+	hasher      fingerprint.MapHasher
 	pairs       []pair
 	rows        []row
-	// written holds the ids of the resources with rows in this push, with
-	// the start of the window of the rows. They are marked in the set only
-	// after the insert passed.
+	// written holds the ids of the resources that are new in this push,
+	// with the start of the window of their rows. They are marked in the set
+	// only after the insert passed.
 	written map[uint64]int64
 }
 
+// add looks the resource up and collects its rows when it is new. The id of
+// a resource is the hash in the resource fingerprint that the logs and
+// traces exporters store: the hash of all its attributes, also of those
+// with no row here.
 func (r *resourceRows) add(attrs pcommon.Map, flattenMaps bool) {
-	r.pairs = appendResourcePairs(r.pairs[:0], attrs, flattenMaps)
-	if len(r.pairs) == 0 {
-		return
-	}
-	hash := resourceHash(r.pairs)
+	hash := r.hasher.Hash(attrs)
 	if _, ok := r.written[hash]; ok {
 		return
 	}
@@ -128,6 +113,7 @@ func (r *resourceRows) add(attrs pcommon.Map, flattenMaps bool) {
 		r.written = make(map[uint64]int64)
 	}
 	r.written[hash] = window
+	r.pairs = appendResourcePairs(r.pairs[:0], attrs, flattenMaps)
 	for _, p := range r.pairs {
 		r.rows = append(r.rows, row{p: p, resourceHash: hash, seen: seen})
 	}

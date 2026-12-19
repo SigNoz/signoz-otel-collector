@@ -2,6 +2,7 @@ package fieldvalues
 
 import (
 	"context"
+	"fmt"
 	"sort"
 	"strings"
 	"testing"
@@ -9,9 +10,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.opentelemetry.io/collector/pdata/pcommon"
 	"go.opentelemetry.io/collector/pdata/ptrace"
 	"go.opentelemetry.io/collector/pipeline"
+
+	"github.com/SigNoz/signoz-otel-collector/utils/fingerprint"
 )
 
 // takeRows returns the rows written since the last call, as sorted lines of
@@ -57,22 +59,30 @@ func TestResourceIsWrittenOneTimeInAWindow(t *testing.T) {
 	assert.Equal(t, want, rows, "a new day writes the resource again")
 }
 
-func TestResourceIDIsTheSetOfItsPairs(t *testing.T) {
-	id := func(attrs map[string]any) uint64 {
-		m := pcommon.NewMap()
-		require.NoError(t, m.FromRaw(attrs))
-		return resourceHash(appendResourcePairs(nil, m, false))
+// The id of a resource is the hash in the fingerprint that the logs and
+// traces exporters store for it, so a row of this table and a row of a
+// resource table of a signal have the same number for the same resource.
+func TestResourceIDIsTheHashOfTheResourceFingerprint(t *testing.T) {
+	e, w := newTestWriter(t, Settings{Signal: pipeline.SignalTraces})
+	resource := map[string]any{
+		"service.name":         "checkout",
+		"k8s.pod.name":         "checkout-7f9c",
+		"process.pid":          int64(4242),
+		"deployment":           map[string]any{"tier": "canary"},
+		"empty":                "",
+		"process.command_line": strings.Repeat("x", maxValueBytes+1),
 	}
-	checkout := id(map[string]any{"service.name": "checkout", "k8s.pod.name": "checkout-7f9c"})
+	td := ptrace.NewTraces()
+	rs := td.ResourceSpans().AppendEmpty()
+	require.NoError(t, rs.Resource().Attributes().FromRaw(resource))
+	rs.ScopeSpans().AppendEmpty().Spans().AppendEmpty()
+	e.WriteTraces(context.Background(), td)
 
-	// This id is in the rows of the table, and each collector of a tenant
-	// must give the same id to a resource.
-	assert.Equal(t, uint64(0x356bc6d2c5f3961b), checkout)
-	assert.Equal(t, checkout, id(map[string]any{"k8s.pod.name": "checkout-7f9c", "service.name": "checkout"}), "the order of the attributes does not change the id")
-	assert.NotEqual(t, checkout, id(map[string]any{"service.name": "checkout", "k8s.pod.name": "checkout-2b4d"}))
-	assert.NotEqual(t, checkout, id(map[string]any{"service.name": "checkout-7f9c", "k8s.pod.name": "checkout"}), "a value belongs to its field")
-	assert.Equal(t, checkout, id(map[string]any{"service.name": "checkout", "k8s.pod.name": "checkout-7f9c", "empty": "", "process.command_line": strings.Repeat("x", maxValueBytes+1)}),
-		"an empty value and a value that is too long have no row, so they are not a part of the id")
+	rows, resources := w.takeRows()
+	assert.Equal(t, []string{"deployment.tier=canary", "k8s.pod.name=checkout-7f9c", "process.pid=4242", "service.name=checkout"}, rows)
+	want := fingerprint.FingerprintHash(rs.Resource().Attributes().AsRaw())
+	assert.Equal(t, map[uint64]struct{}{want: {}}, resources, "the id has all attributes, also those with no row")
+	assert.Contains(t, fingerprint.CalculateFingerprint(rs.Resource().Attributes().AsRaw(), fingerprint.ResourceHierarchy()), fmt.Sprintf(";hash=%d", want))
 }
 
 func TestResourcesOfOnePushAreWrittenOneTime(t *testing.T) {
@@ -154,14 +164,12 @@ func TestResourceWithNoValueHasNoRows(t *testing.T) {
 	ld := logsOf(t, map[string]any{}, nil)
 	logsOf(t, map[string]any{"empty": "", "process.command_line": strings.Repeat("x", maxValueBytes+1)}, nil).ResourceLogs().MoveAndAppendTo(ld.ResourceLogs())
 
+	e.WriteLogs(context.Background(), ld)
+	assert.Equal(t, 0, w.valueInserts, "no row, so no insert")
+
 	resources := e.newResourceRows()
 	for i := 0; i < ld.ResourceLogs().Len(); i++ {
 		resources.add(ld.ResourceLogs().At(i).Resource().Attributes(), false)
 	}
-	assert.Empty(t, resources.rows)
-	assert.Empty(t, resources.written, "a resource with no row is not looked up in the set, and is not marked in it")
-
-	e.WriteLogs(context.Background(), ld)
-	rows, _ := w.takeRows()
-	assert.Empty(t, rows)
+	assert.Empty(t, resources.written, "the resources count as written, so the next push does not collect them again")
 }

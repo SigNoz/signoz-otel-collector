@@ -158,8 +158,8 @@ A pod `checkout-7f9c` of the service `checkout` has two rows:
 
 | `field_context` | `field_name` | `string_value` | `resource_hash` |
 |---|---|---|---|
-| `resource` | `service.name` | `checkout` | 3849388915084727835 |
-| `resource` | `k8s.pod.name` | `checkout-7f9c` | 3849388915084727835 |
+| `resource` | `service.name` | `checkout` | 10741616911208802865 |
+| `resource` | `k8s.pod.name` | `checkout-7f9c` | 10741616911208802865 |
 
 The rows answer two reads. The values of a resource field:
 
@@ -210,14 +210,19 @@ alone.
   its own moment in that hour, so the collectors do not write all resources
   in the first push after 00:00. A resource that stops in that hour is in the
   reads of the next day.
-- **The id is the set of the pairs.** The order of the attributes does not
-  change it. A resource with one more attribute, or with another value, is
-  another resource.
+- **The id is the hash in the resource fingerprint of the logs and traces
+  exporters.** Those exporters store the fingerprint of a resource as
+  `<labels>;hash=<number>` in the tables of the signal and in
+  `logs_v2_resource` and `traces_v3_resource`. `resource_hash` is that
+  number (`fingerprint.FingerprintHash`), so the rows of a resource here and
+  there have the same number. The hash has all attributes of the resource,
+  in any order. A resource with one more attribute, or with another value,
+  is another resource.
 - **The values are those that the exporter of the signal stores.** Both
   exporters store each resource attribute as a string. The traces exporter
   stores a map attribute as one attribute for each leaf.
-- **An empty value and a value of more than 256 bytes have no row** and are
-  not a part of the id. The attribute still has its key.
+- **An empty value and a value of more than 256 bytes have no row.** They
+  are a part of the id, and the attribute still has its key.
 - **The insert is on the path of a push, and the push waits for it.** The
   collector keeps no values in memory between pushes. A push has rows only
   for a resource that is new in the day, so most pushes have no insert. The

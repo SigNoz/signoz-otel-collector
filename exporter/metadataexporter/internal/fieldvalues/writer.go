@@ -216,17 +216,20 @@ func (w *Writer) newResourceRows() *resourceRows {
 
 // writeResources inserts the rows of the new resources and waits for the
 // server. A resource counts as written only when the insert passes: after a
-// failed insert, a later push writes it again.
+// failed insert, a later push writes it again. A new resource with no value
+// that can be stored has no rows, and counts as written.
 func (w *Writer) writeResources(ctx context.Context, r *resourceRows) {
-	if len(r.rows) == 0 || r.now < w.valuesRetryAt.Load() {
-		return
-	}
-	ctx, cancel := context.WithTimeout(ctx, keysFlushTimeout)
-	defer cancel()
-	if err := w.rows.writeValues(ctx, r.rows, time.UnixMilli(r.now)); err != nil {
-		w.valuesRetryAt.Store(r.now + keysFlushInterval.Milliseconds())
-		w.warn("failed to insert field values", zap.Int("rows", len(r.rows)), zap.Error(err))
-		return
+	if len(r.rows) > 0 {
+		if r.now < w.valuesRetryAt.Load() {
+			return
+		}
+		ctx, cancel := context.WithTimeout(ctx, keysFlushTimeout)
+		defer cancel()
+		if err := w.rows.writeValues(ctx, r.rows, time.UnixMilli(r.now)); err != nil {
+			w.valuesRetryAt.Store(r.now + keysFlushInterval.Milliseconds())
+			w.warn("failed to insert field values", zap.Int("rows", len(r.rows)), zap.Error(err))
+			return
+		}
 	}
 	w.resources.Apply(func(yield func([]byte, int64) bool) {
 		var id [8]byte
