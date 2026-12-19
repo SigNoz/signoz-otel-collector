@@ -1,4 +1,8 @@
 type: signozclickhouseaudit
+
+sending_queue:
+  support: default
+
 display_name: SigNoz ClickHouse Audit Exporter
 github_project: SigNoz/signoz-otel-collector
 
@@ -18,8 +22,7 @@ telemetry:
   metrics:
     signozclickhouseaudit.write.duration:
       enabled: true
-      stability:
-        level: alpha
+      stability: alpha
       prefix: otelcol.
       description: Time taken to send one batch to ClickHouse.
       unit: s

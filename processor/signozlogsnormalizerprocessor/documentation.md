@@ -8,7 +8,7 @@ The following telemetry is emitted by this component.
 
 ### otelcol.signozlogsnormalizer.field.inferences
 
-Top level fields inferred, by target, the field read and where it was found. [Alpha]
+Top level fields inferred, by target, the field read and where it was found.
 
 | Unit | Metric Type | Value Type | Monotonic | Stability |
 | ---- | ----------- | ---------- | --------- | --------- |
@@ -16,15 +16,15 @@ Top level fields inferred, by target, the field read and where it was found. [Al
 
 #### Attributes
 
-| Name | Description | Values |
-| ---- | ----------- | ------ |
-| target | Top level log record field inferred. | Str: ``severity_number``, ``severity_text``, ``trace_id``, ``span_id``, ``scope_name``, ``scope_version`` |
-| field | Configured field name a message was promoted from or a value was inferred from; for a derived value, the target it was derived from. | Any Str |
-| source | Where the value was found. derived is a severity half filled from the other half. | Str: ``body``, ``attributes``, ``derived`` |
+| Name | Description | Values | Semantic Convention |
+| ---- | ----------- | ------ | ------------------- |
+| target | Top level log record field inferred. | Str: ``severity_number``, ``severity_text``, ``trace_id``, ``span_id``, ``scope_name``, ``scope_version`` | - |
+| field | Configured field name a message was promoted from or a value was inferred from; for a derived value, the target it was derived from. | Any Str | - |
+| source | Where the value was found. derived is a severity half filled from the other half. | Str: ``body``, ``attributes``, ``derived`` | - |
 
 ### otelcol.signozlogsnormalizer.message.flattenings
 
-Object messages lifted to the top level of the body. [Alpha]
+Object messages lifted to the top level of the body.
 
 | Unit | Metric Type | Value Type | Monotonic | Stability |
 | ---- | ----------- | ---------- | --------- | --------- |
@@ -32,7 +32,7 @@ Object messages lifted to the top level of the body. [Alpha]
 
 ### otelcol.signozlogsnormalizer.message.nested_promotions
 
-Flattened messages whose own message field became the message. [Alpha]
+Flattened messages whose own message field became the message.
 
 | Unit | Metric Type | Value Type | Monotonic | Stability |
 | ---- | ----------- | ---------- | --------- | --------- |
@@ -40,7 +40,7 @@ Flattened messages whose own message field became the message. [Alpha]
 
 ### otelcol.signozlogsnormalizer.message.promotions
 
-Messages promoted from a configured message field, by field. [Alpha]
+Messages promoted from a configured message field, by field.
 
 | Unit | Metric Type | Value Type | Monotonic | Stability |
 | ---- | ----------- | ---------- | --------- | --------- |
@@ -48,13 +48,13 @@ Messages promoted from a configured message field, by field. [Alpha]
 
 #### Attributes
 
-| Name | Description | Values |
-| ---- | ----------- | ------ |
-| field | Configured field name a message was promoted from or a value was inferred from; for a derived value, the target it was derived from. | Any Str |
+| Name | Description | Values | Semantic Convention |
+| ---- | ----------- | ------ | ------------------- |
+| field | Configured field name a message was promoted from or a value was inferred from; for a derived value, the target it was derived from. | Any Str | - |
 
 ### otelcol.signozlogsnormalizer.message.stringifications
 
-Messages neither text nor an object, stringified on storage by the typed body_v2.message path. [Alpha]
+Messages neither text nor an object, stringified on storage by the typed body_v2.message path.
 
 | Unit | Metric Type | Value Type | Monotonic | Stability |
 | ---- | ----------- | ---------- | --------- | --------- |
@@ -62,7 +62,7 @@ Messages neither text nor an object, stringified on storage by the typed body_v2
 
 ### otelcol.signozlogsnormalizer.records
 
-Log records normalized, by body type. [Alpha]
+Log records normalized, by body type.
 
 | Unit | Metric Type | Value Type | Monotonic | Stability |
 | ---- | ----------- | ---------- | --------- | --------- |
@@ -70,6 +70,6 @@ Log records normalized, by body type. [Alpha]
 
 #### Attributes
 
-| Name | Description | Values |
-| ---- | ----------- | ------ |
-| body | Body type as received. json is a text body parsed as a JSON object. | Str: ``json``, ``text``, ``map``, ``other`` |
+| Name | Description | Values | Semantic Convention |
+| ---- | ----------- | ------ | ------------------- |
+| body | Body type as received. json is a text body parsed as a JSON object. | Str: ``json``, ``text``, ``map``, ``other`` | - |
