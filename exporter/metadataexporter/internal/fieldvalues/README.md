@@ -1,8 +1,12 @@
-# Field keys
+# Field keys and field values
 
 This package writes the field keys of logs and traces to
 `signoz_metadata.field_keys_v2`. A field key is a field that a user can filter
 or group by: its field context, its name and its data type.
+
+It also writes the values of the resource fields of logs and traces to
+`signoz_metadata.field_values_sets`: see "Resource values" below. The values
+of the other fields are not written yet.
 
 The key list of a signal must be complete. A reader must be able to list every
 field that the stored data has, with the name and the data type under which
@@ -64,8 +68,8 @@ exporters:
       async_insert_busy_timeout: 1s
 ```
 
-The section is named `field_values` because the same writer will also write
-the values of the fields.
+The section is named `field_values` because the same writer writes the keys
+and the values of the fields.
 
 ## Keys
 
@@ -142,3 +146,81 @@ wait, and once more when the collector stops.
 - **The last flush at the stop of the collector has 5 seconds.**
 - **A key is identified by a 64-bit hash** of its field context, name and
   data type. Two keys with the same hash would be written as one.
+
+## Resource values
+
+A resource is one set of resource attributes, such as one pod. The writer
+gives it an id, the `resource_hash`, and writes one row for each of its
+attributes to `signoz_metadata.field_values_sets` (migration 1004).
+
+A pod `checkout-7f9c` of the service `checkout` has two rows:
+
+| `field_context` | `field_name` | `string_value` | `resource_hash` |
+|---|---|---|---|
+| `resource` | `service.name` | `checkout` | 3849388915084727835 |
+| `resource` | `k8s.pod.name` | `checkout-7f9c` | 3849388915084727835 |
+
+The rows answer two reads. The values of a resource field:
+
+```sql
+SELECT string_value
+FROM signoz_metadata.distributed_field_values_sets
+WHERE signal = 'logs' AND source = '' AND metric_name = ''
+  AND field_name = 'k8s.pod.name' AND field_context = 'resource'
+  AND toDate(last_seen, 'UTC') >= toDate(toDateTime({start}, 'UTC'), 'UTC')
+GROUP BY string_value
+```
+
+The values of a resource field for a filter on another resource field. The
+filter gives the ids of the resources that match, and the read keeps the rows
+of the target field with those ids:
+
+```sql
+SELECT string_value
+FROM signoz_metadata.distributed_field_values_sets
+WHERE signal = 'logs' AND source = '' AND metric_name = ''
+  AND field_name = 'k8s.pod.name' AND field_context = 'resource'
+  AND toDate(last_seen, 'UTC') >= toDate(toDateTime({start}, 'UTC'), 'UTC')
+  AND resource_hash IN
+  (
+      SELECT resource_hash
+      FROM signoz_metadata.distributed_field_values_sets
+      WHERE signal = 'logs' AND source = '' AND metric_name = ''
+        AND field_name = 'service.name' AND field_context = 'resource'
+        AND string_value = 'checkout'
+        AND toDate(last_seen, 'UTC') >= toDate(toDateTime({start}, 'UTC'), 'UTC')
+  )
+GROUP BY string_value
+SETTINGS distributed_product_mode = 'local'
+```
+
+All rows of a resource are on one shard, so the subquery runs on each shard
+alone.
+
+- **A resource is written one time in a UTC day.** A set outside the Go heap
+  holds the ids of the resources that have rows in the day. A record of a
+  known resource costs the hashes of its resource attributes and one lookup.
+  A read must compare the day of `last_seen`, and not `last_seen` itself: a
+  resource that sends all day has the time of its first push of the day.
+- **The id is the set of the pairs.** The order of the attributes does not
+  change it. A resource with one more attribute, or with another value, is
+  another resource.
+- **The values are those that the exporter of the signal stores.** Both
+  exporters store each resource attribute as a string. The traces exporter
+  stores a map attribute as one attribute for each leaf.
+- **An empty value and a value of more than 256 bytes have no row** and are
+  not a part of the id. The attribute still has its key.
+- **The insert is on the path of a push**, async and with no wait for the
+  flush. A resource counts as written only when the insert call passes; after
+  a failed call, the next push of the resource writes it again. A flush that
+  fails on the server is not seen, and its resources have no rows until the
+  next day.
+- **The times of a row are the time of the collector** at the push, as for a
+  key.
+- **The memory is bounded.** The set holds about 2 million resources for a
+  day in 32 MiB. Past that, it drops its oldest ids, and such a resource is
+  written again at its next push.
+- **Not in the writer yet:** a limit for a resource attribute with too many
+  values. An attribute with a new value in each record, such as a request
+  id, makes each record a new resource. Do not enable the writer on such
+  data until the limits are in.

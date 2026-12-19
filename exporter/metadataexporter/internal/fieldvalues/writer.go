@@ -1,18 +1,24 @@
 // Package fieldvalues writes the field keys of the metadata exporter to
-// signoz_metadata.field_keys_v2.
+// signoz_metadata.field_keys_v2, and the values of the resource fields to
+// signoz_metadata.field_values_sets.
 package fieldvalues
 
 import (
 	"context"
+	"encoding/binary"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
+	"go.opentelemetry.io/collector/component"
 	"go.opentelemetry.io/collector/pdata/plog"
 	"go.opentelemetry.io/collector/pdata/ptrace"
 	"go.opentelemetry.io/collector/pipeline"
+	"go.opentelemetry.io/otel/attribute"
 	"go.uber.org/zap"
+
+	"github.com/SigNoz/signoz-otel-collector/pkg/timebucketedset"
 )
 
 const (
@@ -30,6 +36,10 @@ type Settings struct {
 	Signal pipeline.Signal
 	Conn   driver.Conn
 	Logger *zap.Logger
+	// Telemetry and ExporterID are for the metrics of the set that holds the
+	// resources of the window.
+	Telemetry  component.TelemetrySettings
+	ExporterID string
 	// BodyJSON enables the keys of JSON log bodies, or is nil.
 	BodyJSON *BodyJSONLimits
 }
@@ -44,6 +54,11 @@ type Writer struct {
 	mu   sync.Mutex
 	keys *fieldKeys
 
+	// resources holds the ids of the resources with rows in the window. It
+	// keeps them outside the Go heap. When a bucket is full it drops its
+	// oldest ids, and such a resource is written again.
+	resources *timebucketedset.Set
+
 	keysNow  chan struct{}
 	stop     chan struct{}
 	stopOnce sync.Once
@@ -57,21 +72,30 @@ type Writer struct {
 	lastWarn atomic.Int64
 }
 
-func New(cfg Config, set Settings) *Writer {
+func New(cfg Config, set Settings) (*Writer, error) {
 	return newWriter(set, &clickhouseWriter{conn: set.Conn, signal: set.Signal.String(), asyncTimeout: cfg.AsyncInsertBusyTimeout})
 }
 
-func newWriter(set Settings, rows rowWriter) *Writer {
-	return &Writer{
-		signal:   set.Signal,
-		logger:   set.Logger,
-		rows:     rows,
-		bodyJSON: set.BodyJSON,
-		now:      time.Now,
-		keys:     newFieldKeys(),
-		keysNow:  make(chan struct{}, 1),
-		stop:     make(chan struct{}),
+func newWriter(set Settings, rows rowWriter) (*Writer, error) {
+	// Two buckets: the window, and the next window around a day change. A
+	// bucket of the smallest size holds about 2 million resources.
+	resources, err := timebucketedset.New(valuesWindow, timebucketedset.Config{MaxBuckets: 2, MaxBucketSize: 32 << 20}, set.Telemetry,
+		attribute.String("exporter", set.ExporterID),
+		attribute.String("signal", set.Signal.String()))
+	if err != nil {
+		return nil, err
 	}
+	return &Writer{
+		signal:    set.Signal,
+		logger:    set.Logger,
+		rows:      rows,
+		bodyJSON:  set.BodyJSON,
+		now:       time.Now,
+		keys:      newFieldKeys(),
+		resources: resources,
+		keysNow:   make(chan struct{}, 1),
+		stop:      make(chan struct{}),
+	}, nil
 }
 
 func (w *Writer) Start() {
@@ -90,6 +114,7 @@ func (w *Writer) Shutdown() {
 		}
 	})
 	w.wg.Wait()
+	w.resources.Shutdown()
 }
 
 // keysLoop inserts the keys that wait: at each interval, when many wait, and
@@ -144,22 +169,65 @@ func utcDay(t time.Time) uint64 {
 	return uint64(t.Unix() / 86400)
 }
 
-// WriteLogs records the keys of the logs. It does not wait for the insert,
-// so the metadata never holds up the export of the data.
-func (w *Writer) WriteLogs(ld plog.Logs) {
+// WriteLogs records the keys of the logs and writes the resources that are
+// new in the window. It does not wait for the insert of the keys, and a
+// failed insert is not an error, so the metadata never holds up the export
+// of the data.
+func (w *Writer) WriteLogs(ctx context.Context, ld plog.Logs) {
 	keys := keysPool.Get().(*[]fieldKey)
 	defer putKeys(keys)
 	*keys = appendLogKeys(*keys, ld, w.bodyJSON)
 	w.see(*keys)
+
+	resources := w.newResourceRows()
+	rls := ld.ResourceLogs()
+	for i := 0; i < rls.Len(); i++ {
+		resources.add(rls.At(i).Resource().Attributes(), false)
+	}
+	w.writeResources(ctx, resources)
 }
 
-// WriteTraces records the keys of the traces. It does not wait for the
-// insert.
-func (w *Writer) WriteTraces(td ptrace.Traces) {
+// WriteTraces records the keys of the traces and writes the resources that
+// are new in the window, as WriteLogs does.
+func (w *Writer) WriteTraces(ctx context.Context, td ptrace.Traces) {
 	keys := keysPool.Get().(*[]fieldKey)
 	defer putKeys(keys)
 	*keys = appendTraceKeys(*keys, td)
 	w.see(*keys)
+
+	resources := w.newResourceRows()
+	rss := td.ResourceSpans()
+	for i := 0; i < rss.Len(); i++ {
+		resources.add(rss.At(i).Resource().Attributes(), true)
+	}
+	w.writeResources(ctx, resources)
+}
+
+func (w *Writer) newResourceRows() *resourceRows {
+	now := w.now().UnixMilli()
+	return &resourceRows{set: w.resources, window: w.resources.BucketStart(now), now: now}
+}
+
+// writeResources inserts the rows of the new resources. A resource counts as
+// written only when the insert passes: after a failed insert, its next push
+// writes it again.
+func (w *Writer) writeResources(ctx context.Context, r *resourceRows) {
+	if len(r.rows) == 0 {
+		return
+	}
+	if err := w.rows.writeValues(ctx, r.rows, time.UnixMilli(r.now)); err != nil {
+		w.warn("failed to insert field values", zap.Int("rows", len(r.rows)), zap.Error(err))
+		return
+	}
+	w.resources.Apply(func(yield func([]byte, int64) bool) {
+		var id [8]byte
+		for hash := range r.written {
+			binary.LittleEndian.PutUint64(id[:], hash)
+			if !yield(id[:], r.window) {
+				return
+			}
+		}
+	})
 }
 
 func (w *Writer) see(keys []fieldKey) {

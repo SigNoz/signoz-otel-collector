@@ -10,9 +10,14 @@ import (
 
 const keysInsertQuery = "INSERT INTO signoz_metadata.distributed_field_keys_v2 (signal, field_context, field_name, field_data_type, last_seen)"
 
+// A resource row has no metric name, no number and no set, which are the
+// defaults of the table.
+const valuesInsertQuery = "INSERT INTO signoz_metadata.distributed_field_values_sets (signal, field_context, field_name, field_data_type, string_value, resource_hash, in_hash, first_seen, last_seen, inserted_at)"
+
 type rowWriter interface {
 	// writeKeys returns only after the server has the keys, or with an error.
 	writeKeys(ctx context.Context, keys []fieldKey, seen time.Time) error
+	writeValues(ctx context.Context, rows []row, seen time.Time) error
 }
 
 type clickhouseWriter struct {
@@ -23,20 +28,28 @@ type clickhouseWriter struct {
 	asyncTimeout time.Duration
 }
 
-// writeKeys inserts the keys and waits for the distributed table and for the
-// flush of the async insert, so that a nil error means the keys are in the
-// table of a shard. The adaptive timeout of ClickHouse 24.3 and later would
+// asyncSettings gives the settings of an async insert, or no setting when
+// asyncTimeout is 0. The adaptive timeout of ClickHouse 24.3 and later would
 // flush sooner under a low load, so it is turned off where it exists.
-func (w *clickhouseWriter) writeKeys(ctx context.Context, keys []fieldKey, seen time.Time) error {
-	settings := clickhouse.Settings{"insert_distributed_sync": 1}
+func (w *clickhouseWriter) asyncSettings(wait int) clickhouse.Settings {
+	settings := clickhouse.Settings{}
 	if w.asyncTimeout > 0 {
 		settings["async_insert"] = 1
-		settings["wait_for_async_insert"] = 1
+		settings["wait_for_async_insert"] = wait
 		settings["async_insert_busy_timeout_ms"] = w.asyncTimeout.Milliseconds()
 		if v, err := w.conn.ServerVersion(); err == nil && (v.Version.Major > 24 || (v.Version.Major == 24 && v.Version.Minor >= 3)) {
 			settings["async_insert_use_adaptive_busy_timeout"] = 0
 		}
 	}
+	return settings
+}
+
+// writeKeys inserts the keys and waits for the distributed table and for the
+// flush of the async insert, so that a nil error means the keys are in the
+// table of a shard.
+func (w *clickhouseWriter) writeKeys(ctx context.Context, keys []fieldKey, seen time.Time) error {
+	settings := w.asyncSettings(1)
+	settings["insert_distributed_sync"] = 1
 	stmt, err := w.conn.PrepareBatch(clickhouse.Context(ctx, clickhouse.WithSettings(settings)), keysInsertQuery)
 	if err != nil {
 		return err
@@ -44,6 +57,24 @@ func (w *clickhouseWriter) writeKeys(ctx context.Context, keys []fieldKey, seen 
 	defer func() { _ = stmt.Close() }()
 	for _, k := range keys {
 		if err := stmt.Append(w.signal, k.ctx.String(), k.name, k.dataType.String(), seen); err != nil {
+			return err
+		}
+	}
+	return stmt.Send()
+}
+
+// writeValues inserts the rows and does not wait for the flush of the async
+// insert: the insert is on the path of a push, and the flush takes the busy
+// timeout. A failed flush is not seen, and its rows are written again in the
+// next window.
+func (w *clickhouseWriter) writeValues(ctx context.Context, rows []row, seen time.Time) error {
+	stmt, err := w.conn.PrepareBatch(clickhouse.Context(ctx, clickhouse.WithSettings(w.asyncSettings(0))), valuesInsertQuery)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = stmt.Close() }()
+	for _, r := range rows {
+		if err := stmt.Append(w.signal, contextResource.String(), r.p.name, typeString.String(), r.p.value, r.resourceHash, true, seen, seen, seen); err != nil {
 			return err
 		}
 	}

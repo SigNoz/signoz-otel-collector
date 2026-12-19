@@ -46,8 +46,8 @@ type metadataExporter struct {
 	conn     driver.Conn
 	keyCache kash.KeyCache
 
-	// fieldKeys writes the field keys of logs and traces. It is nil unless
-	// field_values.enabled is set.
+	// fieldKeys writes the field keys and the resource values of logs and
+	// traces. It is nil unless field_values.enabled is set.
 	fieldKeys *fieldvalues.Writer
 
 	tracesTracker  *ValueTracker
@@ -239,7 +239,7 @@ func newMetadataExporter(ctx context.Context, cfg Config, set exporter.Settings,
 	}
 
 	if cfg.Enabled && cfg.FieldValues.Enabled && signal != pipeline.SignalMetrics {
-		settings := fieldvalues.Settings{Signal: signal, Conn: conn, Logger: set.Logger}
+		settings := fieldvalues.Settings{Signal: signal, Conn: conn, Logger: set.Logger, Telemetry: set.TelemetrySettings, ExporterID: set.ID.String()}
 		// Body keys follow the JSON config, so they are written only where
 		// the JSON writer runs.
 		if signal == pipeline.SignalLogs && cfg.JSON.Enabled {
@@ -249,7 +249,11 @@ func newMetadataExporter(ctx context.Context, cfg Config, set exporter.Settings,
 				MaxKeysAtLevel:          *cfg.JSON.MaxKeysAtLevel,
 			}
 		}
-		e.fieldKeys = fieldvalues.New(cfg.FieldValues, settings)
+		fieldKeys, err := fieldvalues.New(cfg.FieldValues, settings)
+		if err != nil {
+			return nil, errors.Wrap(err, "failed to create field values writer")
+		}
+		e.fieldKeys = fieldKeys
 	}
 
 	return e, nil
@@ -715,7 +719,7 @@ func (e *metadataExporter) PushTraces(ctx context.Context, td ptrace.Traces) err
 		return nil
 	}
 	if e.fieldKeys != nil {
-		e.fieldKeys.WriteTraces(td)
+		e.fieldKeys.WriteTraces(ctx, td)
 	}
 	stmt, err := e.conn.PrepareBatch(ctx, insertStmtQuery, driver.WithReleaseConnection())
 	if err != nil {
@@ -888,7 +892,7 @@ func (e *metadataExporter) PushLogs(ctx context.Context, ld plog.Logs) error {
 		return nil
 	}
 	if e.fieldKeys != nil {
-		e.fieldKeys.WriteLogs(ld)
+		e.fieldKeys.WriteLogs(ctx, ld)
 	}
 	g, gCtx := errgroup.WithContext(ctx)
 	for _, proc := range e.logsMetadataWriters {
