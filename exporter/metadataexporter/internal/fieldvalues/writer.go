@@ -118,7 +118,10 @@ type Writer struct {
 	keysNow    chan struct{}
 	stop       chan struct{}
 	stopOnce   sync.Once
-	wg         sync.WaitGroup
+	// cancelFlush stops a flush of the loop that waits for the server, so
+	// that the last flush is not late.
+	cancelFlush context.CancelFunc
+	wg          sync.WaitGroup
 
 	// lastWarn limits the warnings of failed inserts to one per warnInterval,
 	// so a missing table cannot flood the log. Telemetry counts every failure.
@@ -126,11 +129,11 @@ type Writer struct {
 }
 
 func New(cfg Config, set Settings) (*Writer, error) {
-	tel, err := newTelemetry(set.Telemetry, set.Signal.String(), cfg.Source)
+	tel, err := newTelemetry(set.Telemetry, set.Signal.String())
 	if err != nil {
 		return nil, err
 	}
-	rows := &clickhouseWriter{conn: set.Conn, signal: set.Signal.String(), source: cfg.Source, asyncTimeout: cfg.AsyncInsertBusyTimeout}
+	rows := &clickhouseWriter{conn: set.Conn, signal: set.Signal.String(), asyncTimeout: cfg.AsyncInsertBusyTimeout}
 	w := newWriter(cfg, set, rows, tel)
 	recordLimit := cfg.Limits.MaxRecordFieldValues
 	if set.Signal == pipeline.SignalMetrics {
@@ -139,7 +142,6 @@ func New(cfg Config, set Settings) (*Writer, error) {
 	w.classifier = &classifier{
 		conn:          set.Conn,
 		signal:        set.Signal.String(),
-		source:        cfg.Source,
 		lookbackDays:  cfg.Classification.LookbackDays,
 		recordLimit:   recordLimit,
 		topLevelLimit: cfg.Limits.MaxTopLevelFieldValues,
@@ -238,8 +240,7 @@ func (w *Writer) allocate() error {
 	}
 	cache, err := newKeyCache(w.cfg.Cache.Window, set, w.cfg.Cache.ReserveShare, w.telemetry,
 		attribute.String("exporter", w.exporterID),
-		attribute.String("signal", w.signal.String()),
-		attribute.String("source", w.cfg.Source))
+		attribute.String("signal", w.signal.String()))
 	if err != nil {
 		return err
 	}
@@ -260,7 +261,6 @@ func (w *Writer) allocate() error {
 	w.tel.trackerCapacity.Store(int64(w.state.budget.limit))
 	w.logger.Info("field values memory",
 		zap.String("signal", w.signal.String()),
-		zap.String("source", w.cfg.Source),
 		zap.String("shared", string(w.cfg.Cache.Provider)),
 		zap.Uint64("bytes", keyCacheBytes+total-cacheMemory),
 		zap.Uint64("shared_key_cache_bytes", poolMemory))
@@ -272,8 +272,10 @@ func (w *Writer) allocate() error {
 // each such field makes new sets up to its limit on each start of a
 // collector.
 func (w *Writer) Start() {
+	ctx, cancel := context.WithCancel(context.Background())
+	w.cancelFlush = cancel
 	w.wg.Add(1)
-	go w.keysLoop()
+	go w.keysLoop(ctx)
 	if w.classifier == nil {
 		return
 	}
@@ -285,29 +287,25 @@ func (w *Writer) Start() {
 // keysLoop inserts the keys that wait: at each interval, when many wait, and
 // at the stop. It is not on the path of a push: the insert waits for the
 // server.
-func (w *Writer) keysLoop() {
+func (w *Writer) keysLoop(ctx context.Context) {
 	defer w.wg.Done()
 	ticker := time.NewTicker(keysFlushInterval)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-w.stop:
-			w.flushKeysWithin(keysStopTimeout)
+			w.flushKeys(context.Background(), keysStopTimeout)
 			return
 		case <-ticker.C:
 		case <-w.keysNow:
 		}
-		w.flushKeys()
+		w.flushKeys(ctx, keysFlushTimeout)
 	}
 }
 
-func (w *Writer) flushKeys() {
-	w.flushKeysWithin(keysFlushTimeout)
-}
-
-// flushKeysWithin inserts the keys that wait. A key counts as written only
-// when its insert passes; after a failed insert it waits for the next flush.
-func (w *Writer) flushKeysWithin(timeout time.Duration) {
+// flushKeys inserts the keys that wait. A key counts as written only when
+// its insert passes; after a failed insert it waits for the next flush.
+func (w *Writer) flushKeys(ctx context.Context, timeout time.Duration) {
 	w.mu.Lock()
 	now := w.now()
 	day := utcDay(now)
@@ -316,7 +314,7 @@ func (w *Writer) flushKeysWithin(timeout time.Duration) {
 	notQueued := w.state.keys.notQueued
 	w.state.keys.notQueued = 0
 	w.mu.Unlock()
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	if notQueued > 0 {
 		w.tel.keysNotQueued.Add(ctx, int64(notQueued), w.tel.attrs)
@@ -343,6 +341,9 @@ func (w *Writer) flushKeysWithin(timeout time.Duration) {
 func (w *Writer) Shutdown() error {
 	w.stopOnce.Do(func() {
 		close(w.stop)
+		if w.cancelFlush != nil {
+			w.cancelFlush()
+		}
 		if w.autoMemory {
 			autoMemory.Lock()
 			autoMemory.writers--

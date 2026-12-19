@@ -35,18 +35,18 @@ const (
 	redisKeepAfterWindow = 2 * time.Hour
 )
 
-// RedisCache keeps the keys of a window in 256 Redis sets per tenant, signal
-// and source. A member is the 8-byte key, so a key costs a set member, not a
+// RedisCache keeps the keys of a window in 256 Redis sets per tenant and
+// signal. A member is the 8-byte key, so a key costs a set member, not a
 // Redis key with its own expiry.
 type RedisCache struct {
 	client *redis.Client
 	prefix string
 }
 
-func NewRedisCache(client *redis.Client, tenantID, signal, source string) *RedisCache {
+func NewRedisCache(client *redis.Client, tenantID, signal string) *RedisCache {
 	return &RedisCache{
 		client: client,
-		prefix: fmt.Sprintf("%s:field_values:%s:%s", tenantID, signal, source),
+		prefix: fmt.Sprintf("%s:field_values:%s", tenantID, signal),
 	}
 }
 

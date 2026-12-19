@@ -1,10 +1,6 @@
 package fieldvalues
 
-import (
-	"go.opentelemetry.io/collector/pdata/plog"
-
-	"github.com/SigNoz/signoz-otel-collector/constants"
-)
+import "go.opentelemetry.io/collector/pdata/plog"
 
 func (in *recordsInput) addLogs(ld plog.Logs, body *BodyJSONLimits) {
 	rls := ld.ResourceLogs()
@@ -12,7 +8,7 @@ func (in *recordsInput) addLogs(ld plog.Logs, body *BodyJSONLimits) {
 		rl := rls.At(i)
 		res := len(in.resources)
 		lo := len(in.pairs)
-		in.pairs = appendAttrPairs(in.pairs, contextResource, rl.Resource().Attributes(), "", false)
+		in.pairs = appendAttrPairs(in.pairs, contextResource, rl.Resource().Attributes(), false, false)
 		in.resources = append(in.resources, pairRange{lo: lo, hi: len(in.pairs)})
 		sls := rl.ScopeLogs()
 		for j := 0; j < sls.Len(); j++ {
@@ -31,7 +27,7 @@ func (in *recordsInput) addLogs(ld plog.Logs, body *BodyJSONLimits) {
 				if lr.SeverityNumber() != plog.SeverityNumberUnspecified {
 					in.pairs = append(in.pairs, intPair(contextLog, "severity_number", int64(lr.SeverityNumber())))
 				}
-				in.pairs = appendAttrPairs(in.pairs, contextAttribute, lr.Attributes(), constants.OriginalBodyAttributeKey, false)
+				in.pairs = appendAttrPairs(in.pairs, contextAttribute, lr.Attributes(), true, false)
 				if body != nil {
 					in.pairs = bodyPairs(in.pairs, lr.Body(), *body)
 				}
@@ -55,5 +51,5 @@ func appendLogScopePairs(dst []pair, sl plog.ScopeLogs) []pair {
 	if version := sl.Scope().Version(); version != "" {
 		dst = append(dst, stringPair(contextScope, "scope_version", version))
 	}
-	return appendAttrPairs(dst, contextScope, sl.Scope().Attributes(), "", false)
+	return appendAttrPairs(dst, contextScope, sl.Scope().Attributes(), false, false)
 }

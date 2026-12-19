@@ -150,8 +150,8 @@ AS SELECT * FROM signoz_metadata.field_values_sets`,
 		for _, md := range cluster.Metrics(day.Add(11*time.Hour), 1000) {
 			require.NoError(t, metrics.WriteMetrics(ctx, md))
 		}
-		logs.flushKeys()
-		metrics.flushKeys()
+		logs.flushKeys(context.Background(), keysFlushTimeout)
+		metrics.flushKeys(context.Background(), keysFlushTimeout)
 		counter.endDay()
 	}
 	flush(t, conn)

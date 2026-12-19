@@ -3,10 +3,12 @@ package fieldvalues
 import (
 	"fmt"
 	"strconv"
+	"strings"
 	"sync"
 
 	"go.opentelemetry.io/collector/pdata/pcommon"
 
+	"github.com/SigNoz/signoz-otel-collector/constants"
 	"github.com/SigNoz/signoz-otel-collector/utils/flatten"
 )
 
@@ -76,20 +78,24 @@ func (b *batch) addRecords(in *recordsInput) {
 // appendAttrPairs converts attributes to pairs, with the names and the types
 // under which the exporter of the signal stores them. A reader asks for a
 // field by the name and the data type of its key, so they must be the same
-// here. A top-level key equal to skip is left out.
+// here.
 //
 //   - Resource, scope and event attributes are strings, whatever their type.
-//   - The attributes of a log record or a span keep numbers and bools. All
-//     other types are strings.
+//   - The attributes of a log record or a span keep numbers and bools. An int
+//     and a double are both float64: the exporters store the two in one
+//     column of Float64. All other types are strings.
+//   - skipInternal is for the attributes of a log record: an attribute with
+//     the internal prefix, such as the original body and the log id, is not a
+//     field of the user.
 //   - flattenMaps is for the resource and the attributes of a span: the
 //     traces exporter stores a map attribute as one attribute for each leaf,
 //     with a dotted name. The leaves of a resource map are strings in the
 //     format of that exporter, so a whole number can be 1.234567e+06. The
 //     logs exporter stores a map as one JSON string.
-func appendAttrPairs(dst []pair, ctx fieldContext, m pcommon.Map, skip string, flattenMaps bool) []pair {
+func appendAttrPairs(dst []pair, ctx fieldContext, m pcommon.Map, skipInternal bool, flattenMaps bool) []pair {
 	m.Range(func(k string, v pcommon.Value) bool {
 		switch {
-		case skip != "" && k == skip:
+		case skipInternal && strings.HasPrefix(k, constants.SignozInternalAttrPrefix):
 		case flattenMaps && ctx == contextResource && v.Type() == pcommon.ValueTypeMap:
 			for name, leaf := range flatten.FlattenJSON(v.Map().AsRaw(), k) {
 				dst = append(dst, stringPair(ctx, name, fmt.Sprintf("%v", leaf)))
@@ -109,7 +115,7 @@ func appendAttrPairs(dst []pair, ctx fieldContext, m pcommon.Map, skip string, f
 func appendAttrPair(dst []pair, ctx fieldContext, name string, v pcommon.Value) []pair {
 	switch v.Type() {
 	case pcommon.ValueTypeInt:
-		return append(dst, intPair(ctx, name, v.Int()))
+		return append(dst, numberPair(ctx, name, float64(v.Int())))
 	case pcommon.ValueTypeDouble:
 		return append(dst, numberPair(ctx, name, v.Double()))
 	case pcommon.ValueTypeBool:

@@ -41,7 +41,7 @@ func newBenchWriter(b testing.TB, signal pipeline.Signal) (*Writer, *countingWri
 	cfg := DefaultConfig()
 	cfg.Enabled = true
 	cfg.Cache.MaxBytes = 64 << 20
-	tel, err := newTelemetry(componenttest.NewNopTelemetrySettings(), signal.String(), "")
+	tel, err := newTelemetry(componenttest.NewNopTelemetrySettings(), signal.String())
 	require.NoError(b, err)
 	cw := &countingWriter{}
 	w := newWriter(cfg, Settings{Signal: signal, Logger: zap.NewNop(), Telemetry: componenttest.NewNopTelemetrySettings()}, cw, tel)
@@ -65,7 +65,7 @@ func BenchmarkWriteLogsSteadyState(b *testing.B) {
 		_ = w.WriteLogs(context.Background(), ld)
 	}
 	// The keys loop of a running writer inserts the keys that wait.
-	w.flushKeys()
+	w.flushKeys(context.Background(), keysFlushTimeout)
 	cw.rows = 0
 	b.ResetTimer()
 	b.ReportAllocs()
@@ -73,7 +73,7 @@ func BenchmarkWriteLogsSteadyState(b *testing.B) {
 		_ = w.WriteLogs(context.Background(), batches[i%len(batches)])
 		// The keys loop of a running writer inserts the keys that wait.
 		if i%64 == 0 {
-			w.flushKeys()
+			w.flushKeys(context.Background(), keysFlushTimeout)
 		}
 	}
 	b.ReportMetric(float64(b.Elapsed().Nanoseconds())/float64(b.N*1000), "ns/record")
@@ -94,7 +94,7 @@ func BenchmarkWriteLogsNewData(b *testing.B) {
 		_ = w.WriteLogs(context.Background(), ld)
 		// The keys loop of a running writer inserts the keys that wait.
 		if i%64 == 0 {
-			w.flushKeys()
+			w.flushKeys(context.Background(), keysFlushTimeout)
 		}
 	}
 	b.ReportMetric(float64(b.Elapsed().Nanoseconds())/float64(b.N*1000), "ns/record")
@@ -113,7 +113,7 @@ func BenchmarkWriteTracesNewData(b *testing.B) {
 		_ = w.WriteTraces(context.Background(), td)
 		// The keys loop of a running writer inserts the keys that wait.
 		if i%64 == 0 {
-			w.flushKeys()
+			w.flushKeys(context.Background(), keysFlushTimeout)
 		}
 	}
 	b.ReportMetric(float64(b.Elapsed().Nanoseconds())/float64(b.N*1000), "ns/span")

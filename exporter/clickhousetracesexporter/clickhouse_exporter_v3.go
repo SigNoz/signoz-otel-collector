@@ -9,7 +9,6 @@ import (
 
 	"github.com/goccy/go-json"
 
-	"github.com/SigNoz/signoz-otel-collector/internal/common/spanfields"
 	"github.com/SigNoz/signoz-otel-collector/pkg/metering"
 	tracesschema "github.com/SigNoz/signoz-otel-collector/pkg/schema/traces"
 	"github.com/SigNoz/signoz-otel-collector/usage"
@@ -225,7 +224,14 @@ func billableNumberAttributes(attrs map[string]float64) map[string]float64 {
 func newStructuredSpanV3(bucketStart uint64, fingerprint string, otelSpan ptrace.Span, ServiceName string, resource pcommon.Resource, scope pcommon.InstrumentationScope, config storageConfig, promotedPaths map[string]struct{}) (*SpanV3, error) {
 	durationNano := uint64(otelSpan.EndTimestamp() - otelSpan.StartTimestamp())
 
-	isRemote := spanfields.IsRemote(otelSpan.Flags())
+	isRemote := "unknown"
+	flags := otelSpan.Flags()
+	if flags&hasIsRemoteMask != 0 {
+		isRemote = "no"
+		if flags&isRemoteMask != 0 {
+			isRemote = "yes"
+		}
+	}
 
 	attrMap := attributesData{
 		StringMap:      make(map[string]string),

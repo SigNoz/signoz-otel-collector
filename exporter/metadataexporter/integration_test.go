@@ -46,7 +46,7 @@ func integrationSchema(t *testing.T) (driver.Conn, string) {
 	require.NoError(t, conn.Exec(ctx, "DROP DATABASE IF EXISTS signoz_metadata ON CLUSTER "+cluster+" SYNC"))
 	require.NoError(t, conn.Exec(ctx, "CREATE DATABASE signoz_metadata ON CLUSTER "+cluster))
 	for _, migration := range schemamigrator.MetadataMigrations {
-		if migration.MigrationID != 1000 && migration.MigrationID != 1003 {
+		if migration.MigrationID != 1000 && (migration.MigrationID < 1003 || migration.MigrationID > 1005) {
 			continue
 		}
 		for _, op := range migration.UpItems {

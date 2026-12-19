@@ -99,11 +99,7 @@ type ClassificationConfig struct {
 
 // Config is the field_values section of the metadata exporter.
 type Config struct {
-	Enabled bool `mapstructure:"enabled"`
-	// Source is the space inside the signal, such as "meter" for metrics. It
-	// is empty for the default space.
-	Source string `mapstructure:"source"`
-
+	Enabled        bool                 `mapstructure:"enabled"`
 	Limits         LimitsConfig         `mapstructure:"limits"`
 	Cache          CacheConfig          `mapstructure:"cache"`
 	Classification ClassificationConfig `mapstructure:"classification"`

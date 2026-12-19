@@ -82,7 +82,12 @@ func TestLoadConfig(t *testing.T) {
 					MaxArrayElementsAllowed: to.Ptr(defaultJSONMaxArrayElementsAllowed),
 					MaxKeysAtLevel:          to.Ptr(100),
 				},
-				FieldValues: fieldvalues.DefaultConfig(),
+				FieldValues: func() fieldvalues.Config {
+					cfg := fieldvalues.DefaultConfig()
+					cfg.Enabled = true
+					cfg.AsyncInsertBusyTimeout = 2 * time.Second
+					return cfg
+				}(),
 			},
 		},
 		{
@@ -112,7 +117,6 @@ func fieldValuesExpectedConfig() *Config {
 	cfg.Cache.Provider = CacheProviderRedis
 	cfg.Cache.Redis.Addr = "localhost:6379"
 	cfg.FieldValues.Enabled = true
-	cfg.FieldValues.Source = "meter"
 	cfg.FieldValues.Limits.MaxRecordFieldValues = 1000
 	cfg.FieldValues.Limits.MaxTopLevelFieldValues = 2000
 	cfg.FieldValues.Limits.MaxMetricLabelValues = 3000
@@ -128,8 +132,10 @@ func TestFieldValuesConfigValidate(t *testing.T) {
 	cfg := createDefaultConfig().(*Config)
 	cfg.FieldValues.Cache.Provider = "memcached"
 	cfg.FieldValues.Limits.MaxSetsPerResource = 1
+	cfg.FieldValues.AsyncInsertBusyTimeout = -time.Second
 	err := confmap.Validate(cfg)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "provider must be in_memory or redis")
 	assert.Contains(t, err.Error(), "max_sets_per_resource")
+	assert.Contains(t, err.Error(), "async_insert_busy_timeout must be at least 0")
 }

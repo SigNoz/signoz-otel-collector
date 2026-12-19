@@ -39,9 +39,18 @@ type fakeWriter struct {
 	fail     int
 	keys     []fieldKey
 	failKeys int
+	// waiting is closed by the next insert of keys, which then waits for
+	// the end of its context.
+	waiting chan struct{}
 }
 
-func (w *fakeWriter) writeKeys(_ context.Context, keys []fieldKey, _ time.Time) error {
+func (w *fakeWriter) writeKeys(ctx context.Context, keys []fieldKey, _ time.Time) error {
+	if w.waiting != nil {
+		close(w.waiting)
+		w.waiting = nil
+		<-ctx.Done()
+		return ctx.Err()
+	}
 	if w.failKeys > 0 {
 		w.failKeys--
 		return errors.New("insert failed")
@@ -53,7 +62,7 @@ func (w *fakeWriter) writeKeys(_ context.Context, keys []fieldKey, _ time.Time) 
 // takeKeys flushes the keys of e and returns the keys written since the last
 // call, as sorted lines of metric, context, name and data type.
 func (w *fakeWriter) takeKeys(e *Writer) []string {
-	e.flushKeys()
+	e.flushKeys(context.Background(), keysFlushTimeout)
 	out := make([]string, 0, len(w.keys))
 	for _, k := range w.keys {
 		out = append(out, strings.TrimSpace(k.metric+" "+k.ctx.String()+" "+k.name+" "+k.dataType))
@@ -94,7 +103,7 @@ func newTestExporterWith(t *testing.T, cfg Config, set Settings, w *fakeWriter) 
 	t.Helper()
 	set.Logger = zap.NewNop()
 	set.Telemetry = componenttest.NewNopTelemetrySettings()
-	tel, err := newTelemetry(componenttest.NewNopTelemetrySettings(), set.Signal.String(), cfg.Source)
+	tel, err := newTelemetry(componenttest.NewNopTelemetrySettings(), set.Signal.String())
 	require.NoError(t, err)
 	e := newWriter(cfg, set, w, tel)
 	require.NoError(t, e.allocate())
