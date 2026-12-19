@@ -11,9 +11,9 @@ import (
 
 const keysInsertQuery = "INSERT INTO signoz_metadata.distributed_field_keys_v2 (signal, field_context, field_name, field_data_type, last_seen)"
 
-// A resource row has no metric name, no number and no set, which are the
-// defaults of the table.
-const valuesInsertQuery = "INSERT INTO signoz_metadata.distributed_field_values_sets (signal, field_context, field_name, field_data_type, string_value, resource_hash, in_hash, first_seen, last_seen, inserted_at)"
+// A row of logs or traces has no metric name, which is the default of the
+// table.
+const valuesInsertQuery = "INSERT INTO signoz_metadata.distributed_field_values_sets (signal, field_context, field_name, field_data_type, string_value, number_value, resource_hash, attrs_hash, in_hash, first_seen, last_seen, inserted_at)"
 
 type rowWriter interface {
 	// writeKeys returns only after the server has the keys, or with an error.
@@ -88,7 +88,7 @@ func (w *clickhouseWriter) writeValues(ctx context.Context, rows []row, inserted
 	defer func() { _ = stmt.Close() }()
 	for _, r := range rows {
 		seen := time.UnixMilli(r.seen)
-		if err := stmt.Append(w.signal, contextResource.String(), r.p.name, typeString.String(), r.p.value, r.resourceHash, r.inHash, seen, seen, inserted); err != nil {
+		if err := stmt.Append(w.signal, r.key.ctx.String(), r.key.name, r.key.dataType.String(), r.str, r.num, r.resourceHash, r.attrsHash, r.inHash, seen, seen, inserted); err != nil {
 			return err
 		}
 	}

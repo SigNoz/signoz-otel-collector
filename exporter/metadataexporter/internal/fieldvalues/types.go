@@ -1,5 +1,7 @@
 package fieldvalues
 
+import "github.com/cespare/xxhash/v2"
+
 // fieldContext is the part of a record that holds a field.
 type fieldContext uint8
 
@@ -81,4 +83,59 @@ type fieldKey struct {
 	ctx      fieldContext
 	dataType dataType
 	name     string
+}
+
+// id gives the hash of the key. It is never 0, which marks an empty place
+// of a table of ids.
+func (k fieldKey) id() uint64 {
+	return mix64(xxhash.Sum64String(k.name)^uint64(k.ctx)<<8^uint64(k.dataType)) | 1<<63
+}
+
+// mix64 is the splitmix64 finalizer. It spreads the bits of its input, so
+// that the low bits of the result can pick a place of a table.
+func mix64(x uint64) uint64 {
+	x ^= x >> 30
+	x *= 0xbf58476d1ce4e5b9
+	x ^= x >> 27
+	x *= 0x94d049bb133111eb
+	x ^= x >> 31
+	return x
+}
+
+// pair is one field of a record, with its value.
+type pair struct {
+	key fieldKey
+	id  uint64
+	// str is the value of a string or a bool field, and num the value of a
+	// number field.
+	str string
+	num float64
+	// value is the hash of the value, and hash that of the key and the
+	// value.
+	value, hash uint64
+	// field counts the values of the field. It is nil for a field with no
+	// value that is stored, and for a field that is not counted: such a
+	// field has its key only.
+	field *recordField
+	// in says whether the pair is in the hash of the set of its record.
+	in bool
+	// repeats says that a record can have the key more than one time: an
+	// element of an array of a body, and a field of a span event.
+	repeats bool
+}
+
+// row is one row of field_values_sets.
+type row struct {
+	key fieldKey
+	str string
+	num float64
+	// resourceHash is the id of the resource of the row. attrsHash is the
+	// id of its set, and 0 for a row of the resource itself.
+	resourceHash, attrsHash uint64
+	// inHash says whether the field is in the id of the resource, or in the
+	// hash of the set.
+	inHash bool
+	// seen is the time of the row in Unix milliseconds: the time of the
+	// push, or the start of the next window for a row that is written ahead.
+	seen int64
 }
