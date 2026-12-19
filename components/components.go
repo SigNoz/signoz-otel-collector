@@ -1,6 +1,7 @@
 package components
 
 import (
+	"github.com/SigNoz/signoz-otel-collector/connectors/signozlogspatternconnector"
 	"github.com/SigNoz/signoz-otel-collector/connectors/signozmeterconnector"
 	"github.com/SigNoz/signoz-otel-collector/exporter/clickhouselogsexporter"
 	"github.com/SigNoz/signoz-otel-collector/exporter/clickhousetracesexporter"
@@ -9,12 +10,14 @@ import (
 	"github.com/SigNoz/signoz-otel-collector/exporter/signozclickhousemeter"
 	"github.com/SigNoz/signoz-otel-collector/exporter/signozclickhousemetrics"
 	"github.com/SigNoz/signoz-otel-collector/exporter/signozkafkaexporter"
+	"github.com/SigNoz/signoz-otel-collector/exporter/signozlogspatternexporter"
 	signozhealthcheckextension "github.com/SigNoz/signoz-otel-collector/extension/healthcheckextension"
 	"github.com/SigNoz/signoz-otel-collector/extension/signozmetricreductionrulesextension"
 	_ "github.com/SigNoz/signoz-otel-collector/pkg/parser/grok"
 	"github.com/SigNoz/signoz-otel-collector/processor/signozidgeneratorprocessor"
 	"github.com/SigNoz/signoz-otel-collector/processor/signozllmpricingprocessor"
 	"github.com/SigNoz/signoz-otel-collector/processor/signozlogsnormalizerprocessor"
+	"github.com/SigNoz/signoz-otel-collector/processor/signozlogspatternprocessor"
 	"github.com/SigNoz/signoz-otel-collector/processor/signozlogspipelineprocessor"
 	"github.com/SigNoz/signoz-otel-collector/processor/signozspanmapperprocessor"
 	"github.com/SigNoz/signoz-otel-collector/processor/signozspanmetricsprocessor"
@@ -23,6 +26,7 @@ import (
 	"github.com/SigNoz/signoz-otel-collector/receiver/httplogreceiver"
 	"github.com/SigNoz/signoz-otel-collector/receiver/signozawsfirehosereceiver"
 	"github.com/SigNoz/signoz-otel-collector/receiver/signozkafkareceiver"
+	"github.com/SigNoz/signoz-otel-collector/receiver/signozlogspatternreceiver"
 	"github.com/open-telemetry/opentelemetry-collector-contrib/connector/countconnector"
 	"github.com/open-telemetry/opentelemetry-collector-contrib/connector/datadogconnector"
 	"github.com/open-telemetry/opentelemetry-collector-contrib/connector/exceptionsconnector"
@@ -334,6 +338,7 @@ func Components() (otelcol.Factories, error) {
 		windowsservicereceiver.NewFactory(),
 		yanggrpcreceiver.NewFactory(),
 		signozkafkareceiver.NewFactory(),
+		signozlogspatternreceiver.NewFactory(),
 		signozawsfirehosereceiver.NewFactory(),
 	}
 
@@ -361,6 +366,7 @@ func Components() (otelcol.Factories, error) {
 		nopexporter.NewFactory(),
 		signozclickhousemeter.NewFactory(),
 		signozclickhouseauditexporter.NewFactory(),
+		signozlogspatternexporter.NewFactory(),
 	}
 
 	processors := []processor.Factory{
@@ -397,6 +403,7 @@ func Components() (otelcol.Factories, error) {
 		signozlogspipelineprocessor.NewFactory(),
 		signozlogsnormalizerprocessor.NewFactory(),
 		signozidgeneratorprocessor.NewFactory(),
+		signozlogspatternprocessor.NewFactory(),
 		signozspanmapperprocessor.NewFactory(),
 		signozllmpricingprocessor.NewFactory(),
 	}
@@ -418,6 +425,7 @@ func Components() (otelcol.Factories, error) {
 		spanmetricsconnector.NewFactory(),
 		sumconnector.NewFactory(),
 		signozmeterconnector.NewFactory(),
+		signozlogspatternconnector.NewFactory(),
 	}
 
 	factories, err := CoreComponents(
