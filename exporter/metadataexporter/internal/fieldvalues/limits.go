@@ -225,7 +225,7 @@ type recordFields struct {
 	// never removed, so the table is read with no lock. It has two places
 	// for each field, so a search ends at a free place soon.
 	table [2 * maxCountedRecordFields]atomic.Pointer[recordField]
-	full atomic.Bool
+	full  atomic.Bool
 }
 
 func (f *recordFields) get(id uint64) *recordField {
