@@ -2,6 +2,7 @@ package schemamigrator
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/SigNoz/signoz-otel-collector/constants"
 	"github.com/SigNoz/signoz-otel-collector/utils"
@@ -739,5 +740,207 @@ ORDER BY name ASC`,
 			},
 		},
 	},
-	// Next migration id will be 2009
+	{
+		MigrationID: 2009,
+		UpItems: []Operation{
+			CreateTableOperation{
+				Database: "signoz_logs",
+				Table:    "log_pattern_mappings",
+				Columns:  logPatternMappingsColumns,
+				Engine: MergeTree{
+					PartitionBy: "toDate(timestamp / 1000000000)",
+					OrderBy:     "(ts_bucket_start, pattern_id, resource_fingerprint, timestamp, log_id)",
+					TTL:         "toDateTime(timestamp / 1000000000) + toIntervalDay(15)",
+					Settings:    TableSettings{{Name: "ttl_only_drop_parts", Value: "1"}},
+				},
+			},
+			CreateTableOperation{
+				Database: "signoz_logs",
+				Table:    "distributed_log_pattern_mappings",
+				Columns:  logPatternMappingsColumns,
+				Engine: Distributed{
+					Database:    "signoz_logs",
+					Table:       "log_pattern_mappings",
+					ShardingKey: "cityHash64(log_id)",
+				},
+			},
+			CreateTableOperation{
+				Database: "signoz_logs",
+				Table:    "log_pattern_templates",
+				Columns:  logPatternTemplatesColumns,
+				Engine: ReplacingMergeTree{
+					MergeTree: MergeTree{
+						PartitionBy: "toDate(ts_bucket_start)",
+						OrderBy:     "(ts_bucket_start, pattern_id)",
+						TTL:         "toDateTime(ts_bucket_start) + toIntervalDay(15)",
+						Settings:    TableSettings{{Name: "ttl_only_drop_parts", Value: "1"}},
+					},
+					Version: "updated_at",
+				},
+			},
+			CreateTableOperation{
+				Database: "signoz_logs",
+				Table:    "distributed_log_pattern_templates",
+				Columns:  logPatternTemplatesColumns,
+				Engine: Distributed{
+					Database:    "signoz_logs",
+					Table:       "log_pattern_templates",
+					ShardingKey: "cityHash64(pattern_id)",
+				},
+			},
+			CreateTableOperation{
+				Database: "signoz_logs",
+				Table:    "log_pattern_evolutions",
+				Columns:  logPatternEvolutionsColumns,
+				Engine: ReplacingMergeTree{
+					MergeTree: MergeTree{
+						PartitionBy: "toDate(timestamp / 1000000000)",
+						OrderBy:     "(instance_id, from_id)",
+						TTL:         "toDateTime(timestamp / 1000000000) + toIntervalDay(15)",
+						Settings:    TableSettings{{Name: "ttl_only_drop_parts", Value: "1"}},
+					},
+					Version: "timestamp",
+				},
+			},
+			CreateTableOperation{
+				Database: "signoz_logs",
+				Table:    "distributed_log_pattern_evolutions",
+				Columns:  logPatternEvolutionsColumns,
+				Engine: Distributed{
+					Database:    "signoz_logs",
+					Table:       "log_pattern_evolutions",
+					ShardingKey: "cityHash64(instance_id, from_id)",
+				},
+			},
+			CreateTableOperation{
+				Database: "signoz_logs",
+				Table:    "log_pattern_snapshots",
+				Columns:  logPatternSnapshotsColumns,
+				Engine: ReplacingMergeTree{
+					MergeTree: MergeTree{
+						PartitionBy: "toDate(timestamp / 1000000000)",
+						OrderBy:     "instance_id",
+						TTL:         "toDateTime(timestamp / 1000000000) + toIntervalDay(1)",
+						Settings:    TableSettings{{Name: "ttl_only_drop_parts", Value: "1"}},
+					},
+					Version: "timestamp",
+				},
+			},
+			CreateTableOperation{
+				Database: "signoz_logs",
+				Table:    "distributed_log_pattern_snapshots",
+				Columns:  logPatternSnapshotsColumns,
+				Engine: Distributed{
+					Database:    "signoz_logs",
+					Table:       "log_pattern_snapshots",
+					ShardingKey: "cityHash64(instance_id)",
+				},
+			},
+			CreateTableOperation{
+				Database: "signoz_logs",
+				Table:    "log_pattern_resolutions",
+				Columns:  logPatternResolutionsColumns,
+				Engine:   MergeTree{OrderBy: "from_id"},
+			},
+			// Each node rebuilds its own full copy from every shard's evolutions.
+			CreateRefreshableMaterializedViewOperation{
+				Database:     "signoz_logs",
+				ViewName:     "log_pattern_resolutions_mv",
+				DestTable:    "log_pattern_resolutions",
+				RefreshEvery: "1 MINUTE",
+				RandomizeFor: "10 SECOND",
+				Columns:      logPatternResolutionsColumns,
+				Query:        logPatternResolutionsQuery(4),
+			},
+		},
+		DownItems: []Operation{
+			DropTableOperation{Database: "signoz_logs", Table: "log_pattern_resolutions_mv"},
+			DropTableOperation{Database: "signoz_logs", Table: "log_pattern_resolutions"},
+			DropTableOperation{Database: "signoz_logs", Table: "distributed_log_pattern_snapshots"},
+			DropTableOperation{Database: "signoz_logs", Table: "log_pattern_snapshots"},
+			DropTableOperation{Database: "signoz_logs", Table: "distributed_log_pattern_evolutions"},
+			DropTableOperation{Database: "signoz_logs", Table: "log_pattern_evolutions"},
+			DropTableOperation{Database: "signoz_logs", Table: "distributed_log_pattern_templates"},
+			DropTableOperation{Database: "signoz_logs", Table: "log_pattern_templates"},
+			DropTableOperation{Database: "signoz_logs", Table: "distributed_log_pattern_mappings"},
+			DropTableOperation{Database: "signoz_logs", Table: "log_pattern_mappings"},
+		},
+	},
+	// Next migration id will be 2010
+}
+
+var logPatternMappingsColumns = []Column{
+	{Name: "ts_bucket_start", Type: ColumnTypeUInt64, Codec: "DoubleDelta, LZ4"},
+	{Name: "pattern_id", Type: ColumnTypeUInt64},
+	{Name: "resource_fingerprint", Type: LowCardinalityColumnType{ColumnTypeString}},
+	{Name: "timestamp", Type: ColumnTypeUInt64, Codec: "DoubleDelta, LZ4"},
+	{Name: "log_id", Type: ColumnTypeString, Codec: "ZSTD(1)"},
+	{Name: "instance_id", Type: LowCardinalityColumnType{ColumnTypeString}},
+}
+
+var logPatternTemplatesColumns = []Column{
+	{Name: "ts_bucket_start", Type: ColumnTypeUInt64, Codec: "DoubleDelta, LZ4"},
+	{Name: "pattern_id", Type: ColumnTypeUInt64},
+	{Name: "template", Type: ColumnTypeString, Codec: "ZSTD(1)"},
+	{Name: "updated_at", Type: DateTimeColumnType{}, Default: "now()"},
+}
+
+var logPatternEvolutionsColumns = []Column{
+	{Name: "instance_id", Type: LowCardinalityColumnType{ColumnTypeString}},
+	{Name: "from_id", Type: ColumnTypeUInt64},
+	{Name: "to_id", Type: ColumnTypeUInt64},
+	{Name: "timestamp", Type: ColumnTypeUInt64},
+}
+
+var logPatternSnapshotsColumns = []Column{
+	{Name: "instance_id", Type: LowCardinalityColumnType{ColumnTypeString}},
+	{Name: "timestamp", Type: ColumnTypeUInt64},
+	{Name: "state", Type: ColumnTypeString, Codec: "ZSTD(3)"},
+}
+
+var logPatternResolutionsColumns = []Column{
+	{Name: "from_id", Type: ColumnTypeUInt64},
+	{Name: "to_id", Type: ColumnTypeUInt64},
+}
+
+// logPatternResolutionsQuery resolves every widened pattern by vote. The
+// collectors that widened a pattern each vote for where their widening
+// resolves in the previous round; the pattern resolves to a target at least
+// half of them chose, alone at the top, else stays. Each round reaches one
+// widening further along the chains; the first round starts from the last
+// refresh's result, so longer chains settle over several refreshes.
+func logPatternResolutionsQuery(rounds int) string {
+	var q strings.Builder
+	q.WriteString(`WITH
+	widenings AS (
+		SELECT instance_id, from_id, argMax(to_id, timestamp) AS to_id
+		FROM signoz_logs.distributed_log_pattern_evolutions
+		GROUP BY instance_id, from_id
+	),
+	round_0 AS (
+		SELECT DISTINCT w.from_id AS pattern_id, if(ifNull(last.from_id, 0) = 0, w.from_id, last.to_id) AS resolved
+		FROM widenings AS w
+		LEFT JOIN signoz_logs.log_pattern_resolutions AS last ON last.from_id = w.from_id
+	)`)
+	for r := 1; r <= rounds; r++ {
+		fmt.Fprintf(&q, `,
+	round_%d AS (
+		SELECT pattern_id, if(2 * top.2 >= voters AND top.2 > runner_up, top.1, pattern_id) AS resolved
+		FROM (
+			SELECT pattern_id, sum(votes) AS voters,
+				arraySort(v -> -v.2, groupArray((vote, votes))) AS ranked,
+				ranked[1] AS top, if(length(ranked) > 1, ranked[2].2, 0) AS runner_up
+			FROM (
+				SELECT w.from_id AS pattern_id, if(ifNull(prev.pattern_id, 0) = 0, w.to_id, prev.resolved) AS vote, count() AS votes
+				FROM widenings AS w
+				LEFT JOIN round_%d AS prev ON prev.pattern_id = w.to_id
+				GROUP BY pattern_id, vote
+			)
+			GROUP BY pattern_id
+		)
+	)`, r, r-1)
+	}
+	fmt.Fprintf(&q, `
+SELECT pattern_id AS from_id, resolved AS to_id FROM round_%d WHERE resolved != pattern_id`, rounds)
+	return q.String()
 }
