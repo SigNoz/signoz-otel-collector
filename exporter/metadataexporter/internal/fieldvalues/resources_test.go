@@ -115,3 +115,50 @@ func TestResourceMapHasTheStoredNamesAndValues(t *testing.T) {
 		"service.name=checkout",
 	}, rows)
 }
+
+func TestResourceIsWrittenAheadForTheNextDay(t *testing.T) {
+	e, w := newTestWriter(t, Settings{Signal: pipeline.SignalLogs})
+	day := time.Date(2026, 11, 24, 0, 0, 0, 0, time.UTC)
+	push := func(at time.Time) {
+		e.now = func() time.Time { return at }
+		e.WriteLogs(context.Background(), logsOf(t, map[string]any{"service.name": "checkout"}, nil))
+	}
+
+	push(day.Add(12 * time.Hour))
+	require.Len(t, w.rows, 1)
+	assert.Equal(t, day.Add(12*time.Hour).UnixMilli(), w.rows[0].seen)
+	w.takeRows()
+
+	// Each resource is due at its own moment of the last hour. At the last
+	// millisecond of the day, each one is due.
+	end := day.Add(24*time.Hour - time.Millisecond)
+	w.failRows = 1
+	push(end)
+	push(end)
+	require.Len(t, w.rows, 1, "the push after a failed insert writes the resource ahead")
+	assert.Equal(t, day.Add(24*time.Hour).UnixMilli(), w.rows[0].seen, "the row has the start of the next day, so a read of the next day has it")
+	w.takeRows()
+
+	push(end)
+	push(day.Add(24*time.Hour + time.Second))
+	push(day.Add(36 * time.Hour))
+	rows, _ := w.takeRows()
+	assert.Empty(t, rows, "the resource has its rows of the next day")
+}
+
+func TestResourceWithNoValueHasNoRows(t *testing.T) {
+	e, w := newTestWriter(t, Settings{Signal: pipeline.SignalLogs})
+	ld := logsOf(t, map[string]any{}, nil)
+	logsOf(t, map[string]any{"empty": "", "process.command_line": strings.Repeat("x", maxValueBytes+1)}, nil).ResourceLogs().MoveAndAppendTo(ld.ResourceLogs())
+
+	resources := e.newResourceRows()
+	for i := 0; i < ld.ResourceLogs().Len(); i++ {
+		resources.add(ld.ResourceLogs().At(i).Resource().Attributes(), false)
+	}
+	assert.Empty(t, resources.rows)
+	assert.Empty(t, resources.written, "a resource with no row is not looked up in the set, and is not marked in it")
+
+	e.WriteLogs(context.Background(), ld)
+	rows, _ := w.takeRows()
+	assert.Empty(t, rows)
+}

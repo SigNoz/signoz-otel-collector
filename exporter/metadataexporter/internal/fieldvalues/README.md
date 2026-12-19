@@ -168,6 +168,7 @@ SELECT string_value
 FROM signoz_metadata.distributed_field_values_sets
 WHERE signal = 'logs' AND source = '' AND metric_name = ''
   AND field_name = 'k8s.pod.name' AND field_context = 'resource'
+  AND field_data_type = 'string'
   AND toDate(last_seen, 'UTC') >= toDate(toDateTime({start}, 'UTC'), 'UTC')
 GROUP BY string_value
 ```
@@ -181,6 +182,7 @@ SELECT string_value
 FROM signoz_metadata.distributed_field_values_sets
 WHERE signal = 'logs' AND source = '' AND metric_name = ''
   AND field_name = 'k8s.pod.name' AND field_context = 'resource'
+  AND field_data_type = 'string'
   AND toDate(last_seen, 'UTC') >= toDate(toDateTime({start}, 'UTC'), 'UTC')
   AND resource_hash IN
   (
@@ -188,7 +190,7 @@ WHERE signal = 'logs' AND source = '' AND metric_name = ''
       FROM signoz_metadata.distributed_field_values_sets
       WHERE signal = 'logs' AND source = '' AND metric_name = ''
         AND field_name = 'service.name' AND field_context = 'resource'
-        AND string_value = 'checkout'
+        AND field_data_type = 'string' AND string_value = 'checkout'
         AND toDate(last_seen, 'UTC') >= toDate(toDateTime({start}, 'UTC'), 'UTC')
   )
 GROUP BY string_value
@@ -198,11 +200,16 @@ SETTINGS distributed_product_mode = 'local'
 All rows of a resource are on one shard, so the subquery runs on each shard
 alone.
 
-- **A resource is written one time in a UTC day.** A set outside the Go heap
-  holds the ids of the resources that have rows in the day. A record of a
-  known resource costs the hashes of its resource attributes and one lookup.
-  A read must compare the day of `last_seen`, and not `last_seen` itself: a
-  resource that sends all day has the time of its first push of the day.
+- **A resource is written one time in a UTC day.** A set holds the ids of
+  the resources that have rows in the day. A record of a known resource costs
+  the hashes of its resource attributes and one lookup. A read must compare
+  the day of `last_seen`, and not `last_seen` itself: a resource that sends
+  all day has the time of its first push of the day.
+- **A resource that sends in the last hour of a day is also written for the
+  next day**, with 00:00 UTC of the next day as its time. Each resource has
+  its own moment in that hour, so the collectors do not write all resources
+  in the first push after 00:00. A resource that stops in that hour is in the
+  reads of the next day.
 - **The id is the set of the pairs.** The order of the attributes does not
   change it. A resource with one more attribute, or with another value, is
   another resource.
@@ -219,11 +226,14 @@ alone.
   again. A flush that fails on the server is not seen, and its resources
   have no rows until the next day.
 - **The times of a row are the time of the collector** at the push, as for a
-  key.
-- **The memory is bounded.** The set holds about 2 million resources for a
-  day in 32 MiB, and it keeps the day before until the next day starts, so a
-  signal uses at most 64 MiB. Past 32 MiB for a day, the set drops its oldest
-  ids, and such a resource is written again at its next push.
+  key, and not the times of the records. A record of 23:50 that the collector
+  exports at 00:05 gives a row of the new day.
+- **The memory is bounded.** A resource takes about 50 bytes for each day
+  that the set holds: 12 bytes outside the Go heap, and about 36 bytes of the
+  Go heap for the index of the set. The set holds two days. A day holds at
+  most 2.8 million resources in its 32 MiB outside the heap; past that, the
+  set drops the oldest ids, and such a resource is written again at its next
+  push. In a test, the index of a full day used 72 to 144 MiB of the Go heap.
 - **The set has its own metrics** (`otelcol.timebucketedset.*`, with the
   exporter and the signal): the ids in memory, the memory in use and its
   limit, the buckets and their evictions, and the answers of the lookups.

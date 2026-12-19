@@ -54,9 +54,9 @@ type Writer struct {
 	mu   sync.Mutex
 	keys *fieldKeys
 
-	// resources holds the ids of the resources with rows in the window. It
-	// keeps them outside the Go heap. When a bucket is full it drops its
-	// oldest ids, and such a resource is written again.
+	// resources holds the ids of the resources with rows in the window.
+	// When a bucket is full it drops its oldest ids, and such a resource is
+	// written again.
 	resources *timebucketedset.Set
 
 	keysNow  chan struct{}
@@ -77,9 +77,9 @@ func New(cfg Config, set Settings) (*Writer, error) {
 }
 
 func newWriter(set Settings, rows rowWriter) (*Writer, error) {
-	// Two buckets: the window, and the next window around a day change. A
-	// bucket of the smallest size holds about 2 million resources.
-	resources, err := timebucketedset.New(valuesWindow, timebucketedset.Config{MaxBuckets: 2, MaxBucketSize: 32 << 20}, set.Telemetry,
+	// Two buckets: the window, and the next window for the resources that
+	// are written ahead. The bucket size is the smallest that the set takes.
+	resources, err := timebucketedset.New(valuesWindow, timebucketedset.Config{MaxBuckets: 2, MaxBucketSize: 32 << 20, PreWriteWindow: valuesPreWriteWindow}, set.Telemetry,
 		attribute.String("exporter", set.ExporterID),
 		attribute.String("signal", set.Signal.String()))
 	if err != nil {
@@ -221,9 +221,9 @@ func (w *Writer) writeResources(ctx context.Context, r *resourceRows) {
 	}
 	w.resources.Apply(func(yield func([]byte, int64) bool) {
 		var id [8]byte
-		for hash := range r.written {
+		for hash, window := range r.written {
 			binary.LittleEndian.PutUint64(id[:], hash)
-			if !yield(id[:], r.window) {
+			if !yield(id[:], window) {
 				return
 			}
 		}

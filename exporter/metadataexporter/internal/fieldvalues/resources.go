@@ -16,6 +16,11 @@ const (
 	// valuesWindow is the time in which a resource is written one time. It
 	// is a UTC day, so a read of one day has each resource that sent in it.
 	valuesWindow = 24 * time.Hour
+	// valuesPreWriteWindow is the end of a day in which a resource that
+	// sends is also written for the next day, each resource at its own
+	// moment. Without it, each collector writes each resource in the first
+	// push after 00:00 UTC.
+	valuesPreWriteWindow = time.Hour
 	// maxValueBytes is the longest value that is stored. A longer value is
 	// a text and not a value to filter on.
 	maxValueBytes = 256
@@ -34,6 +39,9 @@ type pair struct {
 type row struct {
 	p            pair
 	resourceHash uint64
+	// seen is the time of the row in Unix milliseconds: the time of the
+	// push, or the start of the next window for a row that is written ahead.
+	seen int64
 }
 
 // appendResourcePairs converts the attributes of a resource to pairs, with
@@ -79,7 +87,8 @@ func resourceHash(pairs []pair) uint64 {
 }
 
 // resourceRows collects the rows of the resources of one push that have no
-// rows in the window yet.
+// rows in the window yet, or that are due to be written ahead for the next
+// window.
 type resourceRows struct {
 	set *timebucketedset.Set
 	// window is the start of the window and now the time of the push, both
@@ -87,27 +96,39 @@ type resourceRows struct {
 	window, now int64
 	pairs       []pair
 	rows        []row
-	// written holds the ids of the resources with rows in this push. They
-	// are marked in the set only after the insert passed.
-	written map[uint64]struct{}
+	// written holds the ids of the resources with rows in this push, with
+	// the start of the window of the rows. They are marked in the set only
+	// after the insert passed.
+	written map[uint64]int64
 }
 
 func (r *resourceRows) add(attrs pcommon.Map, flattenMaps bool) {
 	r.pairs = appendResourcePairs(r.pairs[:0], attrs, flattenMaps)
+	if len(r.pairs) == 0 {
+		return
+	}
 	hash := resourceHash(r.pairs)
 	if _, ok := r.written[hash]; ok {
 		return
 	}
 	var id [8]byte
 	binary.LittleEndian.PutUint64(id[:], hash)
-	if write, _ := r.set.Plan(id[:], r.window, r.now); !write {
+	write, ahead := r.set.Plan(id[:], r.window, r.now)
+	if !write && !ahead {
 		return
 	}
-	if r.written == nil {
-		r.written = make(map[uint64]struct{})
+	// A row that is written ahead has the start of the next window as its
+	// time, so that a read of the next day has it.
+	window, seen := r.window, r.now
+	if ahead {
+		window += valuesWindow.Milliseconds()
+		seen = window
 	}
-	r.written[hash] = struct{}{}
+	if r.written == nil {
+		r.written = make(map[uint64]int64)
+	}
+	r.written[hash] = window
 	for _, p := range r.pairs {
-		r.rows = append(r.rows, row{p: p, resourceHash: hash})
+		r.rows = append(r.rows, row{p: p, resourceHash: hash, seen: seen})
 	}
 }

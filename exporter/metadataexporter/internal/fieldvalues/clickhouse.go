@@ -2,6 +2,7 @@ package fieldvalues
 
 import (
 	"context"
+	"sync/atomic"
 	"time"
 
 	clickhouse "github.com/ClickHouse/clickhouse-go/v2"
@@ -17,7 +18,7 @@ const valuesInsertQuery = "INSERT INTO signoz_metadata.distributed_field_values_
 type rowWriter interface {
 	// writeKeys returns only after the server has the keys, or with an error.
 	writeKeys(ctx context.Context, keys []fieldKey, seen time.Time) error
-	writeValues(ctx context.Context, rows []row, seen time.Time) error
+	writeValues(ctx context.Context, rows []row, inserted time.Time) error
 }
 
 type clickhouseWriter struct {
@@ -26,6 +27,11 @@ type clickhouseWriter struct {
 	// asyncTimeout is the busy timeout of async inserts, or 0 for sync
 	// inserts.
 	asyncTimeout time.Duration
+	// adaptiveTimeout says whether the server has the setting of the
+	// adaptive timeout: 0 is not known yet, 1 is yes, 2 is no. ServerVersion
+	// takes a connection and does not obey the context of the caller, so it
+	// is called only until one call passes.
+	adaptiveTimeout atomic.Int32
 }
 
 // asyncSettings gives the settings of an async insert, or no setting when
@@ -37,7 +43,17 @@ func (w *clickhouseWriter) asyncSettings(wait int) clickhouse.Settings {
 		settings["async_insert"] = 1
 		settings["wait_for_async_insert"] = wait
 		settings["async_insert_busy_timeout_ms"] = w.asyncTimeout.Milliseconds()
-		if v, err := w.conn.ServerVersion(); err == nil && (v.Version.Major > 24 || (v.Version.Major == 24 && v.Version.Minor >= 3)) {
+		adaptive := w.adaptiveTimeout.Load()
+		if adaptive == 0 {
+			if v, err := w.conn.ServerVersion(); err == nil {
+				adaptive = 2
+				if v.Version.Major > 24 || (v.Version.Major == 24 && v.Version.Minor >= 3) {
+					adaptive = 1
+				}
+				w.adaptiveTimeout.Store(adaptive)
+			}
+		}
+		if adaptive == 1 {
 			settings["async_insert_use_adaptive_busy_timeout"] = 0
 		}
 	}
@@ -67,14 +83,15 @@ func (w *clickhouseWriter) writeKeys(ctx context.Context, keys []fieldKey, seen 
 // insert: the insert is on the path of a push, and the flush takes the busy
 // timeout. A failed flush is not seen, and its rows are written again in the
 // next window.
-func (w *clickhouseWriter) writeValues(ctx context.Context, rows []row, seen time.Time) error {
+func (w *clickhouseWriter) writeValues(ctx context.Context, rows []row, inserted time.Time) error {
 	stmt, err := w.conn.PrepareBatch(clickhouse.Context(ctx, clickhouse.WithSettings(w.asyncSettings(0))), valuesInsertQuery)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = stmt.Close() }()
 	for _, r := range rows {
-		if err := stmt.Append(w.signal, contextResource.String(), r.p.name, typeString.String(), r.p.value, r.resourceHash, true, seen, seen, seen); err != nil {
+		seen := time.UnixMilli(r.seen)
+		if err := stmt.Append(w.signal, contextResource.String(), r.p.name, typeString.String(), r.p.value, r.resourceHash, true, seen, seen, inserted); err != nil {
 			return err
 		}
 	}
