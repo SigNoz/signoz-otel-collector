@@ -6,6 +6,7 @@ import (
 	"github.com/SigNoz/signoz-otel-collector/pkg/metering"
 	"github.com/SigNoz/signoz-otel-collector/pkg/schema/common"
 	schema "github.com/SigNoz/signoz-otel-collector/pkg/schema/traces"
+	"go.opentelemetry.io/collector/pdata/pcommon"
 	"go.opentelemetry.io/collector/pdata/ptrace"
 	"go.uber.org/zap"
 )
@@ -14,15 +15,43 @@ type traces struct {
 	Logger   *zap.Logger
 	Sizer    metering.Sizer
 	KeySizes map[string]int
+	// sizeOfNoEvents is the size of the events of a span with no events.
+	sizeOfNoEvents int
+	// sizeOfRefsWithNoLinks is the size of the references of a span with no
+	// links. The size depends only on which of the two IDs are set, because
+	// an ID has a fixed length as text. The index is refsIndex.
+	sizeOfRefsWithNoLinks [4]int
+}
+
+func refsIndex(parentSpanID pcommon.SpanID, traceID pcommon.TraceID) int {
+	index := 0
+	if !parentSpanID.IsEmpty() {
+		index |= 1
+	}
+	if !traceID.IsEmpty() {
+		index |= 2
+	}
+	return index
 }
 
 func NewTraces(logger *zap.Logger) metering.Traces {
+	sizer := metering.NewJSONSizer(logger,
+		metering.WithExcludePattern(metering.ExcludeSigNozWorkspaceResourceAttrs),
+		metering.WithExcludePattern(metering.ExcludeSigNozLLMPricingSpanAttrs),
+	)
+	noEvents, _ := schema.NewEventsAndErrorEvents(ptrace.NewSpanEventSlice(), "", false)
+	var refsWithNoLinks [4]int
+	for _, parentSpanID := range []pcommon.SpanID{{}, {1}} {
+		for _, traceID := range []pcommon.TraceID{{}, {1}} {
+			refs, _ := schema.NewOtelSpanRefs(ptrace.NewSpanLinkSlice(), parentSpanID, traceID)
+			refsWithNoLinks[refsIndex(parentSpanID, traceID)] = sizer.SizeOfOtelSpanRefs(refs)
+		}
+	}
 	return &traces{
-		Logger: logger,
-		Sizer: metering.NewJSONSizer(logger,
-			metering.WithExcludePattern(metering.ExcludeSigNozWorkspaceResourceAttrs),
-			metering.WithExcludePattern(metering.ExcludeSigNozLLMPricingSpanAttrs),
-		),
+		Logger:                logger,
+		Sizer:                 sizer,
+		sizeOfNoEvents:        sizer.SizeOfEvents(noEvents),
+		sizeOfRefsWithNoLinks: refsWithNoLinks,
 		KeySizes: map[string]int{
 			"resources_string":  len("\"resources_string\""),
 			"startTimeUnixNano": len("\"startTimeUnixNano\""),
@@ -59,6 +88,15 @@ func (meter *traces) SizePerResource(rtd ptrace.ResourceSpans) int {
 	total := 0
 	resourceAttributesSize := meter.Sizer.SizeOfFlatPcommonMapInMapStringString(rtd.Resource().Attributes())
 
+	sizeOfServiceName := 0
+	serviceName := common.ServiceName(rtd.Resource())
+	serviceNameBytes, err := json.Marshal(serviceName)
+	if err != nil {
+		meter.Logger.Error("cannot marshal service name", zap.Error(err), zap.String("val", serviceName))
+	} else {
+		sizeOfServiceName = len(serviceNameBytes)
+	}
+
 	for j := 0; j < rtd.ScopeSpans().Len(); j++ {
 		scopeSpans := rtd.ScopeSpans().At(j)
 
@@ -66,27 +104,23 @@ func (meter *traces) SizePerResource(rtd ptrace.ResourceSpans) int {
 			span := scopeSpans.Spans().At(k)
 
 			// Size of references
-			sizeOfOtelSpanRefs := 0
-			otelSpanRefs, err := schema.NewOtelSpanRefs(span.Links(), span.ParentSpanID(), span.TraceID())
-			if err != nil {
-				meter.Logger.Error("cannot create span refs", zap.Error(err))
-			} else {
-				sizeOfOtelSpanRefs = meter.Sizer.SizeOfOtelSpanRefs(otelSpanRefs)
-			}
-
-			// Size of service name
-			sizeOfServiceName := 0
-			serviceName := common.ServiceName(rtd.Resource())
-			serviceNameBytes, err := json.Marshal(serviceName)
-			if err != nil {
-				meter.Logger.Error("cannot marshal service name", zap.Error(err), zap.String("val", serviceName))
-			} else {
-				sizeOfServiceName = len(serviceNameBytes)
+			sizeOfOtelSpanRefs := meter.sizeOfRefsWithNoLinks[refsIndex(span.ParentSpanID(), span.TraceID())]
+			if span.Links().Len() > 0 {
+				sizeOfOtelSpanRefs = 0
+				otelSpanRefs, err := schema.NewOtelSpanRefs(span.Links(), span.ParentSpanID(), span.TraceID())
+				if err != nil {
+					meter.Logger.Error("cannot create span refs", zap.Error(err))
+				} else {
+					sizeOfOtelSpanRefs = meter.Sizer.SizeOfOtelSpanRefs(otelSpanRefs)
+				}
 			}
 
 			// Size of events
-			events, _ := schema.NewEventsAndErrorEvents(span.Events(), serviceName, false)
-			sizeOfEvents := meter.Sizer.SizeOfEvents(events)
+			sizeOfEvents := meter.sizeOfNoEvents
+			if span.Events().Len() > 0 {
+				events, _ := schema.NewEventsAndErrorEvents(span.Events(), serviceName, false)
+				sizeOfEvents = meter.Sizer.SizeOfEvents(events)
+			}
 
 			// Size of attributes
 			sizeOfNumberAttributes, sizeOfStringAttributes, sizeOfBoolAttributes := meter.Sizer.SizeOfFlatPcommonMapInNumberStringBool(span.Attributes())
