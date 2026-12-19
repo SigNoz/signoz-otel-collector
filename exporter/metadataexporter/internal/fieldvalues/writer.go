@@ -219,6 +219,9 @@ func (w *Writer) newResourceRows() *resourceRows {
 // failed insert, a later push writes it again. A new resource with no value
 // that can be stored has no rows, and counts as written.
 func (w *Writer) writeResources(ctx context.Context, r *resourceRows) {
+	if len(r.written) == 0 {
+		return
+	}
 	if len(r.rows) > 0 {
 		if r.now < w.valuesRetryAt.Load() {
 			return
@@ -226,7 +229,9 @@ func (w *Writer) writeResources(ctx context.Context, r *resourceRows) {
 		ctx, cancel := context.WithTimeout(ctx, keysFlushTimeout)
 		defer cancel()
 		if err := w.rows.writeValues(ctx, r.rows, time.UnixMilli(r.now)); err != nil {
-			w.valuesRetryAt.Store(r.now + keysFlushInterval.Milliseconds())
+			// The insert can take longer than the retry time, so the time
+			// starts at the failure and not at the start of the push.
+			w.valuesRetryAt.Store(w.now().UnixMilli() + keysFlushInterval.Milliseconds())
 			w.warn("failed to insert field values", zap.Int("rows", len(r.rows)), zap.Error(err))
 			return
 		}

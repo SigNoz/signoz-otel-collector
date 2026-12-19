@@ -173,6 +173,22 @@ WHERE signal = 'logs' AND source = '' AND metric_name = ''
 GROUP BY string_value
 ```
 
+The values of a resource field in a window of the past have the end of the
+window on `first_seen`. The read does not lose a value of the window. It can
+give a value that was seen before and after the window in the same week, and
+not in it:
+
+```sql
+SELECT string_value
+FROM signoz_metadata.distributed_field_values_sets
+WHERE signal = 'logs' AND source = '' AND metric_name = ''
+  AND field_name = 'k8s.pod.name' AND field_context = 'resource'
+  AND field_data_type = 'string'
+  AND toDate(last_seen, 'UTC') >= toDate(toDateTime({start}, 'UTC'), 'UTC')
+GROUP BY string_value
+HAVING min(first_seen) < toDateTime({end}, 'UTC')
+```
+
 The values of a resource field for a filter on another resource field. The
 filter gives the ids of the resources that match, and the read keeps the rows
 of the target field with those ids:
@@ -233,7 +249,8 @@ alone.
 - **A resource counts as written only when the server has its rows.** After
   a failed insert no values are inserted for 15 seconds, and the pushes of
   that time keep nothing. The next push of a resource after that writes it.
-  An insert has at most 30 seconds.
+  The 15 seconds start when the insert fails. An insert ends after 30
+  seconds, or after the `timeout` of the exporter when that is shorter.
 - **The times of a row are the time of the collector** at the push, as for a
   key, and not the times of the records. A record of 23:50 that the collector
   exports at 00:05 gives a row of the new day.

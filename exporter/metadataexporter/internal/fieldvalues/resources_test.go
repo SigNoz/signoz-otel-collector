@@ -59,6 +59,28 @@ func TestResourceIsWrittenOneTimeInAWindow(t *testing.T) {
 	assert.Equal(t, want, rows, "a new day writes the resource again")
 }
 
+// A failed insert can take longer than the retry time. The time in which no
+// values are inserted starts when the insert fails.
+func TestRetryTimeStartsWhenTheInsertFails(t *testing.T) {
+	e, w := newTestWriter(t, Settings{Signal: pipeline.SignalLogs})
+	day := time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)
+	push := func(at time.Time) {
+		e.now = func() time.Time { return at }
+		e.WriteLogs(context.Background(), logsOf(t, map[string]any{"service.name": "checkout"}, nil))
+	}
+	failed := day.Add(2 * keysFlushInterval)
+
+	w.failRows = 1
+	w.beforeFailedRows = func() { e.now = func() time.Time { return failed } }
+	push(day)
+	push(failed.Add(keysFlushInterval - time.Millisecond))
+	assert.Equal(t, 1, w.valueInserts, "no insert in the retry time after the failure")
+
+	push(failed.Add(keysFlushInterval))
+	rows, _ := w.takeRows()
+	assert.Equal(t, []string{"service.name=checkout"}, rows)
+}
+
 // The id of a resource is the hash in the fingerprint that the logs and
 // traces exporters store for it, so a row of this table and a row of a
 // resource table of a signal have the same number for the same resource.

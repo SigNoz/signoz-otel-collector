@@ -26,6 +26,8 @@ type fakeWriter struct {
 	failRows int
 	// valueInserts counts the calls of writeValues.
 	valueInserts int
+	// beforeFailedRows runs in an insert of values that fails.
+	beforeFailedRows func()
 	// waiting is closed by the next insert, which then waits for the end of
 	// its context.
 	waiting chan struct{}
@@ -50,6 +52,9 @@ func (w *fakeWriter) writeValues(_ context.Context, rows []row, _ time.Time) err
 	w.valueInserts++
 	if w.failRows > 0 {
 		w.failRows--
+		if w.beforeFailedRows != nil {
+			w.beforeFailedRows()
+		}
 		return errors.New("insert failed")
 	}
 	w.rows = append(w.rows, rows...)
