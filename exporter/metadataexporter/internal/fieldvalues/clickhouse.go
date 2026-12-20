@@ -17,8 +17,8 @@ const valuesInsertQuery = "INSERT INTO signoz_metadata.distributed_field_values_
 
 const overLimitInsertQuery = "INSERT INTO signoz_metadata.distributed_field_days_over_limit (signal, field_context, field_name, field_data_type, day)"
 
-// The rows of two collectors for one field and day are equal, and a field
-// has a row for each day on which a collector counted it over its limit.
+// A field has a row for each day on which a collector counted it over its
+// limit, and the rows of two collectors for one day are equal.
 const overLimitQuery = `SELECT field_context, field_name, field_data_type
 FROM signoz_metadata.distributed_field_days_over_limit
 WHERE signal = ? AND source = '' AND metric_name = '' AND day >= ?
@@ -129,16 +129,18 @@ func (w *clickhouseWriter) readOverLimit(ctx context.Context, since uint64) ([]f
 	defer func() { _ = rows.Close() }()
 	var fields []fieldKey
 	for rows.Next() {
-		var fieldContext, name, fieldDataType string
-		if err := rows.Scan(&fieldContext, &name, &fieldDataType); err != nil {
+		var contextName, name, typeName string
+		if err := rows.Scan(&contextName, &name, &typeName); err != nil {
 			return nil, err
 		}
 		// A later version of the writer can have a context or a data type
 		// that this version does not know. It has no field with such a key.
-		ctx, okContext := parseFieldContext(fieldContext)
-		dataType, okType := parseDataType(fieldDataType)
+		k := fieldKey{name: name}
+		var okContext, okType bool
+		k.ctx, okContext = parseFieldContext(contextName)
+		k.dataType, okType = parseDataType(typeName)
 		if okContext && okType {
-			fields = append(fields, fieldKey{ctx: ctx, dataType: dataType, name: name})
+			fields = append(fields, k)
 		}
 	}
 	return fields, rows.Err()

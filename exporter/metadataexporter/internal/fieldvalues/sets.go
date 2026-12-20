@@ -125,6 +125,12 @@ func (p *push) addOutside(resource, set uint64, pairs []pair, i int) {
 			return
 		}
 		p.samples = append(p.samples, sample{id: id, field: pr.field})
+		// A full sample says that the field still has more new values in
+		// the day than its limit. The row of the day keeps the field out
+		// on a collector that starts.
+		if pr.field.sampleFull(p.day) {
+			p.w.fieldPassed(overField{key: pr.field.key, day: p.day})
+		}
 	case write && !pr.in:
 		// The fields of a record are counted with its set. A field of an
 		// event is counted here.

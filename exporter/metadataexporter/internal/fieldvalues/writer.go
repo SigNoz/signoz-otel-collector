@@ -33,8 +33,8 @@ const (
 	warnInterval    = time.Minute
 	// overLimitDays is the count of UTC days, with the day of the row, for
 	// which a field with a row in field_days_over_limit is out on a
-	// collector that starts. A week keeps a restart from counting the field
-	// from zero each day, and lets a field with fewer values come back.
+	// collector that starts. A field that is over its limit only on the
+	// work days of a week stays out over the other days.
 	overLimitDays = 7
 	// overLimitInterval is the time between two reads of the rows. Until
 	// its read, a collector has only its own count of a field.

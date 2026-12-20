@@ -77,6 +77,9 @@ func (p *push) addResource(attrs pcommon.Map, flattenMaps bool) uint64 {
 		}
 		key := mix64(mix64(id^xxhash.Sum64String(name)) ^ valueHash(v))
 		if write, ahead := p.plan(key); write || ahead {
+			if write {
+				fields.countOutside(p.day, name)
+			}
 			p.addResourceRows(name, v, flattenMaps, id, false, p.mark(key, ahead))
 		}
 	}

@@ -469,7 +469,8 @@ than its limit:
 The row has the key of the field, so `user.id` as a string and `user.id` as
 a number are two fields. The table is a `ReplacingMergeTree` with all
 columns in its sort key: the rows of two collectors for one field and day
-are one row.
+are one row. A row is kept for 30 days, as a row of `field_values_sets`
+is, so each day of the stored values has its rows.
 
 Three collectors A, B and C, and `user.id` with a limit of 1,024 values:
 
@@ -479,9 +480,14 @@ Three collectors A, B and C, and `user.id` with a limit of 1,024 values:
    `user.id` out of its sets, with no count of its own.
 3. C starts on the next day. It reads the rows before its first push, so
    its first set has no `user.id`.
+4. On each later day on which a collector writes a full sample of
+   `user.id`, that collector inserts the row of the day.
 
-- **The collector writes a row when its own count passes the limit.** The
-  insert is not on the path of a push. After a failed insert the row waits
+- **The collector writes a row when its own count passes the limit.** For
+  a field that is out already, the count is of the rows that the collector
+  writes for it in the day: the sample of a record field is full, or a
+  resource attribute has more new values than its limit. The insert is not
+  on the path of a push. After a failed insert the row waits
   for the next interval. A collector that stops before the insert loses the
   row, and the field is counted from zero after the start.
 - **Each collector reads the rows at its start and then every 5 minutes.**
@@ -491,16 +497,14 @@ Three collectors A, B and C, and `user.id` with a limit of 1,024 values:
   start waits at most 5 seconds for the read. After a failed read the
   collector has its own counts only.
 - **A row takes the field out for 7 days on a collector that starts.** The
-  day of the row is the first of the 7. A restart then does not count a
-  field such as a request id from zero each day.
+  day of the row is the first of the 7. A field such as a request id has a
+  row for each day, so it is never counted from zero. A field that is over
+  its limit only on the work days of a week stays out over the other days.
 - **A running collector never brings a field back.** The ids that it wrote
   ahead for the next day have the field out. A field comes back when a
-  collector starts and no row of the last 7 days has the field. If it still
-  has too many values, the count of that collector passes the limit again
-  and the field has a new row.
-- **A field that is out has no row for the later days.** The collector does
-  not count a field that is out. So the table does not say on which days a
-  field was out: a running collector keeps a field out after the 7 days.
+  collector starts and no row of the last 7 days has the field. Until all
+  collectors have started again, some have the field in their sets and
+  some do not, and a set of one record has two ids.
 - **The limit is still the count of one collector.** No read adds the
   values that two collectors have of one field. A field with values that
   no collector has more than the limit of stays in the sets on all of them.

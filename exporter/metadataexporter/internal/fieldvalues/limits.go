@@ -92,6 +92,10 @@ type resourceFields struct {
 	mu     sync.Mutex
 	day    uint64
 	counts map[string]valueCount
+	// outside counts the new values of outsideDay of each attribute that is
+	// out of the id.
+	outsideDay uint64
+	outside    map[string]uint64
 
 	// over holds the attributes that are not in the id of a resource: those
 	// that passed their limit here, and those with a row of another
@@ -150,6 +154,25 @@ func (f *resourceFields) countResource(day uint64, attrs iter.Seq2[string, pcomm
 	}
 	f.over.Store(&next)
 	return next
+}
+
+// countOutside counts a new value of an attribute that is out of the id.
+// An attribute with more new values in the day than its limit gets a row
+// for the day, so that it stays out on a collector that starts.
+func (f *resourceFields) countOutside(day uint64, name string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.outside == nil || day > f.outsideDay {
+		f.outsideDay, f.outside = day, make(map[string]uint64)
+	}
+	n, counted := f.outside[name]
+	if !counted {
+		name = strings.Clone(name)
+	}
+	f.outside[name] = n + 1
+	if n == f.limit {
+		f.passed(overField{key: fieldKey{ctx: contextResource, dataType: typeString, name: name}, day: day})
+	}
 }
 
 // markOver takes the attributes out of the id of a resource, as their rows

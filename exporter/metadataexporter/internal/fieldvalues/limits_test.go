@@ -30,11 +30,24 @@ func TestFieldThatPassesItsLimitGetsARowForItsDay(t *testing.T) {
 	e.writeOverLimit(context.Background(), keysFlushTimeout)
 	assert.ElementsMatch(t, want, w.overLimit, "the rows of a failed insert come again; service.name has no limit")
 
-	w.overLimit = nil
-	e.now = func() time.Time { return noon.Add(24 * time.Hour) }
-	e.WriteLogs(context.Background(), logsOf(t, map[string]any{"service.name": "svc-5", "k8s.pod.uid": "uid-5"}, map[string]any{"user.id": "u5"}))
-	e.writeOverLimit(context.Background(), keysFlushTimeout)
-	assert.Empty(t, w.overLimit, "a field that is out is not counted, so it has no row for a later day")
+	// On a later day the fields are out. They get a row for the day only
+	// when they have more new values in it than their limit.
+	nextDay := noon.Add(24 * time.Hour)
+	e.now = func() time.Time { return nextDay }
+	for i, n := range []string{"5", "6", "7"} {
+		w.overLimit = nil
+		e.WriteLogs(context.Background(), logsOf(t,
+			map[string]any{"service.name": "svc-" + n, "k8s.pod.uid": "uid-" + n},
+			map[string]any{"http.method": "GET", "user.id": "u" + n}))
+		e.writeOverLimit(context.Background(), keysFlushTimeout)
+		if i < 2 {
+			assert.Empty(t, w.overLimit, "value %d of the day", i+1)
+		}
+	}
+	for i := range want {
+		want[i].day = utcDay(nextDay)
+	}
+	assert.ElementsMatch(t, want, w.overLimit, "the third value of the day is over the limit of 2")
 }
 
 func TestFieldWithARowIsOutFromTheFirstPush(t *testing.T) {
