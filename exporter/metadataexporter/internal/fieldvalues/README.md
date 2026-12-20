@@ -397,11 +397,12 @@ SETTINGS distributed_product_mode = 'local'
   number is in `number_value`, with an empty `string_value`. A bool is the
   string `true` or `false`. Each element of an array of a body that is not
   an object is a value of the key of the array, with the data type of the
-  array.
+  array. A path below an array of objects, such as `items[].sku`, has a
+  value for each object of the array.
 - **A field with no value that is stored is not a part of the set.** These
   are an empty string, a string of more than 256 bytes, NaN and the
-  infinities, a map, a slice and bytes, the message of a body, and an array
-  of objects. Records that differ only in such fields have one set.
+  infinities, a map, a slice and bytes, the message of a body, and the key of
+  an array of objects. Records that differ only in such fields have one set.
 - **A name that a record has two times has one row**, with the last value,
   as for a resource.
 - **A field of a span event is not in a set.** Spans that differ only in

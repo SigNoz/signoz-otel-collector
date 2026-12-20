@@ -60,6 +60,9 @@ type push struct {
 	values bool
 
 	hasher fingerprint.MapHasher
+	// bodyArrays is the count of the arrays of objects that the walk of a
+	// body is in. A path below such an array has a value for each object.
+	bodyArrays int
 	// pairs holds the fields of the record that the walk is at. The fields
 	// of its scope are first.
 	pairs []pair
@@ -136,7 +139,9 @@ func (p *push) addNumber(ctx fieldContext, dataType dataType, name string, value
 	pr := p.addField(ctx, dataType, name)
 	if p.values && !math.IsNaN(value) && !math.IsInf(value, 0) {
 		pr.num = value
-		p.setValue(pr, math.Float64bits(value))
+		// The count of values needs a hash: the bits of the numbers of a
+		// small range differ only in a few places.
+		p.setValue(pr, mix64(math.Float64bits(value)))
 	}
 }
 

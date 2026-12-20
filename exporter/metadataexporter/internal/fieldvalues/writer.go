@@ -97,6 +97,11 @@ type Writer struct {
 	// so a missing table cannot flood the log.
 	lastWarn atomic.Int64
 
+	// confirmMu makes one step of the check of what a push counted and the
+	// mark of its ids. Without it, two pushes with the same new set, whose
+	// inserts end together, both keep the place of the set in the count.
+	confirmMu sync.Mutex
+
 	// valuesRetryAt is the time in Unix milliseconds before which no values
 	// are inserted. A failed insert sets it, so that a server that fails does
 	// not get an insert from each push. The pushes in between record their
@@ -355,6 +360,7 @@ func (w *Writer) writeRows(ctx context.Context, p *push) {
 	// Another push can have the same set or sample value in an insert at
 	// the same time. Only the first that passes keeps its place in the
 	// count.
+	w.confirmMu.Lock()
 	var id [8]byte
 	notCounted := func(hash uint64) bool {
 		if err != nil {
@@ -378,7 +384,6 @@ func (w *Writer) writeRows(ctx context.Context, p *push) {
 		// The insert can take longer than the retry time, so the time
 		// starts at the failure and not at the start of the push.
 		w.valuesRetryAt.Store(w.now().UnixMilli() + keysFlushInterval.Milliseconds())
-		w.warn("failed to insert field values", zap.Int("rows", len(p.rows)), zap.Error(err))
 		p.values = false
 	} else {
 		w.ids.Apply(func(yield func([]byte, int64) bool) {
@@ -389,6 +394,10 @@ func (w *Writer) writeRows(ctx context.Context, p *push) {
 				}
 			}
 		})
+	}
+	w.confirmMu.Unlock()
+	if err != nil {
+		w.warn("failed to insert field values", zap.Int("rows", len(p.rows)), zap.Error(err))
 	}
 	clear(p.rows)
 	p.rows = p.rows[:0]

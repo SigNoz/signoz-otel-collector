@@ -146,7 +146,7 @@ func TestValueRowsOfLogsHaveTheKeyOfTheirField(t *testing.T) {
 		require.NoError(t, lr.Body().SetEmptyMap().FromRaw(map[string]any{
 			"message": message,
 			"user":    map[string]any{"plan": "pro", "seats": int64(4)},
-			"items":   []any{map[string]any{"sku": "a1"}},
+			"items":   []any{map[string]any{"sku": "a1"}, map[string]any{"sku": "a2"}},
 			"tags":    []any{"x", "y"},
 			"mixed":   []any{"x", int64(2)},
 			"paid":    true,
@@ -179,6 +179,7 @@ func TestValueRowsOfLogsHaveTheKeyOfTheirField(t *testing.T) {
 		`attribute http.status float64 = 200`,
 		`attribute retried bool = "true"`,
 		`body items[].sku string = "a1"`,
+		`body items[].sku string = "a2"`,
 		`body mixed []dynamic = "x"`,
 		`body mixed []dynamic = 2`,
 		`body paid bool = "true"`,
@@ -375,6 +376,56 @@ func TestSetOfTwoInsertsAtTheSameTimeIsCountedOneTime(t *testing.T) {
 	push("/pay")
 	assert.Equal(t, 3, w.valueInserts)
 	assert.EqualValues(t, 2, e.sets.Load().of(fingerprint.FingerprintHash(map[string]any{"service.name": "checkout"})).Load())
+}
+
+// The inserts of pushes at the same time end together when the server joins
+// them into one flush. Each set must still take one place of the limit of
+// its resource.
+func TestSetOfInsertsThatEndTogetherIsCountedOneTime(t *testing.T) {
+	e, w := newTestWriter(t, Settings{Signal: pipeline.SignalLogs})
+	const pushers, sets = 8, 200
+	for i := 0; i < sets; i++ {
+		var arrived, done sync.WaitGroup
+		release := make(chan struct{})
+		w.beforeRows = func() {
+			arrived.Done()
+			<-release
+		}
+		arrived.Add(pushers)
+		for p := 0; p < pushers; p++ {
+			done.Add(1)
+			go func() {
+				defer done.Done()
+				e.WriteLogs(context.Background(), logsWith(t, map[string]any{"service.name": "checkout"}, map[string]any{"url.path": fmt.Sprintf("/item/%d", i)}))
+			}()
+		}
+		arrived.Wait()
+		close(release)
+		done.Wait()
+	}
+	assert.EqualValues(t, sets, e.sets.Load().of(fingerprint.FingerprintHash(map[string]any{"service.name": "checkout"})).Load())
+}
+
+func TestNumberFieldOverItsLimitLeavesTheSets(t *testing.T) {
+	e, w := newTestWriter(t, Settings{Signal: pipeline.SignalLogs})
+	e.records.limit = 100
+	var records []map[string]any
+	for i := 1; i <= 1000; i++ {
+		records = append(records, map[string]any{"http.method": "GET", "order.id": int64(i)})
+	}
+	e.WriteLogs(context.Background(), logsWith(t, map[string]any{"service.name": "checkout"}, records...))
+	inSets, sample := 0, 0
+	for _, r := range w.rows {
+		switch {
+		case r.key.name != "order.id":
+		case r.inHash:
+			inSets++
+		default:
+			sample++
+		}
+	}
+	assert.InDelta(t, 100, inSets, 20, "the count is an estimate")
+	assert.Equal(t, 101, sample)
 }
 
 // A map from the wire can have a name two times. The exporters of the

@@ -81,7 +81,9 @@ func (p *push) walkBody(prefix string, val pcommon.Value, level int) {
 			el := s.At(i)
 			switch el.Type() {
 			case pcommon.ValueTypeMap:
+				p.bodyArrays++
 				p.walkBody(prefix+bodyArraySuffix, el, level)
+				p.bodyArrays--
 				objects = true
 			case pcommon.ValueTypeSlice:
 				return
@@ -158,7 +160,7 @@ func (p *push) addBodyValue(path string, val pcommon.Value, array dataType) {
 		}
 		p.addField(contextBody, dataType, path)
 	}
-	if array != 0 && len(p.pairs) > added {
+	if (array != 0 || p.bodyArrays > 0) && len(p.pairs) > added {
 		p.pairs[added].repeats = true
 	}
 }

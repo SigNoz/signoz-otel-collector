@@ -33,6 +33,8 @@ type fakeWriter struct {
 	beforeFailedRows func()
 	// duringRows runs one time, at the start of the next insert of values.
 	duringRows func()
+	// beforeRows runs at the start of each insert of values.
+	beforeRows func()
 	// waiting is closed by the next insert, which then waits for the end of
 	// its context.
 	waiting chan struct{}
@@ -79,6 +81,9 @@ func (w *fakeWriter) writeKeys(ctx context.Context, keys []fieldKey, _ time.Time
 }
 
 func (w *fakeWriter) writeValues(_ context.Context, rows []row, _ time.Time) error {
+	if w.beforeRows != nil {
+		w.beforeRows()
+	}
 	if during := w.duringRows; during != nil {
 		w.duringRows = nil
 		during()
