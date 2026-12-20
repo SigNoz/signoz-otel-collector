@@ -35,6 +35,15 @@ func (c fieldContext) String() string {
 	return ""
 }
 
+func parseFieldContext(s string) (fieldContext, bool) {
+	for c := contextResource; c <= contextBody; c++ {
+		if c.String() == s {
+			return c, true
+		}
+	}
+	return 0, false
+}
+
 // dataType is the data type of a field key: the type with which the exporter
 // of the signal stores the field. The array types are those of the paths of
 // JSON bodies, as the JSON writer names them.
@@ -77,6 +86,15 @@ func (d dataType) String() string {
 		return "[]dynamic"
 	}
 	return ""
+}
+
+func parseDataType(s string) (dataType, bool) {
+	for d := typeString; d <= typeArrayDynamic; d++ {
+		if d.String() == s {
+			return d, true
+		}
+	}
+	return 0, false
 }
 
 type fieldKey struct {

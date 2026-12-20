@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -35,6 +36,31 @@ type fakeWriter struct {
 	// waiting is closed by the next insert, which then waits for the end of
 	// its context.
 	waiting chan struct{}
+
+	overLimit     []overField
+	failOverLimit int
+	// inDatabase is the result of the read of the fields over their limit,
+	// and since is the first day of the last read.
+	inDatabase []fieldKey
+	failRead   bool
+	since      uint64
+}
+
+func (w *fakeWriter) writeOverLimit(_ context.Context, fields []overField) error {
+	if w.failOverLimit > 0 {
+		w.failOverLimit--
+		return errors.New("insert failed")
+	}
+	w.overLimit = append(w.overLimit, fields...)
+	return nil
+}
+
+func (w *fakeWriter) readOverLimit(_ context.Context, since uint64) ([]fieldKey, error) {
+	w.since = since
+	if w.failRead {
+		return nil, errors.New("read failed")
+	}
+	return slices.Clone(w.inDatabase), nil
 }
 
 func (w *fakeWriter) writeKeys(ctx context.Context, keys []fieldKey, _ time.Time) error {

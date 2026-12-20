@@ -8,6 +8,10 @@ It also writes the values of the fields of logs and traces to
 `signoz_metadata.field_values_sets`: see "Resource values" and "Record
 values" below. The values of the labels of metrics are not written yet.
 
+A field with too many values has a row in
+`signoz_metadata.field_days_over_limit`, which all collectors read: see
+"Fields over their limit" below.
+
 The key list of a signal must be complete. A reader must be able to list every
 field that the stored data has, with the name and the data type under which
 the exporter of the signal stores it.
@@ -302,9 +306,10 @@ alone.
   when its resource is new for the collector on the day, so a resource that
   was written ahead on the day before adds nothing. A signal counts at
   most 4,096 attribute names, which is 4 MiB; a later name is not counted and
-  stays in the id. At most 4,096 names leave the id. A restart of the collector loses the counts, and each
-  collector counts alone, so each collector writes up to 100,000 values of
-  an attribute as full resources before the attribute leaves the id.
+  stays in the id. At most 4,096 names leave the id. Each collector counts
+  alone, and a restart loses the counts. The attributes over their limit
+  are shared between the collectors and kept over a restart: see "Fields
+  over their limit".
 - **The limit does not stop the values.** Each new value of an attribute
   over its limit is still written, so a push with a new value has an insert
   and waits for it. The ids of these values are in the same set as the ids
@@ -418,8 +423,9 @@ SETTINGS distributed_product_mode = 'local'
   HyperLogLog count with an error of about 6.5%, in 256 bytes for each
   field. A signal counts the first 16,384 fields that it sees after a start,
   which is 4 MiB. A later field has its key and no values. Each collector
-  counts alone, so each collector writes up to the limit of values of a
-  field in sets before the field leaves them.
+  counts alone, and a restart loses the counts. The fields over their limit
+  are shared between the collectors and kept over a restart: see "Fields
+  over their limit".
 - **A resource has a limit of sets.** The fields of a resource can have
   more combinations of values than a store can hold. After 16,384 new sets
   of a resource in a UTC day, the writer makes no new set for it. Each
@@ -435,7 +441,7 @@ SETTINGS distributed_product_mode = 'local'
   dropped id is written one more time, and it takes one more place of the
   limit of its resource.
 - **The limits are not measured on the data of a tenant.** They are
-  constants of this package until the limits come from the database.
+  constants of this package.
 - **The insert is the insert of the resources.** A push inserts its new
   resources and its new sets together and waits for the server. After a
   start of the collector most sets are new, so most pushes have an insert
@@ -443,3 +449,60 @@ SETTINGS distributed_product_mode = 'local'
   rows inserts them in parts, so that it does not hold all of them at one
   time. In the 15 seconds after a failed insert, a push records its keys
   only.
+
+## Fields over their limit
+
+`signoz_metadata.field_days_over_limit` (migration 1005) has one row for a
+field and a UTC day on which a collector counted more values of the field
+than its limit:
+
+| Column | Example |
+|---|---|
+| `signal` | `logs` |
+| `source` | empty |
+| `metric_name` | empty |
+| `field_context` | `attribute` |
+| `field_name` | `user.id` |
+| `field_data_type` | `string` |
+| `day` | `2026-11-24` |
+
+The row has the key of the field, so `user.id` as a string and `user.id` as
+a number are two fields. The table is a `ReplacingMergeTree` with all
+columns in its sort key: the rows of two collectors for one field and day
+are one row.
+
+Three collectors A, B and C, and `user.id` with a limit of 1,024 values:
+
+1. At 12:00 the count of A passes 1,024. A takes `user.id` out of its sets
+   and inserts the row of the day.
+2. B has counted 300 values. At its next read B finds the row and takes
+   `user.id` out of its sets, with no count of its own.
+3. C starts on the next day. It reads the rows before its first push, so
+   its first set has no `user.id`.
+
+- **The collector writes a row when its own count passes the limit.** The
+  insert is not on the path of a push. After a failed insert the row waits
+  for the next interval. A collector that stops before the insert loses the
+  row, and the field is counted from zero after the start.
+- **Each collector reads the rows at its start and then every 5 minutes.**
+  The first read after the start comes after a random time, so the
+  collectors of a deployment do not read together. The read is one query on
+  the sort key of this table. It does not read `field_values_sets`. The
+  start waits at most 5 seconds for the read. After a failed read the
+  collector has its own counts only.
+- **A row takes the field out for 7 days on a collector that starts.** The
+  day of the row is the first of the 7. A restart then does not count a
+  field such as a request id from zero each day.
+- **A running collector never brings a field back.** The ids that it wrote
+  ahead for the next day have the field out. A field comes back when a
+  collector starts and no row of the last 7 days has the field. If it still
+  has too many values, the count of that collector passes the limit again
+  and the field has a new row.
+- **A field that is out has no row for the later days.** The collector does
+  not count a field that is out. So the table does not say on which days a
+  field was out: a running collector keeps a field out after the 7 days.
+- **The limit is still the count of one collector.** No read adds the
+  values that two collectors have of one field. A field with values that
+  no collector has more than the limit of stays in the sets on all of them.
+- **A missing table does not stop the writer.** The read and the insert
+  fail with a warning, and each collector counts alone.

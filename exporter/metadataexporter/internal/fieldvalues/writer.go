@@ -6,6 +6,7 @@ package fieldvalues
 import (
 	"context"
 	"encoding/binary"
+	"math/rand/v2"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -30,6 +31,17 @@ const (
 	// not hold up the stop of the collector.
 	keysStopTimeout = 5 * time.Second
 	warnInterval    = time.Minute
+	// overLimitDays is the count of UTC days, with the day of the row, for
+	// which a field with a row in field_days_over_limit is out on a
+	// collector that starts. A week keeps a restart from counting the field
+	// from zero each day, and lets a field with fewer values come back.
+	overLimitDays = 7
+	// overLimitInterval is the time between two reads of the rows. Until
+	// its read, a collector has only its own count of a field.
+	overLimitInterval = 5 * time.Minute
+	// overLimitStartTimeout bounds the read at the start, so a slow server
+	// does not hold up the start of the collector.
+	overLimitStartTimeout = 5 * time.Second
 )
 
 type Settings struct {
@@ -67,6 +79,12 @@ type Writer struct {
 	sets    atomic.Pointer[setCounts]
 	maxSets uint32
 
+	// passed holds the fields that passed their limit by the count of this
+	// collector, until their rows are in field_days_over_limit.
+	passedMu  sync.Mutex
+	passed    []overField
+	passedNow chan struct{}
+
 	keysNow  chan struct{}
 	stop     chan struct{}
 	stopOnce sync.Once
@@ -99,27 +117,34 @@ func newWriter(set Settings, rows rowWriter) (*Writer, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Writer{
-		signal:   set.Signal,
-		logger:   set.Logger,
-		rows:     rows,
-		bodyJSON: set.BodyJSON,
-		now:      time.Now,
-		keys:     newFieldKeys(),
-		ids:      ids,
-		fields:   &resourceFields{limit: maxResourceFieldValues},
-		records:  &recordFields{limit: maxRecordFieldValues, topLevelLimit: maxTopLevelFieldValues},
-		maxSets:  maxSetsPerResource,
-		keysNow:  make(chan struct{}, 1),
-		stop:     make(chan struct{}),
-	}, nil
+	w := &Writer{
+		signal:    set.Signal,
+		logger:    set.Logger,
+		rows:      rows,
+		bodyJSON:  set.BodyJSON,
+		now:       time.Now,
+		keys:      newFieldKeys(),
+		ids:       ids,
+		maxSets:   maxSetsPerResource,
+		passedNow: make(chan struct{}, 1),
+		keysNow:   make(chan struct{}, 1),
+		stop:      make(chan struct{}),
+	}
+	w.fields = &resourceFields{limit: maxResourceFieldValues, passed: w.fieldPassed}
+	w.records = &recordFields{limit: maxRecordFieldValues, topLevelLimit: maxTopLevelFieldValues, passed: w.fieldPassed}
+	return w, nil
 }
 
+// Start reads the fields over their limit before the first push. Without
+// the read, the first pushes write the sets with such a field in their
+// hash, and write them again after the read.
 func (w *Writer) Start() {
+	w.readOverLimit(context.Background(), overLimitStartTimeout)
 	ctx, cancel := context.WithCancel(context.Background())
 	w.cancelFlush = cancel
-	w.wg.Add(1)
+	w.wg.Add(2)
 	go w.keysLoop(ctx)
+	go w.overLimitLoop(ctx)
 }
 
 // Shutdown inserts the keys that wait and stops the writer.
@@ -180,6 +205,84 @@ func (w *Writer) flushKeys(ctx context.Context, timeout time.Duration) {
 		w.mu.Unlock()
 		ids, keys = ids[n:], keys[n:]
 	}
+}
+
+// overLimitLoop shares the fields over their limit with the other
+// collectors. It writes a field soon after its count passes the limit, and
+// reads the fields of all collectors at each interval.
+func (w *Writer) overLimitLoop(ctx context.Context) {
+	defer w.wg.Done()
+	// The collectors of a deployment start at the same time. A random first
+	// wait keeps their reads apart.
+	timer := time.NewTimer(rand.N(overLimitInterval))
+	defer timer.Stop()
+	for {
+		select {
+		case <-w.stop:
+			w.writeOverLimit(context.Background(), keysStopTimeout)
+			return
+		case <-w.passedNow:
+			w.writeOverLimit(ctx, keysFlushTimeout)
+		case <-timer.C:
+			w.writeOverLimit(ctx, keysFlushTimeout)
+			w.readOverLimit(ctx, keysFlushTimeout)
+			timer.Reset(overLimitInterval)
+		}
+	}
+}
+
+func (w *Writer) fieldPassed(f overField) {
+	w.passedMu.Lock()
+	w.passed = append(w.passed, f)
+	w.passedMu.Unlock()
+	select {
+	case w.passedNow <- struct{}{}:
+	default:
+	}
+}
+
+// writeOverLimit inserts the rows of the fields that passed their limit
+// here. After a failed insert they wait for the next interval.
+func (w *Writer) writeOverLimit(ctx context.Context, timeout time.Duration) {
+	w.passedMu.Lock()
+	fields := w.passed
+	w.passed = nil
+	w.passedMu.Unlock()
+	if len(fields) == 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	if err := w.rows.writeOverLimit(ctx, fields); err != nil {
+		w.warn("failed to insert the fields over their limit", zap.Int("fields", len(fields)), zap.Error(err))
+		w.passedMu.Lock()
+		w.passed = append(fields, w.passed...)
+		w.passedMu.Unlock()
+	}
+}
+
+// readOverLimit takes the fields with a row of one of the last days out, as
+// the count of this collector does. It never brings a field back: see
+// recordField.out. After a failed read the collector has its own counts.
+func (w *Writer) readOverLimit(ctx context.Context, timeout time.Duration) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	fields, err := w.rows.readOverLimit(ctx, utcDay(w.now())-overLimitDays+1)
+	if err != nil {
+		w.warn("failed to read the fields over their limit", zap.Error(err))
+		return
+	}
+	var resource []string
+	records := fields[:0]
+	for _, k := range fields {
+		if k.ctx == contextResource {
+			resource = append(resource, k.name)
+		} else {
+			records = append(records, k)
+		}
+	}
+	w.fields.markOver(resource)
+	w.records.markOut(records)
 }
 
 func utcDay(t time.Time) uint64 {

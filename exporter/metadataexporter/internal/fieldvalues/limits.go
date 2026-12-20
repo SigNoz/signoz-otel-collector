@@ -73,21 +73,33 @@ func valueHash(v pcommon.Value) uint64 {
 	return xxhash.Sum64String(v.AsString())
 }
 
+// overField is a field and the UTC day on which a collector counted more
+// values of it than its limit. It is one row of field_days_over_limit.
+type overField struct {
+	key fieldKey
+	day uint64
+}
+
 // resourceFields counts the new values of each resource attribute of a
 // signal in the UTC day, and holds the attributes over their limit. The
 // counts are those of one collector, and a restart loses them.
 type resourceFields struct {
 	limit uint64
+	// passed gets each attribute that passes its limit by the count of this
+	// collector. It runs under the lock.
+	passed func(overField)
 
 	mu     sync.Mutex
 	day    uint64
 	counts map[string]valueCount
 
-	// over holds the attributes that are not in the id of a resource. It is
-	// replaced and never changed, so it is read with no lock. An attribute
-	// stays in it until the collector restarts. If it came back on a later
-	// day, the ids that were written ahead for that day would not be the
-	// ids of the day, and each resource would be written at 00:00 UTC.
+	// over holds the attributes that are not in the id of a resource: those
+	// that passed their limit here, and those with a row of another
+	// collector. It is replaced and never changed, so it is read with no
+	// lock. An attribute stays in it until the collector restarts. If it
+	// came back on a later day, the ids that were written ahead for that
+	// day would not be the ids of the day, and each resource would be
+	// written at 00:00 UTC.
 	over atomic.Pointer[map[string]struct{}]
 }
 
@@ -131,11 +143,32 @@ func (f *resourceFields) countResource(day uint64, attrs iter.Seq2[string, pcomm
 	next := make(map[string]struct{}, len(over)+len(passed))
 	maps.Copy(next, over)
 	for _, name := range passed {
-		next[strings.Clone(name)] = struct{}{}
 		delete(f.counts, name)
+		name = strings.Clone(name)
+		next[name] = struct{}{}
+		f.passed(overField{key: fieldKey{ctx: contextResource, dataType: typeString, name: name}, day: day})
 	}
 	f.over.Store(&next)
 	return next
+}
+
+// markOver takes the attributes out of the id of a resource, as their rows
+// in the database say.
+func (f *resourceFields) markOver(names []string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	over := f.overLimit()
+	next := make(map[string]struct{}, len(over)+len(names))
+	maps.Copy(next, over)
+	for _, name := range names {
+		if name != serviceNameField && len(next) < maxCountedResourceFields {
+			next[name] = struct{}{}
+			delete(f.counts, name)
+		}
+	}
+	if len(next) != len(over) {
+		f.over.Store(&next)
+	}
 }
 
 const (
@@ -162,12 +195,13 @@ const (
 )
 
 type recordField struct {
+	key fieldKey
 	// id is that of the key of the field.
 	id    uint64
 	limit uint64
-	// out says that the field passed its limit of values. From then until
-	// the collector restarts it is not in the hash of a set, and its values
-	// are a sample. If it came back on a later day, the ids of the sets
+	// out says that the field passed its limit of values, here or on
+	// another collector. From then until the collector restarts it is not
+	// in the hash of a set, and its values are a sample. If it came back on a later day, the ids of the sets
 	// that were written ahead for that day would not be the ids of the day.
 	out atomic.Bool
 	// samples has the UTC day in its high half, and in its low half the
@@ -215,10 +249,16 @@ func (f *recordField) releaseSample(day uint64) {
 // restart loses them.
 type recordFields struct {
 	limit, topLevelLimit uint64
+	// passed gets each field that passes its limit by the count of this
+	// collector. It runs under the lock.
+	passed func(overField)
 
 	mu  sync.Mutex
 	day uint64
 	n   int
+	// outInDatabase holds the ids of the keys with a row in the database.
+	// A field that is new here starts out of the hash when it has one.
+	outInDatabase map[uint64]struct{}
 
 	// table holds the counted fields: each at the place of its id, or at
 	// the next free place after it. A field is added under the lock and
@@ -257,7 +297,13 @@ func (f *recordFields) admit(k fieldKey, id uint64) *recordField {
 	if k.ctx == contextSpan || k.ctx == contextLog {
 		limit = f.topLevelLimit
 	}
-	field := &recordField{id: id, limit: limit, count: make(valueCount, recordValueRegisters)}
+	k.name = strings.Clone(k.name)
+	field := &recordField{key: k, id: id, limit: limit}
+	if _, out := f.outInDatabase[id]; out {
+		field.out.Store(true)
+	} else {
+		field.count = make(valueCount, recordValueRegisters)
+	}
 	f.table[i].Store(field)
 	f.n++
 	f.full.Store(f.n >= maxCountedRecordFields)
@@ -288,9 +334,32 @@ func (f *recordFields) count(day uint64, pairs []pair) (passed bool) {
 			field.out.Store(true)
 			field.count = nil
 			passed = true
+			f.passed(overField{key: field.key, day: day})
 		}
 	}
 	return passed
+}
+
+// markOut takes the fields out of the hash of a set, as their rows in the
+// database say.
+func (f *recordFields) markOut(keys []fieldKey) {
+	out := make(map[uint64]struct{}, len(keys))
+	for _, k := range keys {
+		out[k.id()] = struct{}{}
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.outInDatabase = out
+	for i := range f.table {
+		field := f.table[i].Load()
+		if field == nil {
+			continue
+		}
+		if _, ok := out[field.id]; ok {
+			field.out.Store(true)
+			field.count = nil
+		}
+	}
 }
 
 // setCounts counts the new sets of each resource in one UTC day, with those
