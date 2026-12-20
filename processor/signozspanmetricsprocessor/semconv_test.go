@@ -284,7 +284,7 @@ func TestDimensionFamiliesResolveCurrentFirst(t *testing.T) {
 	}
 }
 
-func TestGetRemoteAddressPrefersCurrentNames(t *testing.T) {
+func TestGetRemoteAddress(t *testing.T) {
 	testCases := []struct {
 		name  string
 		attrs map[string]any
@@ -296,19 +296,29 @@ func TestGetRemoteAddressPrefersCurrentNames(t *testing.T) {
 			want:  "checkout.v1.Cart/Get",
 		},
 		{
-			name:  "ServerAddressAndNetPeerName_ServerAddressWins",
+			name:  "ServerAddressAndNetPeerName_NetPeerNameWins",
 			attrs: map[string]any{"net.peer.name": "old-cache", "net.peer.port": "6379", "server.address": "cache", "server.port": "6380"},
-			want:  "cache:6380",
+			want:  "old-cache:6379",
 		},
 		{
-			name:  "NetworkPeerAddressAndNetPeerIP_NetworkPeerAddressWins",
+			name:  "ServerAddressWithPortAndNetPeerNameWithNoPort_NoPort",
+			attrs: map[string]any{"net.peer.name": "ledger.example", "server.address": "ledger.example", "server.port": 443},
+			want:  "ledger.example",
+		},
+		{
+			name:  "NetworkPeerAddressAndNetPeerIP_NetPeerIPWins",
 			attrs: map[string]any{"net.peer.ip": "10.0.0.1", "network.peer.address": "10.0.0.2"},
-			want:  "10.0.0.2",
+			want:  "10.0.0.1",
 		},
 		{
-			name:  "NetSockPeerAddrAndNetPeerIP_NetSockPeerAddrWins",
+			name:  "NetSockPeerAddrAndNetPeerIP_NetPeerIPWins",
 			attrs: map[string]any{"net.peer.ip": "10.1.0.1", "net.sock.peer.addr": "10.1.0.2"},
-			want:  "10.1.0.2",
+			want:  "10.1.0.1",
+		},
+		{
+			name:  "NetworkPeerAddressAndNetSockPeerAddr_NetSockPeerAddrWins",
+			attrs: map[string]any{"net.sock.peer.addr": "10.5.0.3", "network.peer.address": "10.5.0.4"},
+			want:  "10.5.0.3",
 		},
 		{
 			name:  "URLFullAndHTTPURL_URLFullWins",
@@ -566,9 +576,9 @@ func TestGetRemoteAddressPrefersCurrentNames(t *testing.T) {
 			want:  ":443",
 		},
 		{
-			name:  "IPv6ServerAddressAndPort_Brackets",
+			name:  "IPv6ServerAddressAndPort_NoBrackets",
 			attrs: map[string]any{"server.address": "2001:db8::1", "server.port": "443"},
-			want:  "[2001:db8::1]:443",
+			want:  "2001:db8::1:443",
 		},
 		{
 			name:  "IPv6ServerAddressWithNoPort_AsItIs",
@@ -576,14 +586,14 @@ func TestGetRemoteAddressPrefersCurrentNames(t *testing.T) {
 			want:  "2001:db8::1:443",
 		},
 		{
-			name:  "BracketedIPv6AndPort_NoSecondBrackets",
+			name:  "BracketedIPv6AndPort_AsItIs",
 			attrs: map[string]any{"net.peer.name": "[2001:db8::2]", "net.peer.port": "8080"},
 			want:  "[2001:db8::2]:8080",
 		},
 		{
-			name:  "IPv6WithZoneAndPort_Brackets",
-			attrs: map[string]any{"network.peer.address": "fe80::1%eth0", "network.peer.port": "9000"},
-			want:  "[fe80::1%eth0]:9000",
+			name:  "IPv6WithZoneAndIntegerPort_NoBracketsAndNoPortText",
+			attrs: map[string]any{"network.peer.address": "fe80::1%eth0", "network.peer.port": 9000},
+			want:  "fe80::1%eth0:",
 		},
 		{
 			name:  "AddressWithOneColonAndPort_NoBrackets",

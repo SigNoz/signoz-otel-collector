@@ -10,7 +10,7 @@ import (
 )
 
 var possibleHostAttrs = []string{
-	"server.address", "http.host", "client.address",
+	"http.host", "server.address", "client.address",
 	"http.request.header.host", "net.peer.name",
 }
 

@@ -615,6 +615,11 @@ func TestNewCalculatedColumnsHTTPHostFromAListHeader(t *testing.T) {
 			wantHost: "api.example",
 		},
 		{
+			name:     "HTTPHostBeforeServerAddress",
+			attrs:    []attr{{"server.address", "shop.example"}, {"http.host", "shop.example:8443"}},
+			wantHost: "shop.example:8443",
+		},
+		{
 			name:     "TextHeader",
 			attrs:    []attr{{"http.request.header.host", "text.example"}, {"net.peer.name", "10.4.0.9"}},
 			wantHost: "text.example",
