@@ -3,54 +3,292 @@
 package metadata
 
 import (
+	"fmt"
+
 	"go.opentelemetry.io/collector/confmap"
 	"go.opentelemetry.io/collector/filter"
 )
 
-// MetricConfig provides common config for a particular metric.
-type MetricConfig struct {
-	Enabled bool `mapstructure:"enabled"`
+// ClickhouseViewRefreshExceptionMetricAttributeKey specifies the key of an attribute for the clickhouse.view_refresh.exception metric.
+type ClickhouseViewRefreshExceptionMetricAttributeKey string
 
+const (
+	ClickhouseViewRefreshExceptionMetricAttributeKeyDatabase ClickhouseViewRefreshExceptionMetricAttributeKey = "database"
+	ClickhouseViewRefreshExceptionMetricAttributeKeyView     ClickhouseViewRefreshExceptionMetricAttributeKey = "view"
+)
+
+// ClickhouseViewRefreshExceptionMetricConfig provides config for the clickhouse.view_refresh.exception metric.
+type ClickhouseViewRefreshExceptionMetricConfig struct {
+	Enabled          bool `mapstructure:"enabled"`
 	enabledSetByUser bool
+
+	AggregationStrategy string                                             `mapstructure:"aggregation_strategy"`
+	EnabledAttributes   []ClickhouseViewRefreshExceptionMetricAttributeKey `mapstructure:"attributes"`
 }
 
-func (ms *MetricConfig) Unmarshal(parser *confmap.Conf) error {
+func (ms *ClickhouseViewRefreshExceptionMetricConfig) Unmarshal(parser *confmap.Conf) error {
 	if parser == nil {
 		return nil
 	}
+
 	err := parser.Unmarshal(ms)
 	if err != nil {
 		return err
 	}
+
 	ms.enabledSetByUser = parser.IsSet("enabled")
+	return nil
+}
+
+func (ms *ClickhouseViewRefreshExceptionMetricConfig) Validate() error {
+	for _, val := range ms.EnabledAttributes {
+		switch val {
+		case ClickhouseViewRefreshExceptionMetricAttributeKeyDatabase, ClickhouseViewRefreshExceptionMetricAttributeKeyView:
+		default:
+			return fmt.Errorf("metric clickhouse.view_refresh.exception doesn't have an attribute %v, valid attributes: [database, view]", val)
+		}
+	}
+
+	switch ms.AggregationStrategy {
+	case AggregationStrategySum, AggregationStrategyAvg, AggregationStrategyMin, AggregationStrategyMax:
+	default:
+		return fmt.Errorf("invalid aggregation strategy %q, valid strategies: [%s, %s, %s, %s]", ms.AggregationStrategy, AggregationStrategySum, AggregationStrategyAvg, AggregationStrategyMin, AggregationStrategyMax)
+	}
+
+	return nil
+}
+
+// ClickhouseViewRefreshLastDurationMetricAttributeKey specifies the key of an attribute for the clickhouse.view_refresh.last_duration metric.
+type ClickhouseViewRefreshLastDurationMetricAttributeKey string
+
+const (
+	ClickhouseViewRefreshLastDurationMetricAttributeKeyDatabase ClickhouseViewRefreshLastDurationMetricAttributeKey = "database"
+	ClickhouseViewRefreshLastDurationMetricAttributeKeyView     ClickhouseViewRefreshLastDurationMetricAttributeKey = "view"
+)
+
+// ClickhouseViewRefreshLastDurationMetricConfig provides config for the clickhouse.view_refresh.last_duration metric.
+type ClickhouseViewRefreshLastDurationMetricConfig struct {
+	Enabled          bool `mapstructure:"enabled"`
+	enabledSetByUser bool
+
+	AggregationStrategy string                                                `mapstructure:"aggregation_strategy"`
+	EnabledAttributes   []ClickhouseViewRefreshLastDurationMetricAttributeKey `mapstructure:"attributes"`
+}
+
+func (ms *ClickhouseViewRefreshLastDurationMetricConfig) Unmarshal(parser *confmap.Conf) error {
+	if parser == nil {
+		return nil
+	}
+
+	err := parser.Unmarshal(ms)
+	if err != nil {
+		return err
+	}
+
+	ms.enabledSetByUser = parser.IsSet("enabled")
+	return nil
+}
+
+func (ms *ClickhouseViewRefreshLastDurationMetricConfig) Validate() error {
+	for _, val := range ms.EnabledAttributes {
+		switch val {
+		case ClickhouseViewRefreshLastDurationMetricAttributeKeyDatabase, ClickhouseViewRefreshLastDurationMetricAttributeKeyView:
+		default:
+			return fmt.Errorf("metric clickhouse.view_refresh.last_duration doesn't have an attribute %v, valid attributes: [database, view]", val)
+		}
+	}
+
+	switch ms.AggregationStrategy {
+	case AggregationStrategySum, AggregationStrategyAvg, AggregationStrategyMin, AggregationStrategyMax:
+	default:
+		return fmt.Errorf("invalid aggregation strategy %q, valid strategies: [%s, %s, %s, %s]", ms.AggregationStrategy, AggregationStrategySum, AggregationStrategyAvg, AggregationStrategyMin, AggregationStrategyMax)
+	}
+
+	return nil
+}
+
+// ClickhouseViewRefreshLastSuccessAgeMetricAttributeKey specifies the key of an attribute for the clickhouse.view_refresh.last_success_age metric.
+type ClickhouseViewRefreshLastSuccessAgeMetricAttributeKey string
+
+const (
+	ClickhouseViewRefreshLastSuccessAgeMetricAttributeKeyDatabase ClickhouseViewRefreshLastSuccessAgeMetricAttributeKey = "database"
+	ClickhouseViewRefreshLastSuccessAgeMetricAttributeKeyView     ClickhouseViewRefreshLastSuccessAgeMetricAttributeKey = "view"
+)
+
+// ClickhouseViewRefreshLastSuccessAgeMetricConfig provides config for the clickhouse.view_refresh.last_success_age metric.
+type ClickhouseViewRefreshLastSuccessAgeMetricConfig struct {
+	Enabled          bool `mapstructure:"enabled"`
+	enabledSetByUser bool
+
+	AggregationStrategy string                                                  `mapstructure:"aggregation_strategy"`
+	EnabledAttributes   []ClickhouseViewRefreshLastSuccessAgeMetricAttributeKey `mapstructure:"attributes"`
+}
+
+func (ms *ClickhouseViewRefreshLastSuccessAgeMetricConfig) Unmarshal(parser *confmap.Conf) error {
+	if parser == nil {
+		return nil
+	}
+
+	err := parser.Unmarshal(ms)
+	if err != nil {
+		return err
+	}
+
+	ms.enabledSetByUser = parser.IsSet("enabled")
+	return nil
+}
+
+func (ms *ClickhouseViewRefreshLastSuccessAgeMetricConfig) Validate() error {
+	for _, val := range ms.EnabledAttributes {
+		switch val {
+		case ClickhouseViewRefreshLastSuccessAgeMetricAttributeKeyDatabase, ClickhouseViewRefreshLastSuccessAgeMetricAttributeKeyView:
+		default:
+			return fmt.Errorf("metric clickhouse.view_refresh.last_success_age doesn't have an attribute %v, valid attributes: [database, view]", val)
+		}
+	}
+
+	switch ms.AggregationStrategy {
+	case AggregationStrategySum, AggregationStrategyAvg, AggregationStrategyMin, AggregationStrategyMax:
+	default:
+		return fmt.Errorf("invalid aggregation strategy %q, valid strategies: [%s, %s, %s, %s]", ms.AggregationStrategy, AggregationStrategySum, AggregationStrategyAvg, AggregationStrategyMin, AggregationStrategyMax)
+	}
+
+	return nil
+}
+
+// ClickhouseViewRefreshProgressMetricAttributeKey specifies the key of an attribute for the clickhouse.view_refresh.progress metric.
+type ClickhouseViewRefreshProgressMetricAttributeKey string
+
+const (
+	ClickhouseViewRefreshProgressMetricAttributeKeyDatabase ClickhouseViewRefreshProgressMetricAttributeKey = "database"
+	ClickhouseViewRefreshProgressMetricAttributeKeyView     ClickhouseViewRefreshProgressMetricAttributeKey = "view"
+)
+
+// ClickhouseViewRefreshProgressMetricConfig provides config for the clickhouse.view_refresh.progress metric.
+type ClickhouseViewRefreshProgressMetricConfig struct {
+	Enabled          bool `mapstructure:"enabled"`
+	enabledSetByUser bool
+
+	AggregationStrategy string                                            `mapstructure:"aggregation_strategy"`
+	EnabledAttributes   []ClickhouseViewRefreshProgressMetricAttributeKey `mapstructure:"attributes"`
+}
+
+func (ms *ClickhouseViewRefreshProgressMetricConfig) Unmarshal(parser *confmap.Conf) error {
+	if parser == nil {
+		return nil
+	}
+
+	err := parser.Unmarshal(ms)
+	if err != nil {
+		return err
+	}
+
+	ms.enabledSetByUser = parser.IsSet("enabled")
+	return nil
+}
+
+func (ms *ClickhouseViewRefreshProgressMetricConfig) Validate() error {
+	for _, val := range ms.EnabledAttributes {
+		switch val {
+		case ClickhouseViewRefreshProgressMetricAttributeKeyDatabase, ClickhouseViewRefreshProgressMetricAttributeKeyView:
+		default:
+			return fmt.Errorf("metric clickhouse.view_refresh.progress doesn't have an attribute %v, valid attributes: [database, view]", val)
+		}
+	}
+
+	switch ms.AggregationStrategy {
+	case AggregationStrategySum, AggregationStrategyAvg, AggregationStrategyMin, AggregationStrategyMax:
+	default:
+		return fmt.Errorf("invalid aggregation strategy %q, valid strategies: [%s, %s, %s, %s]", ms.AggregationStrategy, AggregationStrategySum, AggregationStrategyAvg, AggregationStrategyMin, AggregationStrategyMax)
+	}
+
+	return nil
+}
+
+// ClickhouseViewRefreshRetryMetricAttributeKey specifies the key of an attribute for the clickhouse.view_refresh.retry metric.
+type ClickhouseViewRefreshRetryMetricAttributeKey string
+
+const (
+	ClickhouseViewRefreshRetryMetricAttributeKeyDatabase ClickhouseViewRefreshRetryMetricAttributeKey = "database"
+	ClickhouseViewRefreshRetryMetricAttributeKeyView     ClickhouseViewRefreshRetryMetricAttributeKey = "view"
+)
+
+// ClickhouseViewRefreshRetryMetricConfig provides config for the clickhouse.view_refresh.retry metric.
+type ClickhouseViewRefreshRetryMetricConfig struct {
+	Enabled          bool `mapstructure:"enabled"`
+	enabledSetByUser bool
+
+	AggregationStrategy string                                         `mapstructure:"aggregation_strategy"`
+	EnabledAttributes   []ClickhouseViewRefreshRetryMetricAttributeKey `mapstructure:"attributes"`
+}
+
+func (ms *ClickhouseViewRefreshRetryMetricConfig) Unmarshal(parser *confmap.Conf) error {
+	if parser == nil {
+		return nil
+	}
+
+	err := parser.Unmarshal(ms)
+	if err != nil {
+		return err
+	}
+
+	ms.enabledSetByUser = parser.IsSet("enabled")
+	return nil
+}
+
+func (ms *ClickhouseViewRefreshRetryMetricConfig) Validate() error {
+	for _, val := range ms.EnabledAttributes {
+		switch val {
+		case ClickhouseViewRefreshRetryMetricAttributeKeyDatabase, ClickhouseViewRefreshRetryMetricAttributeKeyView:
+		default:
+			return fmt.Errorf("metric clickhouse.view_refresh.retry doesn't have an attribute %v, valid attributes: [database, view]", val)
+		}
+	}
+
+	switch ms.AggregationStrategy {
+	case AggregationStrategySum, AggregationStrategyAvg, AggregationStrategyMin, AggregationStrategyMax:
+	default:
+		return fmt.Errorf("invalid aggregation strategy %q, valid strategies: [%s, %s, %s, %s]", ms.AggregationStrategy, AggregationStrategySum, AggregationStrategyAvg, AggregationStrategyMin, AggregationStrategyMax)
+	}
+
 	return nil
 }
 
 // MetricsConfig provides config for clickhousesystemtablesreceiver metrics.
 type MetricsConfig struct {
-	ClickhouseViewRefreshException      MetricConfig `mapstructure:"clickhouse.view_refresh.exception"`
-	ClickhouseViewRefreshLastDuration   MetricConfig `mapstructure:"clickhouse.view_refresh.last_duration"`
-	ClickhouseViewRefreshLastSuccessAge MetricConfig `mapstructure:"clickhouse.view_refresh.last_success_age"`
-	ClickhouseViewRefreshProgress       MetricConfig `mapstructure:"clickhouse.view_refresh.progress"`
-	ClickhouseViewRefreshRetry          MetricConfig `mapstructure:"clickhouse.view_refresh.retry"`
+	ClickhouseViewRefreshException      ClickhouseViewRefreshExceptionMetricConfig      `mapstructure:"clickhouse.view_refresh.exception"`
+	ClickhouseViewRefreshLastDuration   ClickhouseViewRefreshLastDurationMetricConfig   `mapstructure:"clickhouse.view_refresh.last_duration"`
+	ClickhouseViewRefreshLastSuccessAge ClickhouseViewRefreshLastSuccessAgeMetricConfig `mapstructure:"clickhouse.view_refresh.last_success_age"`
+	ClickhouseViewRefreshProgress       ClickhouseViewRefreshProgressMetricConfig       `mapstructure:"clickhouse.view_refresh.progress"`
+	ClickhouseViewRefreshRetry          ClickhouseViewRefreshRetryMetricConfig          `mapstructure:"clickhouse.view_refresh.retry"`
 }
 
 func DefaultMetricsConfig() MetricsConfig {
 	return MetricsConfig{
-		ClickhouseViewRefreshException: MetricConfig{
-			Enabled: true,
+		ClickhouseViewRefreshException: ClickhouseViewRefreshExceptionMetricConfig{
+			Enabled:             true,
+			AggregationStrategy: AggregationStrategyAvg,
+			EnabledAttributes:   []ClickhouseViewRefreshExceptionMetricAttributeKey{ClickhouseViewRefreshExceptionMetricAttributeKeyDatabase, ClickhouseViewRefreshExceptionMetricAttributeKeyView},
 		},
-		ClickhouseViewRefreshLastDuration: MetricConfig{
-			Enabled: true,
+		ClickhouseViewRefreshLastDuration: ClickhouseViewRefreshLastDurationMetricConfig{
+			Enabled:             true,
+			AggregationStrategy: AggregationStrategyAvg,
+			EnabledAttributes:   []ClickhouseViewRefreshLastDurationMetricAttributeKey{ClickhouseViewRefreshLastDurationMetricAttributeKeyDatabase, ClickhouseViewRefreshLastDurationMetricAttributeKeyView},
 		},
-		ClickhouseViewRefreshLastSuccessAge: MetricConfig{
-			Enabled: true,
+		ClickhouseViewRefreshLastSuccessAge: ClickhouseViewRefreshLastSuccessAgeMetricConfig{
+			Enabled:             true,
+			AggregationStrategy: AggregationStrategyAvg,
+			EnabledAttributes:   []ClickhouseViewRefreshLastSuccessAgeMetricAttributeKey{ClickhouseViewRefreshLastSuccessAgeMetricAttributeKeyDatabase, ClickhouseViewRefreshLastSuccessAgeMetricAttributeKeyView},
 		},
-		ClickhouseViewRefreshProgress: MetricConfig{
-			Enabled: true,
+		ClickhouseViewRefreshProgress: ClickhouseViewRefreshProgressMetricConfig{
+			Enabled:             true,
+			AggregationStrategy: AggregationStrategyAvg,
+			EnabledAttributes:   []ClickhouseViewRefreshProgressMetricAttributeKey{ClickhouseViewRefreshProgressMetricAttributeKeyDatabase, ClickhouseViewRefreshProgressMetricAttributeKeyView},
 		},
-		ClickhouseViewRefreshRetry: MetricConfig{
-			Enabled: true,
+		ClickhouseViewRefreshRetry: ClickhouseViewRefreshRetryMetricConfig{
+			Enabled:             true,
+			AggregationStrategy: AggregationStrategyAvg,
+			EnabledAttributes:   []ClickhouseViewRefreshRetryMetricAttributeKey{ClickhouseViewRefreshRetryMetricAttributeKeyDatabase, ClickhouseViewRefreshRetryMetricAttributeKeyView},
 		},
 	}
 }
@@ -100,7 +338,7 @@ type MetricsBuilderConfig struct {
 	ResourceAttributes ResourceAttributesConfig `mapstructure:"resource_attributes"`
 }
 
-func DefaultMetricsBuilderConfig() MetricsBuilderConfig {
+func NewDefaultMetricsBuilderConfig() MetricsBuilderConfig {
 	return MetricsBuilderConfig{
 		Metrics:            DefaultMetricsConfig(),
 		ResourceAttributes: DefaultResourceAttributesConfig(),
