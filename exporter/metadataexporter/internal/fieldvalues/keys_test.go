@@ -6,11 +6,13 @@ import (
 	"math"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/collector/component/componenttest"
 	"go.opentelemetry.io/collector/pdata/pcommon"
 	"go.opentelemetry.io/collector/pdata/plog"
 	"go.opentelemetry.io/collector/pdata/ptrace"
@@ -19,8 +21,15 @@ import (
 )
 
 type fakeWriter struct {
-	keys     []fieldKey
-	failKeys int
+	// mu is for the pushes of a test that run at the same time.
+	mu           sync.Mutex
+	keys         []fieldKey
+	failKeys     int
+	rows         []row
+	failRows     int
+	valueInserts int
+	// beforeFailedRows runs in an insert of values that fails.
+	beforeFailedRows func()
 	// waiting is closed by the next insert, which then waits for the end of
 	// its context.
 	waiting chan struct{}
@@ -41,6 +50,21 @@ func (w *fakeWriter) writeKeys(ctx context.Context, keys []fieldKey, _ time.Time
 	return nil
 }
 
+func (w *fakeWriter) writeValues(_ context.Context, rows []row, _ time.Time) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.valueInserts++
+	if w.failRows > 0 {
+		w.failRows--
+		if w.beforeFailedRows != nil {
+			w.beforeFailedRows()
+		}
+		return errors.New("insert failed")
+	}
+	w.rows = append(w.rows, rows...)
+	return nil
+}
+
 // takeKeys flushes the keys of e and returns the keys written since the last
 // call, as sorted lines of context, name and data type.
 func (w *fakeWriter) takeKeys(e *Writer) []string {
@@ -57,8 +81,10 @@ func (w *fakeWriter) takeKeys(e *Writer) []string {
 func newTestWriter(t *testing.T, set Settings) (*Writer, *fakeWriter) {
 	t.Helper()
 	set.Logger = zap.NewNop()
+	set.Telemetry = componenttest.NewNopTelemetrySettings()
 	rows := &fakeWriter{}
-	e := newWriter(set, rows)
+	e, err := newWriter(set, rows)
+	require.NoError(t, err)
 	t.Cleanup(e.Shutdown)
 	return e, rows
 }
@@ -90,7 +116,7 @@ func TestLogKeysHaveTheStoredDataTypes(t *testing.T) {
 	lr := sl.LogRecords().At(0)
 	lr.SetSeverityText("ERROR")
 	lr.SetSeverityNumber(plog.SeverityNumberError)
-	e.WriteLogs(ld)
+	e.WriteLogs(context.Background(), ld)
 	assert.Equal(t, []string{
 		"attribute duration float64",
 		"attribute empty string",
@@ -114,7 +140,7 @@ func TestLogKeysHaveTheStoredDataTypes(t *testing.T) {
 // internal prefix is left out, so a new one needs no change here.
 func TestLogKeysLeaveOutTheInternalAttributes(t *testing.T) {
 	e, w := newTestWriter(t, Settings{Signal: pipeline.SignalLogs})
-	e.WriteLogs(logsOf(t, map[string]any{"service.name": "checkout"}, map[string]any{
+	e.WriteLogs(context.Background(), logsOf(t, map[string]any{"service.name": "checkout"}, map[string]any{
 		"signoz.__internal__.original_body": "order placed",
 		"signoz.__internal__.log_id":        "2ZqXkYh0Jv3mP7cRt9wL1sNbA4e",
 		"signoz.__internal__.pipeline_step": int64(3),
@@ -145,7 +171,7 @@ func TestSpanKeysHaveTheStoredNames(t *testing.T) {
 	ev := span.Events().AppendEmpty()
 	ev.SetName("exception")
 	require.NoError(t, ev.Attributes().FromRaw(map[string]any{"exception.code": int64(7), "detail": map[string]any{"a": "b"}}))
-	e.WriteTraces(td)
+	e.WriteTraces(context.Background(), td)
 	assert.Equal(t, []string{
 		"attribute http.codes.0 float64",
 		"attribute http.codes.1 string",
@@ -186,7 +212,7 @@ func TestTraceResourceMapKeysHaveTheStoredNames(t *testing.T) {
 		},
 	}))
 	rs.ScopeSpans().AppendEmpty().Spans().AppendEmpty()
-	e.WriteTraces(td)
+	e.WriteTraces(context.Background(), td)
 	var keys []string
 	for _, k := range w.takeKeys(e) {
 		if strings.HasPrefix(k, "resource ") {
@@ -214,7 +240,7 @@ func TestBodyKeysHaveTheTypesOfTheJSONWriter(t *testing.T) {
 		"tags":    []any{"x", "y"},
 		"mixed":   []any{"x", int64(2)},
 	}))
-	e.WriteLogs(ld)
+	e.WriteLogs(context.Background(), ld)
 	assert.Equal(t, []string{
 		"body items []json",
 		"body items[].sku string",
@@ -227,7 +253,7 @@ func TestBodyKeysHaveTheTypesOfTheJSONWriter(t *testing.T) {
 	}, w.takeKeys(e))
 
 	e, w = newTestWriter(t, Settings{Signal: pipeline.SignalLogs})
-	e.WriteLogs(ld)
+	e.WriteLogs(context.Background(), ld)
 	assert.Equal(t, []string{"resource service.name string"}, w.takeKeys(e), "without the JSON config there are no body keys")
 }
 
@@ -281,7 +307,7 @@ func TestKeyIsWrittenOncePerDayAfterAnInsertThatPassed(t *testing.T) {
 	day := time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)
 	push := func(at time.Time) {
 		e.now = func() time.Time { return at }
-		e.WriteLogs(logsOf(t, map[string]any{"service.name": "checkout"}, map[string]any{"http.method": "GET"}))
+		e.WriteLogs(context.Background(), logsOf(t, map[string]any{"service.name": "checkout"}, map[string]any{"http.method": "GET"}))
 	}
 	keys := []string{"attribute http.method string", "resource service.name string"}
 
@@ -315,7 +341,7 @@ func TestKeyThatIsNotQueuedIsCounted(t *testing.T) {
 func TestKeysThatWaitAreInsertedAtShutdown(t *testing.T) {
 	e, w := newTestWriter(t, Settings{Signal: pipeline.SignalLogs})
 	e.Start()
-	e.WriteLogs(logsOf(t, map[string]any{"service.name": "checkout"}, map[string]any{"http.method": "GET"}))
+	e.WriteLogs(context.Background(), logsOf(t, map[string]any{"service.name": "checkout"}, map[string]any{"http.method": "GET"}))
 	e.Shutdown()
 	assert.Len(t, w.keys, 2)
 }
@@ -325,7 +351,7 @@ func TestShutdownStopsAKeyFlushThatWaitsForTheServer(t *testing.T) {
 	waiting := make(chan struct{})
 	w.waiting = waiting
 	e.Start()
-	e.WriteLogs(logsOf(t, map[string]any{"service.name": "checkout"}, map[string]any{"http.method": "GET"}))
+	e.WriteLogs(context.Background(), logsOf(t, map[string]any{"service.name": "checkout"}, map[string]any{"http.method": "GET"}))
 	e.keysNow <- struct{}{}
 	<-waiting
 
