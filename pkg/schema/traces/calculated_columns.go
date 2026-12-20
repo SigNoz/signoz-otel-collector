@@ -5,7 +5,6 @@ import (
 	"strconv"
 
 	"github.com/SigNoz/signoz-otel-collector/internal/common/semconvfamilies"
-	"github.com/SigNoz/signoz-otel-collector/internal/common/spanurl"
 	"go.opentelemetry.io/collector/pdata/pcommon"
 	"go.opentelemetry.io/collector/pdata/ptrace"
 )
@@ -21,7 +20,8 @@ var rpcStatusCodeNames = []string{"rpc.status_code", "rpc.response.status_code"}
 
 // The gRPC status names, as gRPC spells them, and their numbers. The old
 // name rpc.grpc.status_code carries the number, and the readers of
-// response_status_code compare it as a number.
+// response_status_code compare it as a number. Another RPC system can use the
+// same text, so only a span of gRPC, or of no named RPC system, gets the number.
 var grpcStatusCodeNumbers = map[string]string{
 	"OK":                  "0",
 	"CANCELLED":           "1",
@@ -44,6 +44,7 @@ var grpcStatusCodeNumbers = map[string]string{
 
 // Read for every span, so the families are resolved one time.
 var (
+	rpcSystemNames      = semconvfamilies.Members("rpc.system.name")
 	httpStatusCodeNames = semconvfamilies.Members("http.response.status_code")
 	urlNames            = semconvfamilies.Members("url.full")
 	httpMethodNames     = semconvfamilies.Members("http.request.method")
@@ -70,18 +71,11 @@ func NewCalculatedColumns(span ptrace.Span) CalculatedColumns {
 	isClient := span.Kind() == ptrace.SpanKindClient
 	attributes := span.Attributes()
 
-	// An RPC status says more than the HTTP status of its transport, so an
-	// RPC status that has a value is kept when the span has both.
-	rpcStatusHasValue := false
-	if v, ok := semconvfamilies.Value(rpcStatusCodeNames, attributes); ok && v.AsString() != "" {
-		columns.ResponseStatusCode = v.AsString()
-		if number, ok := grpcStatusCodeNumbers[columns.ResponseStatusCode]; ok {
-			columns.ResponseStatusCode = number
-		}
-		rpcStatusHasValue = true
-	}
+	// An old RPC status says more than the HTTP status of its transport, so
+	// it is kept when the span has both.
+	statusHasValue := false
 	// A name with no value does not hide the next name.
-	if v, ok := attributes.Get("rpc.grpc.status_code"); ok && !rpcStatusHasValue {
+	if v, ok := attributes.Get("rpc.grpc.status_code"); ok {
 		// Handle both string/int status code in GRPC spans.
 		statusString, err := strconv.Atoi(v.Str())
 		statusInt := v.Int()
@@ -89,15 +83,15 @@ func NewCalculatedColumns(span ptrace.Span) CalculatedColumns {
 			statusInt = int64(statusString)
 		}
 		columns.ResponseStatusCode = strconv.FormatInt(statusInt, 10)
-		rpcStatusHasValue = v.Type() != pcommon.ValueTypeStr || v.Str() != ""
+		statusHasValue = v.Type() != pcommon.ValueTypeStr || v.Str() != ""
 	}
-	if v, ok := attributes.Get("rpc.jsonrpc.error_code"); ok && !rpcStatusHasValue {
+	if v, ok := attributes.Get("rpc.jsonrpc.error_code"); ok && !statusHasValue {
 		// The convention defines this code as an integer.
 		columns.ResponseStatusCode = v.AsString()
-		rpcStatusHasValue = v.AsString() != ""
+		statusHasValue = v.AsString() != ""
 	}
 
-	if value, ok := semconvfamilies.Value(httpStatusCodeNames, attributes); ok && !rpcStatusHasValue {
+	if value, ok := semconvfamilies.Value(httpStatusCodeNames, attributes); ok && !statusHasValue {
 		// Handle both string/int http status codes.
 		statusString, err := strconv.Atoi(value.Str())
 		statusInt := value.Int()
@@ -105,6 +99,20 @@ func NewCalculatedColumns(span ptrace.Span) CalculatedColumns {
 			statusInt = int64(statusString)
 		}
 		columns.ResponseStatusCode = strconv.FormatInt(statusInt, 10)
+		statusHasValue = value.Type() != pcommon.ValueTypeStr || value.Str() != ""
+	}
+
+	// A span of RPC over HTTP can have an HTTP status and a current RPC
+	// status. Readers of the column expect the HTTP status of such a span, so
+	// the current RPC names give the status only when no other name has one.
+	if v, ok := semconvfamilies.Value(rpcStatusCodeNames, attributes); ok && !statusHasValue && v.AsString() != "" {
+		columns.ResponseStatusCode = v.AsString()
+		if number, ok := grpcStatusCodeNumbers[columns.ResponseStatusCode]; ok {
+			system, ok := semconvfamilies.Value(rpcSystemNames, attributes)
+			if !ok || system.Str() == "" || system.Str() == "grpc" {
+				columns.ResponseStatusCode = number
+			}
+		}
 	}
 
 	for _, name := range possibleHostAttrs {
@@ -135,7 +143,7 @@ func NewCalculatedColumns(span ptrace.Span) CalculatedColumns {
 				if !ok {
 					continue
 				}
-				if parsedURL, err := spanurl.Parse(candidate.Str()); err == nil && parsedURL.Hostname() != "" {
+				if parsedURL, err := url.Parse(candidate.Str()); err == nil && parsedURL.Hostname() != "" {
 					host, hostFound = parsedURL.Hostname(), true
 					break
 				}

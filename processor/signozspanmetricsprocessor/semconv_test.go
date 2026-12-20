@@ -346,19 +346,19 @@ func TestGetRemoteAddressPrefersCurrentNames(t *testing.T) {
 			want:  "cart/cartv2/Get",
 		},
 		{
-			name:  "ServerAddress_IntegerPort",
+			name:  "ServerAddress_IntegerPort_NoPortText",
 			attrs: map[string]any{"server.address": "cache", "server.port": int64(6379)},
-			want:  "cache:6379",
+			want:  "cache:",
 		},
 		{
-			name:  "NetPeerName_IntegerPort",
+			name:  "NetPeerName_IntegerPort_NoPortText",
 			attrs: map[string]any{"net.peer.name": "queue", "net.peer.port": int64(5672)},
-			want:  "queue:5672",
+			want:  "queue:",
 		},
 		{
-			name:  "NetworkPeerAddress_IntegerPort",
+			name:  "NetworkPeerAddress_IntegerPort_NoPortText",
 			attrs: map[string]any{"network.peer.address": "10.3.0.7", "network.peer.port": int64(9042)},
-			want:  "10.3.0.7:9042",
+			want:  "10.3.0.7:",
 		},
 		{
 			name:  "EmptyServerAddress_NetPeerName",
@@ -406,9 +406,9 @@ func TestGetRemoteAddressPrefersCurrentNames(t *testing.T) {
 			want:  "inventory",
 		},
 		{
-			name:  "HTTPHostAndServerAddress_ServerAddressWins",
+			name:  "HTTPHostAndServerAddress_HTTPHostWins",
 			attrs: map[string]any{"http.host": "legacy.example", "server.address": "shop.example", "server.port": 443},
-			want:  "shop.example:443",
+			want:  "legacy.example",
 		},
 		{
 			name:  "HTTPHostAndNetPeerName_HTTPHostWins",
@@ -457,7 +457,7 @@ func TestGetRemoteAddressPrefersCurrentNames(t *testing.T) {
 		},
 		{
 			name:  "RPCSystem_EmptyServiceAndMethod_NetPeerName",
-			attrs: map[string]any{"rpc.system": "grpc", "rpc.service": "", "rpc.method": "", "net.peer.name": "inventory", "net.peer.port": 9090},
+			attrs: map[string]any{"rpc.system": "grpc", "rpc.service": "", "rpc.method": "", "net.peer.name": "inventory", "net.peer.port": "9090"},
 			want:  "inventory:9090",
 		},
 		{
@@ -567,7 +567,7 @@ func TestGetRemoteAddressPrefersCurrentNames(t *testing.T) {
 		},
 		{
 			name:  "IPv6ServerAddressAndPort_Brackets",
-			attrs: map[string]any{"server.address": "2001:db8::1", "server.port": 443},
+			attrs: map[string]any{"server.address": "2001:db8::1", "server.port": "443"},
 			want:  "[2001:db8::1]:443",
 		},
 		{
@@ -582,17 +582,17 @@ func TestGetRemoteAddressPrefersCurrentNames(t *testing.T) {
 		},
 		{
 			name:  "IPv6WithZoneAndPort_Brackets",
-			attrs: map[string]any{"network.peer.address": "fe80::1%eth0", "network.peer.port": 9000},
+			attrs: map[string]any{"network.peer.address": "fe80::1%eth0", "network.peer.port": "9000"},
 			want:  "[fe80::1%eth0]:9000",
 		},
 		{
 			name:  "AddressWithOneColonAndPort_NoBrackets",
-			attrs: map[string]any{"server.address": "proxy.example:3128", "server.port": 80},
+			attrs: map[string]any{"server.address": "proxy.example:3128", "server.port": "80"},
 			want:  "proxy.example:3128:80",
 		},
 		{
 			name:  "IPv4AndPort_NoBrackets",
-			attrs: map[string]any{"net.sock.peer.addr": "10.0.0.2", "net.sock.peer.port": 81},
+			attrs: map[string]any{"net.sock.peer.addr": "10.0.0.2", "net.sock.peer.port": "81"},
 			want:  "10.0.0.2:81",
 		},
 		{

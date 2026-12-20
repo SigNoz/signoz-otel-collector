@@ -1,5 +1,5 @@
-// Package spanurl parses the URL attributes of a span. The span-metrics
-// processor and the traces exporter must read the host of a URL the same way.
+// Package spanurl parses the URL attributes of a span for the span-metrics
+// processor.
 package spanurl
 
 import (
