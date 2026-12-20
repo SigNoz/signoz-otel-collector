@@ -7,6 +7,7 @@ import (
 	"github.com/SigNoz/signoz-otel-collector/internal/common/semconvfamilies"
 	"go.opentelemetry.io/collector/pdata/pcommon"
 	"go.opentelemetry.io/collector/pdata/ptrace"
+	"google.golang.org/genproto/googleapis/rpc/code"
 )
 
 var possibleHostAttrs = []string{
@@ -17,30 +18,6 @@ var possibleHostAttrs = []string{
 // The current names of the RPC status, in the order to try them. The value is
 // text, for example UNAVAILABLE or -32602.
 var rpcStatusCodeNames = []string{"rpc.status_code", "rpc.response.status_code"}
-
-// The gRPC status names, as gRPC spells them, and their numbers. The old
-// name rpc.grpc.status_code carries the number, and the readers of
-// response_status_code compare it as a number. Another RPC system can use the
-// same text, so only a span of gRPC, or of no named RPC system, gets the number.
-var grpcStatusCodeNumbers = map[string]string{
-	"OK":                  "0",
-	"CANCELLED":           "1",
-	"UNKNOWN":             "2",
-	"INVALID_ARGUMENT":    "3",
-	"DEADLINE_EXCEEDED":   "4",
-	"NOT_FOUND":           "5",
-	"ALREADY_EXISTS":      "6",
-	"PERMISSION_DENIED":   "7",
-	"RESOURCE_EXHAUSTED":  "8",
-	"FAILED_PRECONDITION": "9",
-	"ABORTED":             "10",
-	"OUT_OF_RANGE":        "11",
-	"UNIMPLEMENTED":       "12",
-	"INTERNAL":            "13",
-	"UNAVAILABLE":         "14",
-	"DATA_LOSS":           "15",
-	"UNAUTHENTICATED":     "16",
-}
 
 // Read for every span, so the families are resolved one time.
 var (
@@ -112,10 +89,14 @@ func NewCalculatedColumns(span ptrace.Span) CalculatedColumns {
 	if !statusHasValue {
 		if v, ok := semconvfamilies.Value(rpcStatusCodeNames, attributes); ok && v.AsString() != "" {
 			columns.ResponseStatusCode = v.AsString()
-			if number, ok := grpcStatusCodeNumbers[columns.ResponseStatusCode]; ok {
+			// The old name rpc.grpc.status_code carries the number of a gRPC
+			// status name, and the readers of response_status_code compare
+			// it as a number. Another RPC system can use the same text, so
+			// only a span of gRPC, or of no named RPC system, gets the number.
+			if number, ok := code.Code_value[columns.ResponseStatusCode]; ok {
 				system, ok := semconvfamilies.Value(rpcSystemNames, attributes)
 				if !ok || system.Str() == "" || system.Str() == "grpc" {
-					columns.ResponseStatusCode = number
+					columns.ResponseStatusCode = strconv.FormatInt(int64(number), 10)
 				}
 			}
 		}

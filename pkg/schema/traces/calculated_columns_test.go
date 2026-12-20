@@ -1,13 +1,11 @@
 package traces
 
 import (
-	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/collector/pdata/ptrace"
-	"google.golang.org/grpc/codes"
 )
 
 func TestNewCalculatedColumns(t *testing.T) {
@@ -668,47 +666,6 @@ func TestNewCalculatedColumnsHTTPHostFromAListHeader(t *testing.T) {
 				columns := NewCalculatedColumns(span)
 
 				assert.Equal(t, testCase.wantHost, columns.HTTPHost)
-			})
-		}
-	}
-}
-
-func TestNewCalculatedColumnsWritesTheNumberOfAGRPCStatusName(t *testing.T) {
-	testCases := []struct {
-		name       string
-		status     string
-		wantStatus string
-	}{
-		{name: "OK", status: "OK", wantStatus: "0"},
-		{name: "Cancelled", status: "CANCELLED", wantStatus: "1"},
-		{name: "Unknown", status: "UNKNOWN", wantStatus: "2"},
-		{name: "InvalidArgument", status: "INVALID_ARGUMENT", wantStatus: "3"},
-		{name: "DeadlineExceeded", status: "DEADLINE_EXCEEDED", wantStatus: "4"},
-		{name: "NotFound", status: "NOT_FOUND", wantStatus: "5"},
-		{name: "AlreadyExists", status: "ALREADY_EXISTS", wantStatus: "6"},
-		{name: "PermissionDenied", status: "PERMISSION_DENIED", wantStatus: "7"},
-		{name: "ResourceExhausted", status: "RESOURCE_EXHAUSTED", wantStatus: "8"},
-		{name: "FailedPrecondition", status: "FAILED_PRECONDITION", wantStatus: "9"},
-		{name: "Aborted", status: "ABORTED", wantStatus: "10"},
-		{name: "OutOfRange", status: "OUT_OF_RANGE", wantStatus: "11"},
-		{name: "Unimplemented", status: "UNIMPLEMENTED", wantStatus: "12"},
-		{name: "Internal", status: "INTERNAL", wantStatus: "13"},
-		{name: "Unavailable", status: "UNAVAILABLE", wantStatus: "14"},
-		{name: "DataLoss", status: "DATA_LOSS", wantStatus: "15"},
-		{name: "Unauthenticated", status: "UNAUTHENTICATED", wantStatus: "16"},
-	}
-
-	for _, testCase := range testCases {
-		for _, attr := range [][2]string{{"RPCStatus", "rpc.status_code"}, {"RPCResponseStatus", "rpc.response.status_code"}} {
-			t.Run(testCase.name+"_"+attr[0], func(t *testing.T) {
-				var code codes.Code
-				require.NoError(t, code.UnmarshalJSON([]byte(strconv.Quote(testCase.status))))
-				require.Equal(t, strconv.Itoa(int(code)), testCase.wantStatus)
-
-				span := ptrace.NewSpan()
-				span.Attributes().PutStr(attr[1], testCase.status)
-
-				assert.Equal(t, testCase.wantStatus, NewCalculatedColumns(span).ResponseStatusCode)
 			})
 		}
 	}

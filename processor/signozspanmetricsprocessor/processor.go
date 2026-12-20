@@ -895,7 +895,7 @@ func getRemoteAddress(span ptrace.Span) (string, bool) {
 			if names[1] != "" {
 				if port, ok := attrs.Get(names[1]); ok {
 					// Str gives no text for an integer port, so the address
-					// is "host:". Queries match that value, so it stays.
+					// is "host:". Queries match that value.
 					addr += ":" + port.Str()
 				}
 			}
