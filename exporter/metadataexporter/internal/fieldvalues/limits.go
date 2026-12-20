@@ -224,8 +224,9 @@ type recordField struct {
 	limit uint64
 	// out says that the field passed its limit of values, here or on
 	// another collector. From then until the collector restarts it is not
-	// in the hash of a set, and its values are a sample. If it came back on a later day, the ids of the sets
-	// that were written ahead for that day would not be the ids of the day.
+	// in the hash of a set, and its values are a sample. If it came back on
+	// a later day, the ids of the sets that were written ahead for that day
+	// would not be the ids of the day.
 	out atomic.Bool
 	// samples has the UTC day in its high half, and in its low half the
 	// count of the sample values of the day, with those of the inserts that
