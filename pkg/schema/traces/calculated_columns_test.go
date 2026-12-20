@@ -355,6 +355,11 @@ func TestNewCalculatedColumnsStatusDoesNotDependOnAttributeOrder(t *testing.T) {
 			wantStatus: "-32600",
 		},
 		{
+			name:       "EmptyGRPCStatusAndEmptyJSONRPCErrorCode_Zero",
+			attrs:      []attr{{"rpc.grpc.status_code", ""}, {"rpc.jsonrpc.error_code", ""}},
+			wantStatus: "0",
+		},
+		{
 			name:       "EmptyGRPCStatus_JSONRPCErrorCode",
 			attrs:      []attr{{"rpc.grpc.status_code", ""}, {"rpc.jsonrpc.error_code", -32603}},
 			wantStatus: "-32603",
@@ -618,6 +623,21 @@ func TestNewCalculatedColumnsHTTPHostFromAListHeader(t *testing.T) {
 			name:     "HTTPHostBeforeServerAddress",
 			attrs:    []attr{{"server.address", "shop.example"}, {"http.host", "shop.example:8443"}},
 			wantHost: "shop.example:8443",
+		},
+		{
+			name:     "ListHeaderBeforeClientAddress",
+			attrs:    []attr{{"client.address", "203.0.113.7"}, {"http.request.header.host", []any{"portal.example"}}},
+			wantHost: "portal.example",
+		},
+		{
+			name:     "PeerNameBeforeClientAddress",
+			attrs:    []attr{{"client.address", "198.51.100.4"}, {"net.peer.name", "vault.example"}},
+			wantHost: "vault.example",
+		},
+		{
+			name:     "OnlyClientAddress",
+			attrs:    []attr{{"client.address", "192.0.2.10"}},
+			wantHost: "192.0.2.10",
 		},
 		{
 			name:     "TextHeader",

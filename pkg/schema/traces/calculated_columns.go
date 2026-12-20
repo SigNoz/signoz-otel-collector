@@ -10,8 +10,8 @@ import (
 )
 
 var possibleHostAttrs = []string{
-	"http.host", "server.address", "client.address",
-	"http.request.header.host", "net.peer.name",
+	"http.host", "server.address", "http.request.header.host",
+	"net.peer.name", "client.address",
 }
 
 // The current names of the RPC status, in the order to try them. The value is
@@ -85,32 +85,38 @@ func NewCalculatedColumns(span ptrace.Span) CalculatedColumns {
 		columns.ResponseStatusCode = strconv.FormatInt(statusInt, 10)
 		statusHasValue = v.Type() != pcommon.ValueTypeStr || v.Str() != ""
 	}
-	if v, ok := attributes.Get("rpc.jsonrpc.error_code"); ok && !statusHasValue {
+	if !statusHasValue {
 		// The convention defines this code as an integer.
-		columns.ResponseStatusCode = v.AsString()
-		statusHasValue = v.AsString() != ""
+		if v, ok := attributes.Get("rpc.jsonrpc.error_code"); ok && v.AsString() != "" {
+			columns.ResponseStatusCode = v.AsString()
+			statusHasValue = true
+		}
 	}
 
-	if value, ok := semconvfamilies.Value(httpStatusCodeNames, attributes); ok && !statusHasValue {
-		// Handle both string/int http status codes.
-		statusString, err := strconv.Atoi(value.Str())
-		statusInt := value.Int()
-		if err == nil && statusString != 0 {
-			statusInt = int64(statusString)
+	if !statusHasValue {
+		if value, ok := semconvfamilies.Value(httpStatusCodeNames, attributes); ok {
+			// Handle both string/int http status codes.
+			statusString, err := strconv.Atoi(value.Str())
+			statusInt := value.Int()
+			if err == nil && statusString != 0 {
+				statusInt = int64(statusString)
+			}
+			columns.ResponseStatusCode = strconv.FormatInt(statusInt, 10)
+			statusHasValue = value.Type() != pcommon.ValueTypeStr || value.Str() != ""
 		}
-		columns.ResponseStatusCode = strconv.FormatInt(statusInt, 10)
-		statusHasValue = value.Type() != pcommon.ValueTypeStr || value.Str() != ""
 	}
 
 	// A span of RPC over HTTP can have an HTTP status and a current RPC
 	// status. Readers of the column expect the HTTP status of such a span, so
 	// the current RPC names give the status only when no other name has one.
-	if v, ok := semconvfamilies.Value(rpcStatusCodeNames, attributes); ok && !statusHasValue && v.AsString() != "" {
-		columns.ResponseStatusCode = v.AsString()
-		if number, ok := grpcStatusCodeNumbers[columns.ResponseStatusCode]; ok {
-			system, ok := semconvfamilies.Value(rpcSystemNames, attributes)
-			if !ok || system.Str() == "" || system.Str() == "grpc" {
-				columns.ResponseStatusCode = number
+	if !statusHasValue {
+		if v, ok := semconvfamilies.Value(rpcStatusCodeNames, attributes); ok && v.AsString() != "" {
+			columns.ResponseStatusCode = v.AsString()
+			if number, ok := grpcStatusCodeNumbers[columns.ResponseStatusCode]; ok {
+				system, ok := semconvfamilies.Value(rpcSystemNames, attributes)
+				if !ok || system.Str() == "" || system.Str() == "grpc" {
+					columns.ResponseStatusCode = number
+				}
 			}
 		}
 	}
