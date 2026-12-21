@@ -10,8 +10,10 @@ import (
 	"go.opentelemetry.io/collector/consumer"
 	"go.opentelemetry.io/collector/exporter"
 	"go.opentelemetry.io/collector/exporter/exporterhelper"
+	"go.opentelemetry.io/collector/pipeline"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/to"
+	"github.com/SigNoz/signoz-otel-collector/exporter/metadataexporter/internal/fieldvalues"
 	"github.com/SigNoz/signoz-otel-collector/exporter/metadataexporter/internal/metadata"
 )
 
@@ -86,6 +88,7 @@ func createDefaultConfig() component.Config {
 			MaxArrayElementsAllowed: to.Ptr(defaultJSONMaxArrayElementsAllowed),
 			MaxKeysAtLevel:          to.Ptr(defaultJSONMaxKeysAtLevel),
 		},
+		FieldValues: fieldvalues.DefaultConfig(),
 	}
 }
 
@@ -98,7 +101,7 @@ func (f *metadataExporterFactory) createTracesExporter(
 	cfg component.Config,
 ) (exporter.Traces, error) {
 	oCfg := *(cfg.(*Config)) // Clone the config
-	exp, err := newMetadataExporter(ctx, oCfg, set)
+	exp, err := newMetadataExporter(ctx, oCfg, set, pipeline.SignalTraces)
 	if err != nil {
 		return nil, err
 	}
@@ -108,6 +111,7 @@ func (f *metadataExporterFactory) createTracesExporter(
 		&oCfg,
 		exp.PushTraces,
 		exporterhelper.WithCapabilities(consumer.Capabilities{MutatesData: false}),
+		exporterhelper.WithTimeout(oCfg.TimeoutConfig),
 		exporterhelper.WithRetry(oCfg.BackOffConfig),
 		exporterhelper.WithQueue(oCfg.QueueBatchConfig),
 		exporterhelper.WithStart(exp.Start),
@@ -120,7 +124,7 @@ func (f *metadataExporterFactory) createMetricsExporter(
 	cfg component.Config,
 ) (exporter.Metrics, error) {
 	oCfg := *(cfg.(*Config)) // Clone the config
-	exp, err := newMetadataExporter(ctx, oCfg, set)
+	exp, err := newMetadataExporter(ctx, oCfg, set, pipeline.SignalMetrics)
 	if err != nil {
 		return nil, err
 	}
@@ -130,6 +134,7 @@ func (f *metadataExporterFactory) createMetricsExporter(
 		&oCfg,
 		exp.PushMetrics,
 		exporterhelper.WithCapabilities(consumer.Capabilities{MutatesData: false}),
+		exporterhelper.WithTimeout(oCfg.TimeoutConfig),
 		exporterhelper.WithRetry(oCfg.BackOffConfig),
 		exporterhelper.WithQueue(oCfg.QueueBatchConfig),
 		exporterhelper.WithStart(exp.Start),
@@ -142,7 +147,7 @@ func (f *metadataExporterFactory) createLogsExporter(
 	cfg component.Config,
 ) (exporter.Logs, error) {
 	oCfg := *(cfg.(*Config)) // Clone the config
-	exp, err := newMetadataExporter(ctx, oCfg, set)
+	exp, err := newMetadataExporter(ctx, oCfg, set, pipeline.SignalLogs)
 	if err != nil {
 		return nil, err
 	}
@@ -152,6 +157,7 @@ func (f *metadataExporterFactory) createLogsExporter(
 		&oCfg,
 		exp.PushLogs,
 		exporterhelper.WithCapabilities(consumer.Capabilities{MutatesData: false}),
+		exporterhelper.WithTimeout(oCfg.TimeoutConfig),
 		exporterhelper.WithRetry(oCfg.BackOffConfig),
 		exporterhelper.WithQueue(oCfg.QueueBatchConfig),
 		exporterhelper.WithStart(exp.Start),

@@ -1286,3 +1286,57 @@ func Test_writeBatchPreWritesNextHour(t *testing.T) {
 		})
 	}
 }
+
+func Test_prepareBatchEnvFromBothEnvironmentNames(t *testing.T) {
+	testCases := []struct {
+		name          string
+		resourceAttrs map[string]any
+		wantEnv       string
+	}{
+		{
+			name:          "OldName",
+			resourceAttrs: map[string]any{"deployment.environment": "staging"},
+			wantEnv:       "staging",
+		},
+		{
+			name:          "CurrentName",
+			resourceAttrs: map[string]any{"deployment.environment.name": "production"},
+			wantEnv:       "production",
+		},
+		{
+			name:          "BothNames_CurrentName",
+			resourceAttrs: map[string]any{"deployment.environment": "legacy", "deployment.environment.name": "canary"},
+			wantEnv:       "canary",
+		},
+		{
+			name:          "EmptyCurrentName_OldName",
+			resourceAttrs: map[string]any{"deployment.environment": "qa", "deployment.environment.name": ""},
+			wantEnv:       "qa",
+		},
+		{
+			name:          "NoEnvironmentName_Empty",
+			resourceAttrs: map[string]any{"service.name": "cart"},
+			wantEnv:       "",
+		},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			metrics := pmetricsgen.GenerateGaugeMetrics(1, 1, 1, 1, 1, 0, 0)
+			require.NoError(t, metrics.ResourceMetrics().At(0).Resource().Attributes().FromRaw(testCase.resourceAttrs))
+			exp, err := NewClickHouseExporter(
+				WithLogger(zap.NewNop()),
+				WithConfig(&Config{}),
+				WithMeter(noop.NewMeterProvider().Meter(internalmetadata.ScopeName)),
+			)
+			require.NoError(t, err)
+
+			batch := exp.prepareBatch(context.Background(), metrics)
+
+			require.Len(t, batch.samples, 1)
+			require.Len(t, batch.ts, 1)
+			assert.Equal(t, testCase.wantEnv, batch.samples[0].env)
+			assert.Equal(t, testCase.wantEnv, batch.ts[0].env)
+		})
+	}
+}

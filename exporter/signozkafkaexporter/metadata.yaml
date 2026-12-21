@@ -1,5 +1,8 @@
 type: signozkafkaexporter
 
+sending_queue:
+  support: default
+
 status:
   class: exporter
   stability:

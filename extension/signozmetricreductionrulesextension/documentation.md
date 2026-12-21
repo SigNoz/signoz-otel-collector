@@ -8,7 +8,7 @@ The following telemetry is emitted by this component.
 
 ### otelcol.signozmetricreductionrules.polls
 
-Polls of the rules table. A failed poll has error.type and keeps the last loaded rules. [Alpha]
+Polls of the rules table. A failed poll has error.type and keeps the last loaded rules.
 
 | Unit | Metric Type | Value Type | Monotonic | Stability |
 | ---- | ----------- | ---------- | --------- | --------- |
@@ -16,13 +16,13 @@ Polls of the rules table. A failed poll has error.type and keeps the last loaded
 
 #### Attributes
 
-| Name | Description | Values |
-| ---- | ----------- | ------ |
-| error.type | Why the poll failed. timeout: the poll hit its timeout. other: any other error. Set only on failed polls. | Str: ``timeout``, ``other`` |
+| Name | Description | Values | Semantic Convention |
+| ---- | ----------- | ------ | ------------------- |
+| error.type | Why the poll failed. timeout: the poll hit its timeout. other: any other error. Set only on failed polls. | Str: ``timeout``, ``other`` | - |
 
 ### otelcol.signozmetricreductionrules.rule.count
 
-Active reduction rules after the last successful poll. [Alpha]
+Active reduction rules after the last successful poll.
 
 | Unit | Metric Type | Value Type | Stability |
 | ---- | ----------- | ---------- | --------- |
