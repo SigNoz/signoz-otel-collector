@@ -403,8 +403,9 @@ SETTINGS distributed_product_mode = 'local'
   are an empty string, a string of more than 256 bytes, NaN and the
   infinities, a map, a slice and bytes, the message of a body, and the key of
   an array of objects. Records that differ only in such fields have one set.
-- **A name that a record has two times has one row**, with the last value,
-  as for a resource.
+- **A record must not have a name two times.** OTLP says that the keys of
+  the attributes of a record are unique. A record that has a name two times
+  has a row for each of the two values.
 - **A field of a span event is not in a set.** Spans that differ only in
   their events have one set. Each `field = value` of an event is written
   one time in a day for its resource, with `in_hash = false` and the

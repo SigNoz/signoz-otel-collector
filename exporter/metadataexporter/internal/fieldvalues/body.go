@@ -81,9 +81,7 @@ func (p *push) walkBody(prefix string, val pcommon.Value, level int) {
 			el := s.At(i)
 			switch el.Type() {
 			case pcommon.ValueTypeMap:
-				p.bodyArrays++
 				p.walkBody(prefix+bodyArraySuffix, el, level)
-				p.bodyArrays--
 				objects = true
 			case pcommon.ValueTypeSlice:
 				return
@@ -132,7 +130,7 @@ func (p *push) walkBody(prefix string, val pcommon.Value, level int) {
 // addBodyValue adds one value of a path. array is the type of the array
 // that the value is an element of, or 0.
 func (p *push) addBodyValue(path string, val pcommon.Value, array dataType) {
-	dataType, added := array, len(p.pairs)
+	dataType := array
 	switch val.Type() {
 	case pcommon.ValueTypeStr:
 		if array == 0 {
@@ -159,9 +157,6 @@ func (p *push) addBodyValue(path string, val pcommon.Value, array dataType) {
 			dataType = typeString
 		}
 		p.addField(contextBody, dataType, path)
-	}
-	if (array != 0 || p.bodyArrays > 0) && len(p.pairs) > added {
-		p.pairs[added].repeats = true
 	}
 }
 

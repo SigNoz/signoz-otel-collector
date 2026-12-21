@@ -44,9 +44,6 @@ func (p *push) addSpans(rs ptrace.ResourceSpans) {
 				p.addString(contextEvent, typeString, "name", events.At(e).Name())
 				p.addAttrs(contextEvent, events.At(e).Attributes(), false, false)
 			}
-			for i := fields; i < len(p.pairs); i++ {
-				p.pairs[i].repeats = true
-			}
 			if p.values {
 				p.addRecord(resource, p.pairs[:fields], p.pairs[fields:])
 				p.flushIfFull()

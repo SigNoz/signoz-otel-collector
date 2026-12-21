@@ -60,9 +60,6 @@ type push struct {
 	values bool
 
 	hasher fingerprint.MapHasher
-	// bodyArrays is the count of the arrays of objects that the walk of a
-	// body is in. A path below such an array has a value for each object.
-	bodyArrays int
 	// pairs holds the fields of the record that the walk is at. The fields
 	// of its scope are first.
 	pairs []pair
@@ -86,10 +83,6 @@ type push struct {
 	overflowed [1 << 8]uint64
 	newSets    []newSet
 	samples    []sample
-	// keySeen is the table of dedupe, and deduped says that the record of
-	// the walk has its shadowed pairs marked.
-	keySeen []uint64
-	deduped bool
 }
 
 var pushPool = sync.Pool{New: func() any { return &push{written: make(map[uint64]int64)} }}
@@ -104,7 +97,7 @@ func (p *push) release() {
 	clear(p.keys)
 	clear(p.rows[:cap(p.rows)])
 	clear(p.written)
-	*p = push{pairs: p.pairs[:0], keys: p.keys[:0], rows: p.rows[:0], written: p.written, newSets: p.newSets[:0], samples: p.samples[:0], keySeen: p.keySeen}
+	*p = push{pairs: p.pairs[:0], keys: p.keys[:0], rows: p.rows[:0], written: p.written, newSets: p.newSets[:0], samples: p.samples[:0]}
 	pushPool.Put(p)
 }
 

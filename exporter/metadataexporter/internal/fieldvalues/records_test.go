@@ -428,19 +428,6 @@ func TestNumberFieldOverItsLimitLeavesTheSets(t *testing.T) {
 	assert.Equal(t, 101, sample)
 }
 
-// A map from the wire can have a name two times. The exporters of the
-// signals keep the last value, so the first value must have no row.
-func TestRecordWithANameTwoTimesHasOneRowForIt(t *testing.T) {
-	e, w := newTestWriter(t, Settings{Signal: pipeline.SignalLogs})
-	ld, err := (&plog.JSONUnmarshaler{}).UnmarshalLogs([]byte(`{"resourceLogs":[{"resource":{"attributes":[{"key":"service.name","value":{"stringValue":"checkout"}}]},"scopeLogs":[{"logRecords":[{"attributes":[
-		{"key":"http.method","value":{"stringValue":"GET"}},
-		{"key":"http.route","value":{"stringValue":"/cart"}},
-		{"key":"http.method","value":{"stringValue":"POST"}}]}]}]}]}`))
-	require.NoError(t, err)
-	e.WriteLogs(context.Background(), ld)
-	assert.Equal(t, []string{"{http.method=POST, http.route=/cart}"}, w.takeSets())
-}
-
 // A push with many new rows inserts them in parts, so that it does not hold
 // all of them at one time.
 func TestPushWithManyNewRowsInsertsThemInParts(t *testing.T) {
