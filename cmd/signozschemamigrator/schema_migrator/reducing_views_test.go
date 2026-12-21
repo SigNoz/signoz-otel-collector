@@ -23,13 +23,15 @@ func TestReducingViews_MeterFingerprint(t *testing.T) {
 	}
 	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {
-			without := testCase.view(false).ToSQL()
-			assert.NotContains(t, without, "__meter_fingerprint")
+			created := testCase.view(false)
+			assert.NotContains(t, created.ToSQL(), "__meter_fingerprint")
 
-			with := testCase.view(true).ToSQL()
+			with := modifyReducingViewQuery(testCase.view, true).ToSQL()
+			assert.True(t, strings.HasPrefix(with, "ALTER TABLE signoz_metrics."+created.ViewName+" MODIFY QUERY SELECT"), "the existing view is changed in place")
 			assert.Equal(t, testCase.wantAggregate, strings.Count(with, "any(__meter_fingerprint) AS __meter_fingerprint"))
 			assert.Len(t, passedOnWindow.FindAllString(with, -1), testCase.wantPassedOn)
-			assert.Contains(t, with, "__meter_fingerprint UInt64, computed_at DateTime", "the column goes before computed_at")
+
+			assert.Equal(t, "ALTER TABLE signoz_metrics."+created.ViewName+" MODIFY QUERY "+created.Query, modifyReducingViewQuery(testCase.view, false).ToSQL())
 		})
 	}
 }

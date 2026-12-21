@@ -32,7 +32,6 @@ func TestMetricsMigrationsExactNature(t *testing.T) {
 			MetricsMigrations[5],  // 1005 (async)
 			MetricsMigrations[6],  // 1006 (async)
 			MetricsMigrations[12], // 1012 (async)
-			MetricsMigrations[15], // 1015 (async)
 		},
 	)
 }

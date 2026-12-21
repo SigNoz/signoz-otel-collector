@@ -1,19 +1,14 @@
 package schemamigrator
 
-func reducingViewName(base string, withMeterFingerprint bool) string {
-	if withMeterFingerprint {
-		return base + "_v2_mv"
+// modifyReducingViewQuery changes the query of a view created by view(false)
+// in place, so no second view writes into the same table meanwhile.
+func modifyReducingViewQuery(view func(bool) CreateRefreshableMaterializedViewOperation, withMeterFingerprint bool) ModifyQueryMaterializedViewOperation {
+	created := view(withMeterFingerprint)
+	return ModifyQueryMaterializedViewOperation{
+		Database: created.Database,
+		ViewName: created.ViewName,
+		Query:    created.Query,
 	}
-	return base + "_mv"
-}
-
-// withMeterFingerprintColumn inserts __meter_fingerprint before computed_at.
-func withMeterFingerprintColumn(withMeterFingerprint bool, columns []Column) []Column {
-	if !withMeterFingerprint {
-		return columns
-	}
-	last := len(columns) - 1
-	return append(append(columns[:last:last], Column{Name: "__meter_fingerprint", Type: ColumnTypeUInt64}), columns[last])
 }
 
 func ifMeterFingerprint(withMeterFingerprint bool, fragment string) string {
@@ -26,13 +21,13 @@ func ifMeterFingerprint(withMeterFingerprint bool, fragment string) string {
 func reducingLast60sView(withMeterFingerprint bool) CreateRefreshableMaterializedViewOperation {
 	return CreateRefreshableMaterializedViewOperation{
 		Database:     "signoz_metrics",
-		ViewName:     reducingViewName("samples_v4_reduced_last_60s", withMeterFingerprint),
+		ViewName:     "samples_v4_reduced_last_60s_mv",
 		DestTable:    "samples_v4_reduced_last_60s",
 		RefreshEvery: "1 MINUTE",
 		RandomizeFor: "10 SECOND",
 		Append:       true,
 		Empty:        true,
-		Columns: withMeterFingerprintColumn(withMeterFingerprint, []Column{
+		Columns: []Column{
 			{Name: "env", Type: LowCardinalityColumnType{ColumnTypeString}},
 			{Name: "temporality", Type: LowCardinalityColumnType{ColumnTypeString}},
 			{Name: "metric_name", Type: LowCardinalityColumnType{ColumnTypeString}},
@@ -45,7 +40,7 @@ func reducingLast60sView(withMeterFingerprint bool) CreateRefreshableMaterialize
 			{Name: "count_series", Type: ColumnTypeUInt64},
 			{Name: "count_samples", Type: ColumnTypeUInt64},
 			{Name: "computed_at", Type: DateTimeColumnType{}},
-		}),
+		},
 		// gauges and non-monotonic cumulative sums (UpDownCounters): last value
 		// per series per 60s bucket, then aggregated across series. only whole
 		// buckets are emitted (scan reaches now-11m, emit bucket_unix_milli >=
@@ -110,13 +105,13 @@ func reducingLast60sView(withMeterFingerprint bool) CreateRefreshableMaterialize
 func reducingSum60sDeltaView(withMeterFingerprint bool) CreateRefreshableMaterializedViewOperation {
 	return CreateRefreshableMaterializedViewOperation{
 		Database:     "signoz_metrics",
-		ViewName:     reducingViewName("samples_v4_reduced_sum_60s_delta", withMeterFingerprint),
+		ViewName:     "samples_v4_reduced_sum_60s_delta_mv",
 		DestTable:    "samples_v4_reduced_sum_60s",
 		RefreshEvery: "1 MINUTE",
 		RandomizeFor: "10 SECOND",
 		Append:       true,
 		Empty:        true,
-		Columns: withMeterFingerprintColumn(withMeterFingerprint, []Column{
+		Columns: []Column{
 			{Name: "env", Type: LowCardinalityColumnType{ColumnTypeString}},
 			{Name: "temporality", Type: LowCardinalityColumnType{ColumnTypeString}},
 			{Name: "metric_name", Type: LowCardinalityColumnType{ColumnTypeString}},
@@ -126,7 +121,7 @@ func reducingSum60sDeltaView(withMeterFingerprint bool) CreateRefreshableMateria
 			{Name: "count_series", Type: ColumnTypeUInt64},
 			{Name: "count_samples", Type: ColumnTypeUInt64},
 			{Name: "computed_at", Type: DateTimeColumnType{}},
-		}),
+		},
 		// delta sums commute: per-series sum within the bucket, then sum across
 		// series. only whole buckets are emitted (scan reaches now-11m, emit
 		// bucket_unix_milli >= now-10m) so the latest computed_at row is never a
@@ -183,13 +178,13 @@ func reducingSum60sDeltaView(withMeterFingerprint bool) CreateRefreshableMateria
 func reducingSum60sCumulativeView(withMeterFingerprint bool) CreateRefreshableMaterializedViewOperation {
 	return CreateRefreshableMaterializedViewOperation{
 		Database:     "signoz_metrics",
-		ViewName:     reducingViewName("samples_v4_reduced_sum_60s_cumulative", withMeterFingerprint),
+		ViewName:     "samples_v4_reduced_sum_60s_cumulative_mv",
 		DestTable:    "samples_v4_reduced_sum_60s",
 		RefreshEvery: "1 MINUTE",
 		RandomizeFor: "10 SECOND",
 		Append:       true,
 		Empty:        true,
-		Columns: withMeterFingerprintColumn(withMeterFingerprint, []Column{
+		Columns: []Column{
 			{Name: "env", Type: LowCardinalityColumnType{ColumnTypeString}},
 			{Name: "temporality", Type: LowCardinalityColumnType{ColumnTypeString}},
 			{Name: "metric_name", Type: LowCardinalityColumnType{ColumnTypeString}},
@@ -199,7 +194,7 @@ func reducingSum60sCumulativeView(withMeterFingerprint bool) CreateRefreshableMa
 			{Name: "count_series", Type: ColumnTypeUInt64},
 			{Name: "count_samples", Type: ColumnTypeUInt64},
 			{Name: "computed_at", Type: DateTimeColumnType{}},
-		}),
+		},
 		// cumulative counters reduced to per-bucket increments with per-point
 		// reset detection (a value drop counts the post-reset value as the
 		// increment). the scan reaches one minute further back to supply the

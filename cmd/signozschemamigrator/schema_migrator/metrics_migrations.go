@@ -2194,14 +2194,14 @@ var MetricsMigrations = []SchemaMigrationRecord{
 				Table:    "distributed_samples_v4_reduced_sum_60s",
 				Column:   Column{Name: "__meter_fingerprint", Type: ColumnTypeUInt64, Codec: "ZSTD(1)", Default: "0"},
 			},
-			reducingLast60sView(true),
-			reducingSum60sDeltaView(true),
-			reducingSum60sCumulativeView(true),
+			modifyReducingViewQuery(reducingLast60sView, true),
+			modifyReducingViewQuery(reducingSum60sDeltaView, true),
+			modifyReducingViewQuery(reducingSum60sCumulativeView, true),
 		},
 		DownItems: []Operation{
-			DropTableOperation{Database: "signoz_metrics", Table: "samples_v4_reduced_last_60s_v2_mv"},
-			DropTableOperation{Database: "signoz_metrics", Table: "samples_v4_reduced_sum_60s_delta_v2_mv"},
-			DropTableOperation{Database: "signoz_metrics", Table: "samples_v4_reduced_sum_60s_cumulative_v2_mv"},
+			modifyReducingViewQuery(reducingLast60sView, false),
+			modifyReducingViewQuery(reducingSum60sDeltaView, false),
+			modifyReducingViewQuery(reducingSum60sCumulativeView, false),
 			AlterTableDropColumn{
 				Database: "signoz_metrics",
 				Table:    "distributed_samples_v4_reduced_sum_60s",
@@ -2222,19 +2222,6 @@ var MetricsMigrations = []SchemaMigrationRecord{
 				Table:    "samples_v4_reduced_last_60s",
 				Column:   Column{Name: "__meter_fingerprint"},
 			},
-		},
-	},
-	{
-		MigrationID: 1015,
-		UpItems: []Operation{
-			DropTableOperation{Database: "signoz_metrics", Table: "samples_v4_reduced_last_60s_mv"},
-			DropTableOperation{Database: "signoz_metrics", Table: "samples_v4_reduced_sum_60s_delta_mv"},
-			DropTableOperation{Database: "signoz_metrics", Table: "samples_v4_reduced_sum_60s_cumulative_mv"},
-		},
-		DownItems: []Operation{
-			reducingLast60sView(false),
-			reducingSum60sDeltaView(false),
-			reducingSum60sCumulativeView(false),
 		},
 	},
 }
