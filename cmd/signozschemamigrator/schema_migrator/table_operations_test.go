@@ -478,7 +478,8 @@ func TestCreateRefreshableMaterializedView(t *testing.T) {
 						Type: ColumnTypeInt16,
 					},
 				},
-				RefreshEvery: "1 MINUTE",
+				RefreshEvery: "1 HOUR",
+				Offset:       "5 MINUTE",
 				RandomizeFor: "10 SECOND",
 				Append:       true,
 				Empty:        true,
@@ -486,7 +487,7 @@ func TestCreateRefreshableMaterializedView(t *testing.T) {
 				SQLSecurity:  "DEFINER",
 				Query:        "SELECT id FROM db.table",
 			}.OnCluster("cluster"),
-			want: "CREATE MATERIALIZED VIEW IF NOT EXISTS db.view ON CLUSTER cluster REFRESH EVERY 1 MINUTE RANDOMIZE FOR 10 SECOND APPEND TO db.dest (id Int16) EMPTY DEFINER = admin SQL SECURITY DEFINER AS SELECT id FROM db.table",
+			want: "CREATE MATERIALIZED VIEW IF NOT EXISTS db.view ON CLUSTER cluster REFRESH EVERY 1 HOUR OFFSET 5 MINUTE RANDOMIZE FOR 10 SECOND APPEND TO db.dest (id Int16) EMPTY DEFINER = admin SQL SECURITY DEFINER AS SELECT id FROM db.table",
 		},
 	}
 

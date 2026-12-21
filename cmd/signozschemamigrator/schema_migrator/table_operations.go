@@ -231,8 +231,11 @@ type CreateRefreshableMaterializedViewOperation struct {
 
 	// RefreshEvery is the refresh schedule interval, e.g. "1 MINUTE".
 	RefreshEvery string
+	// Offset shifts each scheduled refresh after the interval boundary,
+	// e.g. "5 MINUTE".
+	Offset string
 	// RandomizeFor spreads each refresh start uniformly over the given
-	// interval, e.g. "10 SECOND".
+	// interval, centered on the scheduled time, e.g. "10 SECOND".
 	RandomizeFor string
 	// Append makes each refresh append its result to the destination table
 	// instead of atomically replacing its contents.
@@ -287,6 +290,10 @@ func (c CreateRefreshableMaterializedViewOperation) ToSQL() string {
 	}
 	sql.WriteString(" REFRESH EVERY ")
 	sql.WriteString(c.RefreshEvery)
+	if c.Offset != "" {
+		sql.WriteString(" OFFSET ")
+		sql.WriteString(c.Offset)
+	}
 	if c.RandomizeFor != "" {
 		sql.WriteString(" RANDOMIZE FOR ")
 		sql.WriteString(c.RandomizeFor)

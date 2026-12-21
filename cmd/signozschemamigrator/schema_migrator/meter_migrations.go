@@ -343,13 +343,17 @@ var MeterMigrations = []SchemaMigrationRecord{
 			},
 			// Every hour, counts the reduced rows of the hour that ended an hour
 			// ago and, again, of the two hours before it. Repeated counts of an
-			// hour merge with max in reduced_samples_raw.
+			// hour merge with max in reduced_samples_raw. RANDOMIZE FOR is
+			// centered on the scheduled time; the offset keeps each start inside
+			// the hour it counts from.
 			CreateRefreshableMaterializedViewOperation{
 				Database:     "signoz_meter",
 				ViewName:     "reduced_samples_raw_mv",
 				DestTable:    "reduced_samples_raw",
 				Columns:      reducedSamplesRawColumns,
 				RefreshEvery: "1 HOUR",
+				Offset:       "5 MINUTE",
+				RandomizeFor: "5 MINUTE",
 				Append:       true,
 				Empty:        true,
 				Query: `WITH toInt64(toUnixTimestamp(toStartOfHour(now()))) * 1000 - 7200000 AS last_hour
