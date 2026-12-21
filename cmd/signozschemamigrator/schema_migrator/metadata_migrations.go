@@ -255,6 +255,46 @@ GROUP BY signal, source, field_name, metric_name, field_context, field_data_type
 			},
 		},
 	},
+	{
+		MigrationID: 1005,
+		UpItems: []Operation{
+			CreateTableOperation{
+				Database: "signoz_metadata",
+				Table:    "field_days_over_limit",
+				Columns:  fieldDaysOverLimitColumns,
+				Engine: ReplacingMergeTree{
+					MergeTree: MergeTree{
+						PartitionBy: "toMonday(day)",
+						OrderBy:     "(signal, source, field_name, metric_name, field_context, field_data_type, day)",
+						TTL:         "day + toIntervalDay(30)",
+						Settings: TableSettings{
+							{Name: "ttl_only_drop_parts", Value: "1"},
+						},
+					},
+				},
+			},
+			CreateTableOperation{
+				Database: "signoz_metadata",
+				Table:    "distributed_field_days_over_limit",
+				Columns:  fieldDaysOverLimitColumns,
+				Engine: Distributed{
+					Database:    "signoz_metadata",
+					Table:       "field_days_over_limit",
+					ShardingKey: "cityHash64(signal, source, metric_name, field_name)",
+				},
+			},
+		},
+		DownItems: []Operation{
+			DropTableOperation{
+				Database: "signoz_metadata",
+				Table:    "distributed_field_days_over_limit",
+			},
+			DropTableOperation{
+				Database: "signoz_metadata",
+				Table:    "field_days_over_limit",
+			},
+		},
+	},
 }
 
 var fieldKeysColumns = []Column{
@@ -282,4 +322,14 @@ var fieldValuesSetsColumns = []Column{
 	{Name: "first_seen", Type: SimpleAggregateFunction{FunctionName: "min", Arguments: []ColumnType{DateTimeColumnType{}}}, Codec: "ZSTD(1)"},
 	{Name: "last_seen", Type: SimpleAggregateFunction{FunctionName: "max", Arguments: []ColumnType{DateTimeColumnType{}}}, Codec: "ZSTD(1)"},
 	{Name: "inserted_at", Type: SimpleAggregateFunction{FunctionName: "max", Arguments: []ColumnType{DateTimeColumnType{}}}, Codec: "ZSTD(1)"},
+}
+
+var fieldDaysOverLimitColumns = []Column{
+	{Name: "signal", Type: LowCardinalityColumnType{ColumnTypeString}},
+	{Name: "source", Type: LowCardinalityColumnType{ColumnTypeString}},
+	{Name: "metric_name", Type: LowCardinalityColumnType{ColumnTypeString}},
+	{Name: "field_context", Type: LowCardinalityColumnType{ColumnTypeString}},
+	{Name: "field_name", Type: LowCardinalityColumnType{ColumnTypeString}},
+	{Name: "field_data_type", Type: LowCardinalityColumnType{ColumnTypeString}},
+	{Name: "day", Type: ColumnTypeDate},
 }

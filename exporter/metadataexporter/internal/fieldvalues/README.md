@@ -4,9 +4,13 @@ This package writes the field keys of logs and traces to
 `signoz_metadata.field_keys_v2`. A field key is a field that a user can filter
 or group by: its field context, its name and its data type.
 
-It also writes the values of the resource fields of logs and traces to
-`signoz_metadata.field_values_sets`: see "Resource values" below. The values
-of the other fields are not written yet.
+It also writes the values of the fields of logs and traces to
+`signoz_metadata.field_values_sets`: see "Resource values" and "Record
+values" below. The values of the labels of metrics are not written yet.
+
+A field with too many values has a row in
+`signoz_metadata.field_days_over_limit`, which all collectors read: see
+"Fields over their limit" below.
 
 The key list of a signal must be complete. A reader must be able to list every
 field that the stored data has, with the name and the data type under which
@@ -302,9 +306,10 @@ alone.
   when its resource is new for the collector on the day, so a resource that
   was written ahead on the day before adds nothing. A signal counts at
   most 4,096 attribute names, which is 4 MiB; a later name is not counted and
-  stays in the id. At most 4,096 names leave the id. A restart of the collector loses the counts, and each
-  collector counts alone, so each collector writes up to 100,000 values of
-  an attribute as full resources before the attribute leaves the id.
+  stays in the id. At most 4,096 names leave the id. Each collector counts
+  alone, and a restart loses the counts. The attributes over their limit
+  are shared between the collectors and kept over a restart: see "Fields
+  over their limit".
 - **The limit does not stop the values.** Each new value of an attribute
   over its limit is still written, so a push with a new value has an insert
   and waits for it. The ids of these values are in the same set as the ids
@@ -312,3 +317,205 @@ alone.
   in each record, such as a request id, fills the set (the metric
   `otelcol.timebucketedset.bucket.evictions`) and gives one row for each
   record. Do not enable the writer on such data.
+
+## Record values
+
+A set is the fields of one record with their values, apart from its
+resource. The writer gives it an id, the `attrs_hash`, and writes one row for
+each of its fields. Each row also has the `resource_hash` of the resource of
+the record.
+
+The pod `checkout-7f9c` sends many log records of two kinds: `GET /cart` and
+`POST /cart`, both with the status 200. They are two sets, with three rows
+each:
+
+| `field_context` | `field_name` | `field_data_type` | `string_value` | `number_value` | `resource_hash` | `attrs_hash` |
+|---|---|---|---|---|---|---|
+| `attribute` | `http.method` | `string` | `GET` | 0 | 10741616911208802865 | 2561286809523540330 |
+| `attribute` | `http.route` | `string` | `/cart` | 0 | 10741616911208802865 | 2561286809523540330 |
+| `attribute` | `http.status` | `float64` | | 200 | 10741616911208802865 | 2561286809523540330 |
+| `attribute` | `http.method` | `string` | `POST` | 0 | 10741616911208802865 | 8886857014765136525 |
+| `attribute` | `http.route` | `string` | `/cart` | 0 | 10741616911208802865 | 8886857014765136525 |
+| `attribute` | `http.status` | `float64` | | 200 | 10741616911208802865 | 8886857014765136525 |
+
+The values of a record field are read as the values of a resource field,
+with the context and the data type of its key. The values of a record field
+for a filter on a resource field have the ids of the resources that match:
+
+```sql
+SELECT string_value
+FROM signoz_metadata.distributed_field_values_sets
+WHERE signal = 'logs' AND source = '' AND metric_name = ''
+  AND field_name = 'http.method' AND field_context = 'attribute'
+  AND field_data_type = 'string'
+  AND toDate(last_seen, 'UTC') >= toDate(toDateTime({start}, 'UTC'), 'UTC')
+  AND resource_hash IN
+  (
+      SELECT resource_hash
+      FROM signoz_metadata.distributed_field_values_sets
+      WHERE signal = 'logs' AND source = '' AND metric_name = ''
+        AND field_name = 'service.name' AND field_context = 'resource'
+        AND field_data_type = 'string' AND string_value = 'checkout'
+        AND toDate(last_seen, 'UTC') >= toDate(toDateTime({start}, 'UTC'), 'UTC')
+  )
+GROUP BY string_value
+SETTINGS distributed_product_mode = 'local'
+```
+
+The values of a record field for a filter on another record field have the
+sets that match. A set is of one resource, so the read compares both ids:
+
+```sql
+SELECT number_value
+FROM signoz_metadata.distributed_field_values_sets
+WHERE signal = 'logs' AND source = '' AND metric_name = ''
+  AND field_name = 'http.status' AND field_context = 'attribute'
+  AND field_data_type = 'float64'
+  AND toDate(last_seen, 'UTC') >= toDate(toDateTime({start}, 'UTC'), 'UTC')
+  AND (resource_hash, attrs_hash) IN
+  (
+      SELECT resource_hash, attrs_hash
+      FROM signoz_metadata.distributed_field_values_sets
+      WHERE signal = 'logs' AND source = '' AND metric_name = ''
+        AND field_name = 'http.route' AND field_context = 'attribute'
+        AND field_data_type = 'string' AND string_value = '/cart'
+        AND toDate(last_seen, 'UTC') >= toDate(toDateTime({start}, 'UTC'), 'UTC')
+  )
+GROUP BY number_value
+SETTINGS distributed_product_mode = 'local'
+```
+
+- **A set is written one time in a UTC day for its resource**, as a
+  resource is: the same set of ids, the same lookup, and the same write
+  ahead in the last hour of a day. A record of a known set costs the hashes
+  of its fields and values, and one lookup.
+- **The fields are those of the keys.** A row has the context, the name and
+  the data type of the key of its field. For logs these are the fields of
+  the scope, the severity, the attributes, and the paths of a JSON body. For
+  traces these are the fields of the scope, the fields of the span itself
+  with those that the traces exporter calculates, and the attributes. A
+  number is in `number_value`, with an empty `string_value`. A bool is the
+  string `true` or `false`. Each element of an array of a body that is not
+  an object is a value of the key of the array, with the data type of the
+  array. A path below an array of objects, such as `items[].sku`, has a
+  value for each object of the array.
+- **A field with no value that is stored is not a part of the set.** These
+  are an empty string, a string of more than 256 bytes, NaN and the
+  infinities, a map, a slice and bytes, the message of a body, and the key of
+  an array of objects. Records that differ only in such fields have one set.
+- **The scope fields have the name and the version of the scope.** A read
+  of traces gives them for `scope.name` and `scope.version`. A read of logs
+  gives them for `scope_name` and `scope_version`, and also for `name`,
+  `scope.name`, `version` and `scope.version`. A scope attribute with one of
+  these names is stored beside them, but a read by that name does not give
+  it. So such an attribute has its key and no value.
+- **A record must not have a name two times.** OTLP says that the keys of
+  the attributes of a record are unique. A record that has a name two times
+  has a row for each of the two values.
+- **A field of a span event is not in a set.** Spans that differ only in
+  their events have one set. Each `field = value` of an event is written
+  one time in a day for its resource, with `in_hash = false` and the
+  `attrs_hash` of the span that had it first.
+- **A field with too many values leaves the sets.** Each value of a field
+  in a set can make a new set, with a row for each field of the record. The
+  writer counts the new values of each field in a UTC day. A field with
+  more than 1,024 values is not a part of a set from then until the
+  collector restarts. A field of the span or of the log itself, such as the
+  name of a span, has 4,096: most reads filter on such a field. The store
+  then keeps a sample of the field: at most 1,025 or 4,097 rows of new
+  values in a day, one more than the limit so that a reader can see that
+  the values are not all. A sample row has `in_hash = false` and the ids of
+  the record that had the value first. A read with a filter on such a field
+  cannot be exact.
+- **The count is an estimate, and it is of one collector.** It is a
+  HyperLogLog count with an error of about 6.5%, in 256 bytes for each
+  field. A signal counts the first 16,384 fields that it sees after a start,
+  which is 4 MiB. A later field has its key and no values. Each collector
+  counts alone, and a restart loses the counts. The fields over their limit
+  are shared between the collectors and kept over a restart: see "Fields
+  over their limit".
+- **A resource has a limit of sets.** The fields of a resource can have
+  more combinations of values than a store can hold. After 16,384 new sets
+  of a resource in a UTC day, the writer makes no new set for it. Each
+  `field = value` of its records is then written one time for the resource,
+  with `in_hash = false` and the `attrs_hash` 1, which is the overflow set
+  of the resource. The counts are in a table with 65,536 places, which is
+  256 KiB. Resources with the same place share a count and reach the limit
+  sooner.
+- **The ids of the sets are in the set of the ids of the resources.** It
+  holds 2.8 million ids for a day: those of the resources, of the sets, and
+  of the pairs that are not in a set. When it is full it drops its oldest
+  ids (the metric `otelcol.timebucketedset.bucket.evictions`). A set with a
+  dropped id is written one more time, and it takes one more place of the
+  limit of its resource.
+- **The limits are not measured on the data of a tenant.** They are
+  constants of this package.
+- **The insert is the insert of the resources.** A push inserts its new
+  resources and its new sets together and waits for the server. After a
+  start of the collector most sets are new, so most pushes have an insert
+  until the sets of the day are written. A push with more than 131,072 new
+  rows inserts them in parts, so that it does not hold all of them at one
+  time. In the 15 seconds after a failed insert, a push records its keys
+  only.
+
+## Fields over their limit
+
+`signoz_metadata.field_days_over_limit` (migration 1005) has one row for a
+field and a UTC day on which a collector counted more values of the field
+than its limit:
+
+| Column | Example |
+|---|---|
+| `signal` | `logs` |
+| `source` | empty |
+| `metric_name` | empty |
+| `field_context` | `attribute` |
+| `field_name` | `user.id` |
+| `field_data_type` | `string` |
+| `day` | `2026-11-24` |
+
+The row has the key of the field, so `user.id` as a string and `user.id` as
+a number are two fields. The table is a `ReplacingMergeTree` with all
+columns in its sort key: the rows of two collectors for one field and day
+are one row. A row is kept for 30 days, as a row of `field_values_sets`
+is, so each day of the stored values has its rows.
+
+Three collectors A, B and C, and `user.id` with a limit of 1,024 values:
+
+1. At 12:00 the count of A passes 1,024. A takes `user.id` out of its sets
+   and inserts the row of the day.
+2. B has counted 300 values. At its next read B finds the row and takes
+   `user.id` out of its sets, with no count of its own.
+3. C starts on the next day. It reads the rows before its first push, so
+   its first set has no `user.id`.
+4. On each later day on which a collector writes a full sample of
+   `user.id`, that collector inserts the row of the day.
+
+- **The collector writes a row when its own count passes the limit.** For
+  a field that is out already, the count is of the rows that the collector
+  writes for it in the day: the sample of a record field is full, or a
+  resource attribute has more new values than its limit. The insert is not
+  on the path of a push: it is with the next read of the rows, at most 5
+  minutes later, and at the stop of the collector. After a failed insert
+  the row waits for the next interval. A collector that ends with no stop
+  loses the row, and the field is counted from zero after the start.
+- **Each collector reads the rows at its start and then every 5 minutes.**
+  The first read after the start comes after a random time, so the
+  collectors of a deployment do not read together. The read is one query on
+  the sort key of this table. It does not read `field_values_sets`. The
+  start waits at most 5 seconds for the read. After a failed read the
+  collector has its own counts only.
+- **A row takes the field out for 7 days on a collector that starts.** The
+  day of the row is the first of the 7. A field such as a request id has a
+  row for each day, so it is never counted from zero. A field that is over
+  its limit only on the work days of a week stays out over the other days.
+- **A running collector never brings a field back.** The ids that it wrote
+  ahead for the next day have the field out. A field comes back when a
+  collector starts and no row of the last 7 days has the field. Until all
+  collectors have started again, some have the field in their sets and
+  some do not, and a set of one record has two ids.
+- **The limit is still the count of one collector.** No read adds the
+  values that two collectors have of one field. A field with values that
+  no collector has more than the limit of stays in the sets on all of them.
+- **A missing table does not stop the writer.** The read and the insert
+  fail with a warning, and each collector counts alone.
