@@ -2,6 +2,7 @@ package fieldvalues
 
 import (
 	"math"
+	"slices"
 	"strconv"
 
 	"github.com/cespare/xxhash/v2"
@@ -65,9 +66,9 @@ type label struct {
 	// point of a known series allocates nothing.
 	str    string
 	number pcommon.Value
-	// hash is that of the key without its metric, and value that of the
-	// value.
-	hash, value uint64
+	// nameHash is the hash of the name, hash that of the key without its
+	// metric, and value that of the value.
+	nameHash, hash, value uint64
 }
 
 // metricWalk is the metric that the walk is at.
@@ -96,13 +97,18 @@ type metricWalk struct {
 // A label is an attribute of the scope or of the data point. The name and
 // the version of the scope are not labels here: the metrics exporter stores
 // them under names that a reader does not list.
+//
+// The points that the metrics exporter does not store have no rows: a
+// point with a value, a sum, a minimum or a maximum that is not a number.
 func (p *push) addMetrics(rm pmetric.ResourceMetrics) {
 	attrs := rm.Resource().Attributes()
-	p.resourceNames = p.resourceNames[:0]
+	p.resourceNames, p.resourceNameHashes = p.resourceNames[:0], p.resourceNameHashes[:0]
 	var resourceKeys uint64
 	attrs.Range(func(name string, _ pcommon.Value) bool {
+		h := xxhash.Sum64String(name)
 		p.resourceNames = append(p.resourceNames, name)
-		resourceKeys += xxhash.Sum64String(name)
+		p.resourceNameHashes = append(p.resourceNameHashes, h)
+		resourceKeys += h
 		return true
 	})
 	resource := p.addResource(attrs, false)
@@ -110,7 +116,7 @@ func (p *push) addMetrics(rm pmetric.ResourceMetrics) {
 	for j := 0; j < sms.Len(); j++ {
 		sm := sms.At(j)
 		p.labels = p.labels[:0]
-		p.addLabels(contextScope, sm.Scope().Attributes())
+		p.addLabels(contextScope, sm.Scope().Attributes(), 0)
 		scope := len(p.labels)
 		ms := sm.Metrics()
 		for k := 0; k < ms.Len(); k++ {
@@ -123,25 +129,22 @@ func (p *push) addMetrics(rm pmetric.ResourceMetrics) {
 			case pmetric.MetricTypeGauge:
 				dps := metric.Gauge().DataPoints()
 				for l := 0; l < dps.Len(); l++ {
-					p.labels = p.labels[:scope]
-					p.addLabels(contextAttribute, dps.At(l).Attributes())
-					p.addSeries(&m, seriesPlain)
-					p.flushIfFull()
+					p.addNumberPoint(&m, dps.At(l), scope)
 				}
 			case pmetric.MetricTypeSum:
 				dps := metric.Sum().DataPoints()
 				for l := 0; l < dps.Len(); l++ {
-					p.labels = p.labels[:scope]
-					p.addLabels(contextAttribute, dps.At(l).Attributes())
-					p.addSeries(&m, seriesPlain)
-					p.flushIfFull()
+					p.addNumberPoint(&m, dps.At(l), scope)
 				}
 			case pmetric.MetricTypeHistogram:
 				dps := metric.Histogram().DataPoints()
 				for l := 0; l < dps.Len(); l++ {
 					dp := dps.At(l)
+					if math.IsNaN(dp.Sum()) || math.IsNaN(dp.Min()) || math.IsNaN(dp.Max()) {
+						continue
+					}
 					p.labels = p.labels[:scope]
-					p.addLabels(contextAttribute, dp.Attributes())
+					p.addLabels(contextAttribute, dp.Attributes(), scope)
 					p.addParts(&m, dp.HasSum(), dp.HasMin(), dp.HasMax())
 					if set, isNew := p.addSeries(&m, seriesBucket); isNew {
 						bounds := dp.ExplicitBounds()
@@ -156,8 +159,11 @@ func (p *push) addMetrics(rm pmetric.ResourceMetrics) {
 				dps := metric.ExponentialHistogram().DataPoints()
 				for l := 0; l < dps.Len(); l++ {
 					dp := dps.At(l)
+					if math.IsNaN(dp.Sum()) || math.IsNaN(dp.Min()) || math.IsNaN(dp.Max()) {
+						continue
+					}
 					p.labels = p.labels[:scope]
-					p.addLabels(contextAttribute, dp.Attributes())
+					p.addLabels(contextAttribute, dp.Attributes(), scope)
 					p.addParts(&m, dp.HasSum(), dp.HasMin(), dp.HasMax())
 					p.flushIfFull()
 				}
@@ -165,14 +171,23 @@ func (p *push) addMetrics(rm pmetric.ResourceMetrics) {
 				dps := metric.Summary().DataPoints()
 				for l := 0; l < dps.Len(); l++ {
 					dp := dps.At(l)
+					if math.IsNaN(dp.Sum()) {
+						continue
+					}
 					p.labels = p.labels[:scope]
-					p.addLabels(contextAttribute, dp.Attributes())
+					p.addLabels(contextAttribute, dp.Attributes(), scope)
 					p.addParts(&m, true, false, false)
 					quantiles := dp.QuantileValues()
-					if quantiles.Len() > 0 {
+					stored := false
+					for q := 0; q < quantiles.Len() && !stored; q++ {
+						stored = !math.IsNaN(quantiles.At(q).Value())
+					}
+					if stored {
 						if set, isNew := p.addSeries(&m, seriesQuantile); isNew {
 							for q := 0; q < quantiles.Len(); q++ {
-								p.addSeriesLabel(&m, seriesQuantile, set, strconv.FormatFloat(quantiles.At(q).Quantile(), 'f', -1, 64))
+								if !math.IsNaN(quantiles.At(q).Value()) {
+									p.addSeriesLabel(&m, seriesQuantile, set, strconv.FormatFloat(quantiles.At(q).Quantile(), 'f', -1, 64))
+								}
 							}
 						}
 					}
@@ -181,6 +196,16 @@ func (p *push) addMetrics(rm pmetric.ResourceMetrics) {
 			}
 		}
 	}
+}
+
+func (p *push) addNumberPoint(m *metricWalk, dp pmetric.NumberDataPoint, scope int) {
+	if dp.ValueType() == pmetric.NumberDataPointValueTypeDouble && math.IsNaN(dp.DoubleValue()) {
+		return
+	}
+	p.labels = p.labels[:scope]
+	p.addLabels(contextAttribute, dp.Attributes(), scope)
+	p.addSeries(m, seriesPlain)
+	p.flushIfFull()
 }
 
 // addParts adds the series of the count of a histogram or a summary, and
@@ -198,9 +223,25 @@ func (p *push) addParts(m *metricWalk, hasSum, hasMin, hasMax bool) {
 	}
 }
 
-func (p *push) addLabels(ctx fieldContext, attrs pcommon.Map) {
+// addLabels adds the attributes of a scope or of a data point to the labels
+// of the walk. The metrics exporter stores the labels of a series as one
+// map, in which an attribute of the resource takes the place of an
+// attribute of the scope with its name, and that of the scope the place of
+// one of the point. A filter reads that map. So an attribute whose place is
+// taken is not a label: it has no key and no value. scope is the count of
+// the labels of the scope, for the attributes of a point.
+func (p *push) addLabels(ctx fieldContext, attrs pcommon.Map, scope int) {
 	attrs.Range(func(name string, v pcommon.Value) bool {
-		l := label{ctx: ctx, name: name, hash: labelHash(ctx, typeString, name)}
+		h := xxhash.Sum64String(name)
+		if slices.Contains(p.resourceNameHashes, h) || name == metricNameField {
+			return true
+		}
+		for i := range p.labels[:scope] {
+			if p.labels[i].nameHash == h {
+				return true
+			}
+		}
+		l := label{ctx: ctx, name: name, nameHash: h, hash: labelHash(ctx, typeString, h)}
 		if p.values {
 			switch v.Type() {
 			case pcommon.ValueTypeInt:
@@ -279,7 +320,7 @@ func (p *push) addSeries(m *metricWalk, kind int) (set uint64, isNew bool) {
 // bound that a later point of the series has first waits for the next day.
 func (p *push) addSeriesLabel(m *metricWalk, kind int, set uint64, value string) {
 	k := fieldKey{ctx: contextAttribute, dataType: typeString, name: seriesLabels[kind], metric: m.name, suffix: seriesSuffixes[kind]}
-	one := [1]pair{{key: k, id: keyID(labelHash(k.ctx, k.dataType, k.name), m.hashes[kind]), str: value}}
+	one := [1]pair{{key: k, id: keyID(labelHash(k.ctx, k.dataType, xxhash.Sum64String(k.name)), m.hashes[kind]), str: value}}
 	p.setValue(&one[0], xxhash.Sum64String(value))
 	p.addOutside(m.resource, set, one[:], 0)
 }

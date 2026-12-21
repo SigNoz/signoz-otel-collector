@@ -62,7 +62,7 @@ func (p *push) addRecord(resource, counted uint64, fields, events []pair) uint64
 		if overflowed = *overflow == id; overflowed {
 			break
 		}
-		write, ahead = p.plan(id)
+		write, ahead = p.planValue(id)
 		// The values are counted only for a set that is new. A field that
 		// passes its limit with them leaves the hash of this set also.
 		if !write || !p.w.records.count(p.day, fields) {
@@ -118,7 +118,7 @@ func (p *push) addOutside(resource, set uint64, pairs []pair, i int) {
 		return
 	}
 	id := mix64(mix64(resource^outsideSeed) ^ pr.hash)
-	write, ahead := p.plan(id)
+	write, ahead := p.planValue(id)
 	// A sample is of the values of one day, so it is not written ahead.
 	if !write && (!ahead || over) {
 		return

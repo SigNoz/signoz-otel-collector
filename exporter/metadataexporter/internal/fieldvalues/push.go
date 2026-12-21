@@ -83,8 +83,9 @@ type push struct {
 	overflowed [1 << 8]uint64
 	newSets    []newSet
 	samples    []sample
-	// room is the count of ids that the window still takes, and roomAhead
-	// that of the next window. noRoom says that the push left an id out.
+	// room is the count of ids that the window still takes for the sets
+	// of metrics, and roomAhead that of the next window. noRoom says that
+	// the push left an id out.
 	room, roomAhead int
 	noRoom          bool
 
@@ -92,9 +93,10 @@ type push struct {
 	// resourceNames the names of the attributes of its resource.
 	// seriesKeys keeps the keys of most series from being listed for each
 	// of their points.
-	labels        []label
-	resourceNames []string
-	seriesKeys    [1 << 12]uint64
+	labels             []label
+	resourceNames      []string
+	resourceNameHashes []uint64
+	seriesKeys         [1 << 12]uint64
 }
 
 var pushPool = sync.Pool{New: func() any { return &push{written: make(map[uint64]int64)} }}
@@ -111,7 +113,7 @@ func (p *push) release() {
 	clear(p.written)
 	clear(p.labels[:cap(p.labels)])
 	clear(p.resourceNames[:cap(p.resourceNames)])
-	*p = push{pairs: p.pairs[:0], keys: p.keys[:0], rows: p.rows[:0], written: p.written, newSets: p.newSets[:0], samples: p.samples[:0], labels: p.labels[:0], resourceNames: p.resourceNames[:0]}
+	*p = push{pairs: p.pairs[:0], keys: p.keys[:0], rows: p.rows[:0], written: p.written, newSets: p.newSets[:0], samples: p.samples[:0], labels: p.labels[:0], resourceNames: p.resourceNames[:0], resourceNameHashes: p.resourceNameHashes[:0]}
 	pushPool.Put(p)
 }
 
@@ -194,9 +196,17 @@ func (p *push) plan(id uint64) (write, ahead bool) {
 	if !write && !ahead {
 		*slot = id
 	}
-	// A set of ids that is full drops its oldest ids, and their rows are
-	// written again at each push. So an id with no room is left out.
-	if (write && p.room <= 0) || (ahead && p.roomAhead <= 0) {
+	return write, ahead
+}
+
+// planValue is plan for the id of a set or of a pair outside a set. For
+// metrics such an id is left out when the set of ids has no room for it. A
+// set of ids that is full drops its oldest ids, and a series comes again
+// at each interval of its metric, so the rows of the dropped ids would be
+// written again at each push. The ids of resources have no such bound.
+func (p *push) planValue(id uint64) (write, ahead bool) {
+	write, ahead = p.plan(id)
+	if p.w.maxIDs > 0 && ((write && p.room <= 0) || (ahead && p.roomAhead <= 0)) {
 		p.noRoom = true
 		return false, false
 	}

@@ -216,9 +216,8 @@ const (
 	// of a resource attribute.
 	maxMetricLabelValues = maxResourceFieldValues
 	// maxCountedMetricLabels bounds the memory of the counts of metrics. A
-	// label is counted for each metric, so there are more of them than
-	// fields of logs: 131,072 labels are 10,000 metrics with 13 labels
-	// each. With metricValueRegisters they are 8 MiB of counts.
+	// label is counted for each metric, so the bound is above that of the
+	// fields of logs. With metricValueRegisters, 131,072 counts are 8 MiB.
 	maxCountedMetricLabels = 1 << 17
 	// metricValueRegisters gives an error of about 13% (1.04 / sqrt(64)).
 	metricValueRegisters = 1 << 6

@@ -2,8 +2,11 @@ package fieldvalues
 
 import (
 	"context"
+	"encoding/json"
+	"math"
 	"sort"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -11,6 +14,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/collector/pdata/pmetric"
 	"go.opentelemetry.io/collector/pipeline"
+
+	seriesfingerprint "github.com/SigNoz/signoz-otel-collector/internal/common/fingerprint"
 )
 
 // takeMetricRows returns the rows written since the last call, as sorted
@@ -302,15 +307,15 @@ func TestLimitOfSetsIsForEachMetricOfAResource(t *testing.T) {
 	}, rows, "the third series of queue.size has no room; queue.age of the same resource has its own count")
 }
 
-func TestIDWithNoRoomInTheSetIsLeftOut(t *testing.T) {
+func TestSeriesWithNoRoomInTheSetOfIDsIsLeftOut(t *testing.T) {
 	e, w := newTestWriter(t, Settings{Signal: pipeline.SignalMetrics})
+	require.Positive(t, e.maxIDs)
 	// The resource, the metric of the resource and two series.
 	e.maxIDs = 4
 	noon := time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)
 	e.now = func() time.Time { return noon }
-	resource := map[string]any{"service.name": "checkout"}
 	points := []map[string]any{{"queue": "a"}, {"queue": "b"}, {"queue": "c"}, {"queue": "d"}}
-	md := gaugeOf(t, resource, "queue.size", points...)
+	md := gaugeOf(t, map[string]any{"service.name": "checkout"}, "queue.size", points...)
 
 	e.WriteMetrics(context.Background(), md)
 	rows, _ := w.takeMetricRows()
@@ -325,10 +330,175 @@ func TestIDWithNoRoomInTheSetIsLeftOut(t *testing.T) {
 	rows, _ = w.takeMetricRows()
 	assert.Empty(t, rows, "a series with no room is not written, and no id is written a second time")
 
+	e.WriteMetrics(context.Background(), gaugeOf(t, map[string]any{"service.name": "cart"}, "queue.size", points[0]))
+	rows, _ = w.takeMetricRows()
+	assert.Equal(t, []string{
+		" resource __name__=queue.size",
+		" resource service.name=cart",
+	}, rows, "a resource that is new and its metric are written; its series has no room")
+
 	e.now = func() time.Time { return noon.Add(12 * time.Hour) }
 	e.WriteMetrics(context.Background(), md)
 	rows, _ = w.takeMetricRows()
 	assert.Len(t, rows, 4, "the next day has its own room")
+}
+
+func TestValueOfALabelOverItsLimitWithNoRoomIsLeftOut(t *testing.T) {
+	e, w := newTestWriter(t, Settings{Signal: pipeline.SignalMetrics})
+	e.records.limit = 1
+	// The resource, its metric, the set with job.id, the set without it,
+	// and one value of job.id outside the sets.
+	e.maxIDs = 5
+	for _, id := range []string{"1", "2", "3"} {
+		e.WriteMetrics(context.Background(), gaugeOf(t, map[string]any{"service.name": "checkout"}, "jobs.active", map[string]any{"job.id": id, "queue": "mail"}))
+	}
+	rows, _ := w.takeMetricRows()
+	assert.Equal(t, []string{
+		" resource __name__=jobs.active",
+		" resource service.name=checkout",
+		"jobs.active attribute job.id=1",
+		"jobs.active attribute job.id=2 (not in the hash)",
+		"jobs.active attribute queue=mail",
+		"jobs.active attribute queue=mail",
+	}, rows, "the third value of job.id has no room")
+}
+
+func TestSetsOfLogsHaveNoBoundOfIDs(t *testing.T) {
+	e, w := newTestWriter(t, Settings{Signal: pipeline.SignalLogs})
+	assert.Zero(t, e.maxIDs)
+	for _, method := range []string{"GET", "POST", "PUT"} {
+		e.WriteLogs(context.Background(), logsOf(t, map[string]any{"service.name": "checkout"}, map[string]any{"http.method": method}))
+	}
+	assert.Len(t, w.rows, 4, "the row of the resource and one for each set")
+}
+
+// The store must have the names and the values that a filter on the stored
+// series can match. The metrics exporter stores the labels of a series as
+// one JSON map, made from the fingerprints of the resource, the scope and
+// the point.
+func TestRowsOfASeriesAreTheLabelsThatTheMetricsExporterStores(t *testing.T) {
+	values := map[string]any{
+		"string": "a", "int": int64(200), "double": 0.5, "bool": true, "empty": "",
+		"map": map[string]any{"k": "v"}, "slice": []any{"x", int64(1)}, "bytes": []byte("b"),
+		"long": strings.Repeat("x", maxValueBytes+1), "quoted": `a "b" \c`,
+	}
+	in := func(part string, shared ...string) map[string]any {
+		attrs := make(map[string]any)
+		for name, v := range values {
+			attrs[part+"."+name] = v
+		}
+		for _, name := range shared {
+			attrs[name] = part
+		}
+		return attrs
+	}
+	md := pmetric.NewMetrics()
+	rm := md.ResourceMetrics().AppendEmpty()
+	require.NoError(t, rm.Resource().Attributes().FromRaw(in("resource", "in.all", "in.resource.and.point")))
+	sm := rm.ScopeMetrics().AppendEmpty()
+	sm.Scope().SetName("otel-go")
+	sm.Scope().SetVersion("1.2.0")
+	require.NoError(t, sm.Scope().Attributes().FromRaw(in("scope", "in.all", "in.scope.and.point")))
+	m := sm.Metrics().AppendEmpty()
+	m.SetName("m")
+	dp := m.SetEmptyGauge().DataPoints().AppendEmpty()
+	require.NoError(t, dp.Attributes().FromRaw(in("point", "in.all", "in.resource.and.point", "in.scope.and.point", "__name__")))
+
+	resource := seriesfingerprint.NewFingerprint(seriesfingerprint.ResourceFingerprintType, seriesfingerprint.InitialOffset, rm.Resource().Attributes(), map[string]string{})
+	scope := seriesfingerprint.NewFingerprint(seriesfingerprint.ScopeFingerprintType, resource.Hash(), sm.Scope().Attributes(), map[string]string{
+		"__scope.name__":       sm.Scope().Name(),
+		"__scope.version__":    sm.Scope().Version(),
+		"__scope.schema_url__": sm.SchemaUrl(),
+	})
+	point := seriesfingerprint.NewFingerprint(seriesfingerprint.PointFingerprintType, scope.Hash(), dp.Attributes(), map[string]string{
+		"__temporality__": pmetric.AggregationTemporalityUnspecified.String(),
+	})
+	var stored map[string]string
+	require.NoError(t, json.Unmarshal([]byte(seriesfingerprint.NewLabelsAsJSONString("m", point.AttributesAsMap(), scope.AttributesAsMap(), resource.AttributesAsMap())), &stored))
+	want := make(map[string]string)
+	for name, value := range stored {
+		// The names that the exporter adds start with two underscores. An
+		// empty or a long value is not stored here.
+		if !strings.HasPrefix(name, "__") && value != "" && len(value) <= maxValueBytes {
+			want[name] = value
+		}
+	}
+	require.Len(t, want, 3*8+3, "eight values for each part, and the three names that the parts share")
+
+	e, w := newTestWriter(t, Settings{Signal: pipeline.SignalMetrics})
+	e.WriteMetrics(context.Background(), md)
+	got := make(map[string]string)
+	for _, r := range w.rows {
+		if r.key.name == metricNameField {
+			continue
+		}
+		require.NotContains(t, got, r.key.name, "a name has one row, of the value that a filter reads")
+		got[r.key.name] = r.str
+	}
+	assert.Equal(t, want, got)
+
+	keys := make(map[string]int)
+	for _, k := range w.takeMetricKeys(e) {
+		keys[strings.Fields(k)[2]]++
+	}
+	for name := range stored {
+		if !strings.HasPrefix(name, "__") {
+			assert.Equal(t, 1, keys[name], "the key %s has one context", name)
+		}
+	}
+	assert.Len(t, keys, 3*10+3)
+}
+
+func TestPointThatTheMetricsExporterDoesNotStoreHasNoRows(t *testing.T) {
+	testCases := []struct {
+		name     string
+		metric   func(pmetric.Metric)
+		want     []string
+		wantKeys []string
+	}{
+		{
+			name: "Gauge_NaN",
+			metric: func(m pmetric.Metric) {
+				m.SetEmptyGauge().DataPoints().AppendEmpty().SetDoubleValue(math.NaN())
+			},
+		},
+		{
+			name: "Histogram_NaNSum",
+			metric: func(m pmetric.Metric) {
+				m.SetEmptyHistogram().DataPoints().AppendEmpty().SetSum(math.NaN())
+			},
+		},
+		{
+			name: "Summary_NaNSum",
+			metric: func(m pmetric.Metric) {
+				m.SetEmptySummary().DataPoints().AppendEmpty().SetSum(math.NaN())
+			},
+		},
+		{
+			name: "Summary_NaNQuantile",
+			metric: func(m pmetric.Metric) {
+				dp := m.SetEmptySummary().DataPoints().AppendEmpty()
+				dp.QuantileValues().AppendEmpty().SetValue(math.NaN())
+			},
+			want:     []string{" resource __name__=m.count", " resource __name__=m.sum"},
+			wantKeys: []string{"m.count resource service.name string", "m.sum resource service.name string"},
+		},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			e, w := newTestWriter(t, Settings{Signal: pipeline.SignalMetrics})
+			md := pmetric.NewMetrics()
+			rm := md.ResourceMetrics().AppendEmpty()
+			rm.Resource().Attributes().PutStr("service.name", "checkout")
+			m := rm.ScopeMetrics().AppendEmpty().Metrics().AppendEmpty()
+			m.SetName("m")
+			testCase.metric(m)
+			e.WriteMetrics(context.Background(), md)
+			rows, _ := w.takeMetricRows()
+			assert.ElementsMatch(t, append([]string{" resource service.name=checkout"}, testCase.want...), rows)
+			assert.ElementsMatch(t, testCase.wantKeys, w.takeMetricKeys(e))
+		})
+	}
 }
 
 // A series that has its rows costs the same for each of its points. So the

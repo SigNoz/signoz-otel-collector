@@ -118,12 +118,13 @@ func (k fieldKey) metricName() string {
 // id gives the hash of the key. It is never 0, which marks an empty place
 // of a table of ids.
 func (k fieldKey) id() uint64 {
-	return keyID(labelHash(k.ctx, k.dataType, k.name), metricHash(k.metric, k.suffix))
+	return keyID(labelHash(k.ctx, k.dataType, xxhash.Sum64String(k.name)), metricHash(k.metric, k.suffix))
 }
 
-// labelHash is the part of the id of a key without its metric.
-func labelHash(ctx fieldContext, dataType dataType, name string) uint64 {
-	return xxhash.Sum64String(name) ^ uint64(ctx)<<8 ^ uint64(dataType)
+// labelHash is the part of the id of a key without its metric. name is the
+// hash of the name of the key.
+func labelHash(ctx fieldContext, dataType dataType, name uint64) uint64 {
+	return name ^ uint64(ctx)<<8 ^ uint64(dataType)
 }
 
 // metricHash is the hash of the name of a metric, and 0 for no metric. It

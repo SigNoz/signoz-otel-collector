@@ -264,16 +264,10 @@ alone.
   exports at 00:05 gives a row of the new day.
 - **The memory is bounded.** A resource takes about 50 bytes for each day
   that the set holds: 12 bytes outside the Go heap, and about 36 bytes of the
-  Go heap for the index of the set. The set holds two days. A day holds
-  about 2.8 million ids in its 32 MiB outside the heap. The set takes this
-  memory as the ids come. In a test, the index of a full day used 72 to
-  144 MiB of the Go heap.
-- **A full set leaves the new ids out.** A set that is full drops its
-  oldest ids, and their rows would be written again at each push. So the
-  writer counts the ids of a day, and stops at four fifths of what the set
-  holds: the parts of the set do not fill at the same rate. From then until
-  the next UTC day, what is new has no rows, and the writer logs a warning.
-  The keys are still written.
+  Go heap for the index of the set. The set holds two days. A day holds at
+  most 2.8 million resources in its 32 MiB outside the heap; past that, the
+  set drops the oldest ids, and such a resource is written again at its next
+  push. In a test, the index of a full day used 72 to 144 MiB of the Go heap.
 - **The set has its own metrics** (`otelcol.timebucketedset.*`, with the
   exporter and the signal): the ids in memory, the memory in use and its
   limit, the buckets and their evictions, and the answers of the lookups.
@@ -320,9 +314,9 @@ alone.
   over its limit is still written, so a push with a new value has an insert
   and waits for it. The ids of these values are in the same set as the ids
   of the resources, and take the same memory. An attribute with a new value
-  in each record, such as a request id, gives one row for each record until
-  the set is full. From then, no resource that is new has rows until the
-  next UTC day. Do not enable the writer on such data.
+  in each record, such as a request id, fills the set (the metric
+  `otelcol.timebucketedset.bucket.evictions`) and gives one row for each
+  record. Do not enable the writer on such data.
 
 ## Record values
 
@@ -450,8 +444,10 @@ SETTINGS distributed_product_mode = 'local'
   sooner.
 - **The ids of the sets are in the set of the ids of the resources.** It
   holds 2.8 million ids for a day: those of the resources, of the sets, and
-  of the pairs that are not in a set. Past four fifths of that, a set that
-  is new has no rows until the next UTC day: see "Resource values".
+  of the pairs that are not in a set. When it is full it drops its oldest
+  ids (the metric `otelcol.timebucketedset.bucket.evictions`). A set with a
+  dropped id is written one more time, and it takes one more place of the
+  limit of its resource. For metrics, see "Metrics".
 - **The limits are not measured on the data of a tenant.** They are
   constants of this package.
 - **The insert is the insert of the resources.** A push inserts its new
@@ -538,6 +534,15 @@ SETTINGS distributed_product_mode = 'local'
   metrics exporter stores each label as a string. The name and the version
   of the scope are not labels here. The metrics exporter stores them under
   names that start with `__`, which a reader does not list.
+- **A name has one value for a series.** The metrics exporter stores the
+  labels of a series as one map, and a filter reads that map. In it, an
+  attribute of the resource takes the place of an attribute of the scope
+  with its name, and that of the scope the place of one of the point. An
+  attribute whose place is taken has no key and no value here, and is not
+  in the hash of the set. The same holds for an attribute with the name
+  `__name__`.
+- **A point that the metrics exporter does not store has no rows:** a
+  point with a value, a sum, a minimum or a maximum that is not a number.
 - **The keys of a metric have the attributes of its resources.** A read of
   the keys of one metric then needs one table. A key of a metric has no row
   without the metric name.
@@ -556,15 +561,23 @@ SETTINGS distributed_product_mode = 'local'
   exporter. The count has an error of about 13%, in 64 bytes for each
   label of a metric. The writer counts the first 131,072 of them that it
   sees after a start, which is 8 MiB. A later label has its key and no
-  values.
+  values. One day of an internal cluster with 7,144 stored metric names has
+  1,423 labels and 225,878 keys: most keys of a metric are the attributes
+  of its resources.
 - **The limit of sets is for each metric of a resource:** 16,384 new
   series in a UTC day. One resource can have all the series of a metric, as
   a Prometheus exporter does.
-- **A series with five labels gives five rows in a day.** The set of ids
-  of metrics holds about 22 million ids in 256 MiB outside the heap, which
-  is the size of the set of series of the metrics exporter. It takes this
-  memory as the ids come, and leaves the new ids out past four fifths of
-  it.
+- **A series with five labels gives five rows and one id in a day.** In
+  one hour of nine metrics of that cluster, 374,925 series gave 911,580
+  rows.
+- **A series with no room in the set of ids is left out.** A series comes
+  again at each interval of its metric. If the set dropped its id, its
+  rows would be written again at each push. So the writer counts the ids
+  of a day. Past four fifths of what the set holds, which is 2.2 million
+  ids, a series that is new has no rows until the next UTC day, and the
+  writer logs a warning. The resources, the rows of `__name__` and the
+  keys are still written. A collector with more series in a day than that
+  has the label values of the first of them only.
 
 ## Fields over their limit
 
