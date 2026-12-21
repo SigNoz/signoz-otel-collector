@@ -489,9 +489,10 @@ Three collectors A, B and C, and `user.id` with a limit of 1,024 values:
   a field that is out already, the count is of the rows that the collector
   writes for it in the day: the sample of a record field is full, or a
   resource attribute has more new values than its limit. The insert is not
-  on the path of a push. After a failed insert the row waits
-  for the next interval. A collector that stops before the insert loses the
-  row, and the field is counted from zero after the start.
+  on the path of a push: it is with the next read of the rows, at most 5
+  minutes later, and at the stop of the collector. After a failed insert
+  the row waits for the next interval. A collector that ends with no stop
+  loses the row, and the field is counted from zero after the start.
 - **Each collector reads the rows at its start and then every 5 minutes.**
   The first read after the start comes after a random time, so the
   collectors of a deployment do not read together. The read is one query on

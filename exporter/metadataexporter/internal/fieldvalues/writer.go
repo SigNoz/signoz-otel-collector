@@ -81,9 +81,8 @@ type Writer struct {
 
 	// passed holds the fields that passed their limit by the count of this
 	// collector, until their rows are in field_days_over_limit.
-	passedMu  sync.Mutex
-	passed    []overField
-	passedNow chan struct{}
+	passedMu sync.Mutex
+	passed   []overField
 
 	keysNow  chan struct{}
 	stop     chan struct{}
@@ -123,17 +122,16 @@ func newWriter(set Settings, rows rowWriter) (*Writer, error) {
 		return nil, err
 	}
 	w := &Writer{
-		signal:    set.Signal,
-		logger:    set.Logger,
-		rows:      rows,
-		bodyJSON:  set.BodyJSON,
-		now:       time.Now,
-		keys:      newFieldKeys(),
-		ids:       ids,
-		maxSets:   maxSetsPerResource,
-		passedNow: make(chan struct{}, 1),
-		keysNow:   make(chan struct{}, 1),
-		stop:      make(chan struct{}),
+		signal:   set.Signal,
+		logger:   set.Logger,
+		rows:     rows,
+		bodyJSON: set.BodyJSON,
+		now:      time.Now,
+		keys:     newFieldKeys(),
+		ids:      ids,
+		maxSets:  maxSetsPerResource,
+		keysNow:  make(chan struct{}, 1),
+		stop:     make(chan struct{}),
 	}
 	w.fields = &resourceFields{limit: maxResourceFieldValues, passed: w.fieldPassed}
 	w.records = &recordFields{limit: maxRecordFieldValues, topLevelLimit: maxTopLevelFieldValues, passed: w.fieldPassed}
@@ -213,8 +211,8 @@ func (w *Writer) flushKeys(ctx context.Context, timeout time.Duration) {
 }
 
 // overLimitLoop shares the fields over their limit with the other
-// collectors. It writes a field soon after its count passes the limit, and
-// reads the fields of all collectors at each interval.
+// collectors. At each interval it writes the fields that passed their limit
+// here, and reads the fields of all collectors.
 func (w *Writer) overLimitLoop(ctx context.Context) {
 	defer w.wg.Done()
 	// The collectors of a deployment start at the same time. A random first
@@ -226,8 +224,6 @@ func (w *Writer) overLimitLoop(ctx context.Context) {
 		case <-w.stop:
 			w.writeOverLimit(context.Background(), keysStopTimeout)
 			return
-		case <-w.passedNow:
-			w.writeOverLimit(ctx, keysFlushTimeout)
 		case <-timer.C:
 			w.writeOverLimit(ctx, keysFlushTimeout)
 			w.readOverLimit(ctx, keysFlushTimeout)
@@ -240,10 +236,6 @@ func (w *Writer) fieldPassed(f overField) {
 	w.passedMu.Lock()
 	w.passed = append(w.passed, f)
 	w.passedMu.Unlock()
-	select {
-	case w.passedNow <- struct{}{}:
-	default:
-	}
 }
 
 // writeOverLimit inserts the rows of the fields that passed their limit
