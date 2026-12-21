@@ -15,7 +15,7 @@ import (
 
 	"github.com/SigNoz/signoz-otel-collector/connectors/signozsignaltometricsconnector/config"
 	"github.com/SigNoz/signoz-otel-collector/connectors/signozsignaltometricsconnector/internal/metadata"
-	"github.com/SigNoz/signoz-otel-collector/connectors/signozsignaltometricsconnector/program"
+	"github.com/SigNoz/signoz-otel-collector/connectors/signozsignaltometricsconnector/programenv"
 )
 
 func NewFactory() connector.Factory {
@@ -37,7 +37,7 @@ func createConnectorForSpans(
 	cfg component.Config,
 	metricsConsumer consumer.Metrics,
 ) (connector.Traces, error) {
-	compiledDefinitions, err := compileDefinitions[program.Span](cfg.(*config.Config).SpanToMetricDefinitions)
+	compiledDefinitions, err := compileDefinitions[programenv.Span](cfg.(*config.Config).SpanToMetricDefinitions)
 	if err != nil {
 		return nil, err
 	}
@@ -56,7 +56,7 @@ func createConnectorForLogs(
 	cfg component.Config,
 	metricsConsumer consumer.Metrics,
 ) (connector.Logs, error) {
-	compiledDefinitions, err := compileDefinitions[program.Log](cfg.(*config.Config).LogToMetricDefinitions)
+	compiledDefinitions, err := compileDefinitions[programenv.Log](cfg.(*config.Config).LogToMetricDefinitions)
 	if err != nil {
 		return nil, err
 	}
@@ -69,7 +69,7 @@ func createConnectorForLogs(
 	}, nil
 }
 
-func compileDefinitions[E program.Env](definitions []config.MetricDefinition) ([]compiledDefinition, error) {
+func compileDefinitions[E programenv.Env](definitions []config.MetricDefinition) ([]compiledDefinition, error) {
 	compiledDefinitions := make([]compiledDefinition, 0, len(definitions))
 	for _, definition := range definitions {
 		compiled, err := compileDefinition[E](definition)

@@ -13,7 +13,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/SigNoz/signoz-otel-collector/connectors/signozsignaltometricsconnector/config"
-	"github.com/SigNoz/signoz-otel-collector/connectors/signozsignaltometricsconnector/program"
+	"github.com/SigNoz/signoz-otel-collector/connectors/signozsignaltometricsconnector/programenv"
 )
 
 func TestAggregateOneIntoMetricsAttributes(t *testing.T) {
@@ -54,7 +54,7 @@ func TestAggregateOneIntoMetricsAttributes(t *testing.T) {
 
 	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {
-			definition, err := compileDefinition[program.Span](config.MetricDefinition{
+			definition, err := compileDefinition[programenv.Span](config.MetricDefinition{
 				Name:       "signoz.derived.span.count",
 				Attributes: testCase.attributes,
 				Sum:        configoptional.Some(config.Sum{Value: "1"}),
@@ -64,7 +64,7 @@ func TestAggregateOneIntoMetricsAttributes(t *testing.T) {
 			require.NoError(t, spanAttributes.FromRaw(testCase.spanAttributes))
 			aggregator := newAggregator([]compiledDefinition{definition}, sigsemconv.SigNozCollectorID("collector-1"), zap.NewNop())
 
-			aggregator.aggregateOneIntoMetrics(program.Span{}, spanAttributes, pcommon.NewMap())
+			aggregator.aggregateOneIntoMetrics(programenv.Span{}, spanAttributes, pcommon.NewMap())
 
 			if !testCase.expectedMeasured {
 				assert.Equal(t, 0, aggregator.metrics.DataPointCount())
@@ -114,7 +114,7 @@ func TestAggregateOneIntoMetricsResourceAttributes(t *testing.T) {
 
 	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {
-			definition, err := compileDefinition[program.Span](config.MetricDefinition{
+			definition, err := compileDefinition[programenv.Span](config.MetricDefinition{
 				Name:                      "signoz.derived.span.count",
 				IncludeResourceAttributes: testCase.includeResourceAttributes,
 				Sum:                       configoptional.Some(config.Sum{Value: "1"}),
@@ -125,7 +125,7 @@ func TestAggregateOneIntoMetricsResourceAttributes(t *testing.T) {
 			for _, resource := range testCase.resources {
 				spanResourceAttributes := pcommon.NewMap()
 				require.NoError(t, spanResourceAttributes.FromRaw(resource))
-				aggregator.aggregateOneIntoMetrics(program.Span{}, pcommon.NewMap(), spanResourceAttributes)
+				aggregator.aggregateOneIntoMetrics(programenv.Span{}, pcommon.NewMap(), spanResourceAttributes)
 			}
 
 			actual := make([]map[string]any, 0, aggregator.metrics.ResourceMetrics().Len())
@@ -179,7 +179,7 @@ func TestAggregateOneIntoMetricsSumValueTypes(t *testing.T) {
 
 	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {
-			definition, err := compileDefinition[program.Span](config.MetricDefinition{
+			definition, err := compileDefinition[programenv.Span](config.MetricDefinition{
 				Name: "signoz.derived.order.amount",
 				Sum:  configoptional.Some(config.Sum{Value: "attributes['amount']"}),
 			})
@@ -187,7 +187,7 @@ func TestAggregateOneIntoMetricsSumValueTypes(t *testing.T) {
 			aggregator := newAggregator([]compiledDefinition{definition}, sigsemconv.SigNozCollectorID("collector-1"), zap.NewNop())
 
 			for _, value := range testCase.values {
-				aggregator.aggregateOneIntoMetrics(program.Span{Attributes: map[string]any{"amount": value}}, pcommon.NewMap(), pcommon.NewMap())
+				aggregator.aggregateOneIntoMetrics(programenv.Span{Attributes: map[string]any{"amount": value}}, pcommon.NewMap(), pcommon.NewMap())
 			}
 
 			require.Equal(t, 1, aggregator.metrics.DataPointCount())
@@ -214,7 +214,7 @@ func TestAggregateOneIntoMetricsHistogramBuckets(t *testing.T) {
 
 	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {
-			definition, err := compileDefinition[program.Span](config.MetricDefinition{
+			definition, err := compileDefinition[programenv.Span](config.MetricDefinition{
 				Name:      "signoz.derived.payload.size",
 				Histogram: configoptional.Some(config.Histogram{Buckets: []float64{10, 100}, Value: "attributes['size']"}),
 			})
@@ -222,7 +222,7 @@ func TestAggregateOneIntoMetricsHistogramBuckets(t *testing.T) {
 			aggregator := newAggregator([]compiledDefinition{definition}, sigsemconv.SigNozCollectorID("collector-1"), zap.NewNop())
 
 			for _, value := range testCase.values {
-				aggregator.aggregateOneIntoMetrics(program.Span{Attributes: map[string]any{"size": value}}, pcommon.NewMap(), pcommon.NewMap())
+				aggregator.aggregateOneIntoMetrics(programenv.Span{Attributes: map[string]any{"size": value}}, pcommon.NewMap(), pcommon.NewMap())
 			}
 
 			require.Equal(t, 1, aggregator.metrics.DataPointCount())
@@ -295,7 +295,7 @@ func TestAppendAttributesFingerprint(t *testing.T) {
 
 	computeFingerprint := func(t *testing.T, attributes []config.Attribute, span map[string]any) string {
 		t.Helper()
-		definition, err := compileDefinition[program.Span](config.MetricDefinition{
+		definition, err := compileDefinition[programenv.Span](config.MetricDefinition{
 			Name:       "signoz.derived.span.count",
 			Attributes: attributes,
 			Sum:        configoptional.Some(config.Sum{Value: "1"}),
@@ -312,6 +312,41 @@ func TestAppendAttributesFingerprint(t *testing.T) {
 			right := computeFingerprint(t, testCase.rightAttributes, testCase.rightSpan)
 
 			assert.Equal(t, testCase.expectedEqual, left == right)
+		})
+	}
+}
+
+func TestConvertToNumber(t *testing.T) {
+	testCases := []struct {
+		name          string
+		result        any
+		expected      any
+		expectedError string
+	}{
+		{name: "Int_Int64", result: 3, expected: int64(3)},
+		{name: "Int32_Int64", result: int32(-3), expected: int64(-3)},
+		{name: "Uint64_Int64", result: uint64(250_000_000), expected: int64(250_000_000)},
+		// What a span that ends one second before it starts has as its duration.
+		{name: "Uint64AboveInt64Range_Float64", result: uint64(math.MaxUint64 - 999_999_999), expected: float64(math.MaxUint64 - 999_999_999)},
+		{name: "Float32_Float64", result: float32(0.5), expected: 0.5},
+		{name: "Float64", result: 0.25, expected: 0.25},
+		{name: "NaN_Error", result: math.NaN(), expectedError: "expected a finite number"},
+		{name: "Infinity_Error", result: math.Inf(1), expectedError: "expected a finite number"},
+		{name: "String_Error", result: "12", expectedError: "expected a number"},
+		{name: "Bool_Error", result: true, expectedError: "expected a number"},
+		{name: "Nil_Error", result: nil, expectedError: "expected a number"},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			number, err := convertToNumber(testCase.result)
+
+			if testCase.expectedError != "" {
+				assert.ErrorContains(t, err, testCase.expectedError)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, testCase.expected, number)
 		})
 	}
 }

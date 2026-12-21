@@ -1,4 +1,4 @@
-package signozsignaltometricsconnector
+package programenv
 
 import (
 	"testing"
@@ -8,15 +8,13 @@ import (
 	"go.opentelemetry.io/collector/pdata/pcommon"
 	"go.opentelemetry.io/collector/pdata/plog"
 	"go.opentelemetry.io/collector/pdata/ptrace"
-
-	"github.com/SigNoz/signoz-otel-collector/connectors/signozsignaltometricsconnector/program"
 )
 
-func TestBuildSpanEnv(t *testing.T) {
+func TestNewSpan(t *testing.T) {
 	testCases := []struct {
 		name      string
 		buildSpan func() ptrace.Span
-		expected  program.Span
+		expected  Span
 	}{
 		{
 			name: "ClientSpan_Error",
@@ -37,7 +35,7 @@ func TestBuildSpanEnv(t *testing.T) {
 				span.Attributes().PutInt("http.response.status_code", 503)
 				return span
 			},
-			expected: program.Span{
+			expected: Span{
 				Name:               "GET /search",
 				KindString:         "Client",
 				DurationNano:       1_500_000_000,
@@ -71,7 +69,7 @@ func TestBuildSpanEnv(t *testing.T) {
 				span.Attributes().PutStr("db.operation.name", "SELECT")
 				return span
 			},
-			expected: program.Span{
+			expected: Span{
 				Name:             "SELECT orders",
 				KindString:       "Server",
 				StatusCodeString: "Unset",
@@ -90,16 +88,16 @@ func TestBuildSpanEnv(t *testing.T) {
 		t.Run(testCase.name, func(t *testing.T) {
 			resource := map[string]any{"service.name": "frontend"}
 
-			assert.Equal(t, testCase.expected, buildSpanEnv(resource, testCase.buildSpan()))
+			assert.Equal(t, testCase.expected, NewSpan(resource, testCase.buildSpan()))
 		})
 	}
 }
 
-func TestBuildLogEnv(t *testing.T) {
+func TestNewLog(t *testing.T) {
 	testCases := []struct {
 		name        string
 		buildRecord func() plog.LogRecord
-		expected    program.Log
+		expected    Log
 	}{
 		{
 			name: "StringBody",
@@ -113,7 +111,7 @@ func TestBuildLogEnv(t *testing.T) {
 				record.Attributes().PutStr("reason", "card_declined")
 				return record
 			},
-			expected: program.Log{
+			expected: Log{
 				Body:           "payment failed: card declined",
 				SeverityText:   "ERROR",
 				SeverityNumber: 17,
@@ -131,7 +129,7 @@ func TestBuildLogEnv(t *testing.T) {
 				record.Body().SetEmptyBytes().FromRaw([]byte("raw line"))
 				return record
 			},
-			expected: program.Log{
+			expected: Log{
 				Body:       "raw line",
 				ScopeName:  "payments.client",
 				Attributes: map[string]any{},
@@ -145,7 +143,7 @@ func TestBuildLogEnv(t *testing.T) {
 				record.Body().SetEmptyMap().PutStr("event", "checkout")
 				return record
 			},
-			expected: program.Log{
+			expected: Log{
 				Body:       `{"event":"checkout"}`,
 				ScopeName:  "payments.client",
 				Attributes: map[string]any{},
@@ -160,7 +158,7 @@ func TestBuildLogEnv(t *testing.T) {
 			scope := pcommon.NewInstrumentationScope()
 			scope.SetName("payments.client")
 
-			assert.Equal(t, testCase.expected, buildLogEnv(resource, scope, testCase.buildRecord()))
+			assert.Equal(t, testCase.expected, NewLog(resource, scope, testCase.buildRecord()))
 		})
 	}
 }

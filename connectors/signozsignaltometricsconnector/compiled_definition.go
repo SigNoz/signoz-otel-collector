@@ -5,17 +5,20 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/SigNoz/baseplate.go/expr"
 	"go.opentelemetry.io/collector/pdata/pcommon"
 	"go.opentelemetry.io/collector/pdata/pmetric"
 
 	"github.com/SigNoz/signoz-otel-collector/connectors/signozsignaltometricsconnector/config"
-	"github.com/SigNoz/signoz-otel-collector/connectors/signozsignaltometricsconnector/program"
+	"github.com/SigNoz/signoz-otel-collector/connectors/signozsignaltometricsconnector/programenv"
 )
 
 type compiledDefinition struct {
-	identity  metricIdentity
-	condition *program.Condition
-	value     *program.Value
+	identity metricIdentity
+	// condition is nil when the definition has none: it then matches every
+	// span or log record.
+	condition *expr.Program
+	value     *expr.Program
 	buckets   []float64
 	// Both selections are sorted by key, so definitions of one metric give
 	// the same attributes the same data point.
@@ -31,7 +34,7 @@ type metricIdentity struct {
 	metricType  pmetric.MetricType
 }
 
-func compileDefinition[E program.Env](definition config.MetricDefinition) (compiledDefinition, error) {
+func compileDefinition[E programenv.Env](definition config.MetricDefinition) (compiledDefinition, error) {
 	compiled := compiledDefinition{
 		identity: metricIdentity{
 			name:        definition.Name,
@@ -42,10 +45,13 @@ func compileDefinition[E program.Env](definition config.MetricDefinition) (compi
 		selectedResourceAttributes: sortAttributesByKey(definition.IncludeResourceAttributes),
 	}
 
+	env := expr.TypedStatic(*new(E))
 	var err error
-	compiled.condition, err = program.CompileCondition[E](definition.Condition)
-	if err != nil {
-		return compiled, fmt.Errorf("failed to compile condition: %w", err)
+	if definition.Condition != "" {
+		compiled.condition, err = expr.Compile(definition.Condition, env)
+		if err != nil {
+			return compiled, fmt.Errorf("failed to compile condition: %w", err)
+		}
 	}
 
 	var valueProgramStr string
@@ -62,7 +68,7 @@ func compileDefinition[E program.Env](definition config.MetricDefinition) (compi
 		compiled.identity.metricType = pmetric.MetricTypeSum
 		valueProgramStr = definition.Sum.Get().Value
 	}
-	compiled.value, err = program.CompileValue[E](valueProgramStr)
+	compiled.value, err = expr.CompileValue(valueProgramStr, env)
 	if err != nil {
 		return compiled, fmt.Errorf("failed to compile value program: %w", err)
 	}

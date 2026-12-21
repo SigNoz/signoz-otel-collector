@@ -7,6 +7,9 @@ import (
 	"strconv"
 	"time"
 
+	"fmt"
+	"reflect"
+
 	"go.opentelemetry.io/collector/pdata/pcommon"
 	"go.opentelemetry.io/collector/pdata/pmetric"
 	"go.opentelemetry.io/otel/attribute"
@@ -59,7 +62,7 @@ func newAggregator(definitions []compiledDefinition, collectorIDAttribute attrib
 	}
 }
 
-// aggregateOneIntoMetrics takes env as a program.Span or a program.Log.
+// aggregateOneIntoMetrics takes env as a programenv.Span or a programenv.Log.
 func (a *aggregator) aggregateOneIntoMetrics(env any, spanOrLogAttributes, spanOrLogResourceAttributes pcommon.Map) {
 	for i := range a.definitions {
 		definition := &a.definitions[i]
@@ -67,16 +70,23 @@ func (a *aggregator) aggregateOneIntoMetrics(env any, spanOrLogAttributes, spanO
 			continue
 		}
 
-		matched, err := definition.condition.Match(env)
+		if definition.condition != nil {
+			matched, err := definition.condition.Bool(env)
+			if err != nil {
+				a.countSkippedSpanOrLog(definition, err)
+				continue
+			}
+			if !matched {
+				continue
+			}
+		}
+
+		result, err := definition.value.Run(env)
 		if err != nil {
 			a.countSkippedSpanOrLog(definition, err)
 			continue
 		}
-		if !matched {
-			continue
-		}
-
-		value, err := definition.value.Eval(env)
+		value, err := convertToNumber(result)
 		if err != nil {
 			a.countSkippedSpanOrLog(definition, err)
 			continue
@@ -187,6 +197,30 @@ func (a *aggregator) fillMetricDataPointAttributes(dataPointAttributes pcommon.M
 	dataPointAttributes.EnsureCapacity(len(definition.selectedAttributes) + 1)
 	definition.copySelectedAttributes(dataPointAttributes, spanOrLogAttributes)
 	dataPointAttributes.PutStr(string(a.collectorIDAttribute.Key), a.collectorIDAttribute.Value.AsString())
+}
+
+// convertToNumber returns an integer result as int64 and a float result as
+// float64, whatever width the program gave it. An integer above the int64
+// range comes back as a float64. NaN, an infinity and any result that is not
+// a number are errors.
+func convertToNumber(result any) (any, error) {
+	number := reflect.ValueOf(result)
+	switch {
+	case number.CanInt():
+		return number.Int(), nil
+	case number.CanUint():
+		if number.Uint() > math.MaxInt64 {
+			return float64(number.Uint()), nil
+		}
+		return int64(number.Uint()), nil
+	case number.CanFloat():
+		if math.IsNaN(number.Float()) || math.IsInf(number.Float(), 0) {
+			return nil, fmt.Errorf("value is %v, expected a finite number", number.Float())
+		}
+		return number.Float(), nil
+	}
+
+	return nil, fmt.Errorf("value is %T (%v), expected a number", result, result)
 }
 
 // addValueToSumMetricDataPoint keeps a point of ints until a float arrives or

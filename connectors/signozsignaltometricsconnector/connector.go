@@ -11,6 +11,8 @@ import (
 	"go.opentelemetry.io/collector/pdata/ptrace"
 	"go.opentelemetry.io/otel/attribute"
 	"go.uber.org/zap"
+
+	"github.com/SigNoz/signoz-otel-collector/connectors/signozsignaltometricsconnector/programenv"
 )
 
 var (
@@ -19,7 +21,7 @@ var (
 )
 
 // signalToMetricsConnector is created for one signal. Its compiledDefinitions
-// are that signal's, compiled against program.Span or program.Log.
+// are that signal's, compiled against programenv.Span or programenv.Log.
 type signalToMetricsConnector struct {
 	compiledDefinitions  []compiledDefinition
 	metricsConsumer      consumer.Metrics
@@ -60,7 +62,7 @@ func (c *signalToMetricsConnector) aggregateSpansIntoMetrics(traces ptrace.Trace
 		rawSpanResourceAttributes := spanResourceAttributes.AsRaw()
 		for _, scopeSpans := range resourceSpans.ScopeSpans().All() {
 			for _, span := range scopeSpans.Spans().All() {
-				spanEnv := buildSpanEnv(rawSpanResourceAttributes, span)
+				spanEnv := programenv.NewSpan(rawSpanResourceAttributes, span)
 				aggregator.aggregateOneIntoMetrics(spanEnv, span.Attributes(), spanResourceAttributes)
 			}
 		}
@@ -92,7 +94,7 @@ func (c *signalToMetricsConnector) aggregateLogsIntoMetrics(logs plog.Logs) pmet
 		rawLogResourceAttributes := logResourceAttributes.AsRaw()
 		for _, scopeLogs := range resourceLogs.ScopeLogs().All() {
 			for _, record := range scopeLogs.LogRecords().All() {
-				logEnv := buildLogEnv(rawLogResourceAttributes, scopeLogs.Scope(), record)
+				logEnv := programenv.NewLog(rawLogResourceAttributes, scopeLogs.Scope(), record)
 				aggregator.aggregateOneIntoMetrics(logEnv, record.Attributes(), logResourceAttributes)
 			}
 		}

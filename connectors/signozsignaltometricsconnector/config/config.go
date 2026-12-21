@@ -10,25 +10,26 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/SigNoz/baseplate.go/expr"
 	"go.opentelemetry.io/collector/config/configoptional"
 
-	"github.com/SigNoz/signoz-otel-collector/connectors/signozsignaltometricsconnector/program"
+	"github.com/SigNoz/signoz-otel-collector/connectors/signozsignaltometricsconnector/programenv"
 )
 
-// Config may leave either list empty.
 const MetricNamePrefix = "signoz.derived."
 
 // metricNameAfterPrefixRule is the name rule of the SigNoz semantic
 // conventions.
 var metricNameAfterPrefixRule = regexp.MustCompile(`^[a-z][a-z0-9]*([._][a-z0-9]+)*$`)
 
+// Config may leave either list empty.
 type Config struct {
 	SpanToMetricDefinitions []MetricDefinition `mapstructure:"spans"`
 	LogToMetricDefinitions  []MetricDefinition `mapstructure:"logs"`
 }
 
 // MetricDefinition has expr programs as its condition and its value: over
-// program.Span under spans, and over program.Log under logs.
+// programenv.Span under spans, and over programenv.Log under logs.
 type MetricDefinition struct {
 	Name        string `mapstructure:"name"`
 	Description string `mapstructure:"description"`
@@ -71,20 +72,20 @@ func (c *Config) Validate() error {
 	var errs error
 	for i := range c.SpanToMetricDefinitions {
 		definition := &c.SpanToMetricDefinitions[i]
-		if err := validateMetricDefinition[program.Span](definition); err != nil {
+		if err := validateMetricDefinition[programenv.Span](definition); err != nil {
 			errs = errors.Join(errs, fmt.Errorf("failed to validate spans[%d] %q: %w", i, definition.Name, err))
 		}
 	}
 	for i := range c.LogToMetricDefinitions {
 		definition := &c.LogToMetricDefinitions[i]
-		if err := validateMetricDefinition[program.Log](definition); err != nil {
+		if err := validateMetricDefinition[programenv.Log](definition); err != nil {
 			errs = errors.Join(errs, fmt.Errorf("failed to validate logs[%d] %q: %w", i, definition.Name, err))
 		}
 	}
 	return errs
 }
 
-func validateMetricDefinition[E program.Env](definition *MetricDefinition) error {
+func validateMetricDefinition[E programenv.Env](definition *MetricDefinition) error {
 	if err := ValidateMetricName(definition.Name); err != nil {
 		return err
 	}
@@ -94,8 +95,10 @@ func validateMetricDefinition[E program.Env](definition *MetricDefinition) error
 	if err := validateAttributes(definition.Attributes); err != nil {
 		return fmt.Errorf("attributes validation failed: %w", err)
 	}
-	if _, err := program.CompileCondition[E](definition.Condition); err != nil {
-		return fmt.Errorf("failed to compile condition: %w", err)
+	if definition.Condition != "" {
+		if _, err := expr.Compile(definition.Condition, expr.TypedStatic(*new(E))); err != nil {
+			return fmt.Errorf("failed to compile condition: %w", err)
+		}
 	}
 
 	var metricsDefinedCount int
@@ -165,11 +168,11 @@ func validateBuckets(buckets []float64) error {
 	return nil
 }
 
-func validateValueProgram[E program.Env](programStr string) error {
+func validateValueProgram[E programenv.Env](programStr string) error {
 	if programStr == "" {
 		return errors.New("value program is required")
 	}
-	if _, err := program.CompileValue[E](programStr); err != nil {
+	if _, err := expr.CompileValue(programStr, expr.TypedStatic(*new(E))); err != nil {
 		return fmt.Errorf("failed to compile value program: %w", err)
 	}
 	return nil

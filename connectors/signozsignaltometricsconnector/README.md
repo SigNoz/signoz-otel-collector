@@ -72,7 +72,7 @@ attributes['http.route'] in ['/pay', '/cart'] and not (name contains 'health')
 attributes['retry.count'] != nil and float(attributes['retry.count']) >= 2
 ```
 
-The names a program can read are the columns of the traces and logs tables, declared in [`program`](program/env.go). A name that is not listed is a compile error.
+The names a program can read are the columns of the traces and logs tables, declared in [`programenv`](programenv/env.go). A name that is not listed is a compile error.
 
 - Spans: `name`, `kind_string`, `duration_nano`, `status_code_string`, `trace_id`, `span_id`, `parent_span_id`, `trace_state`, the calculated columns (`has_error`, `response_status_code`, `http_url`, `http_method`, `http_host`, `db_name`, `db_operation`, `external_http_url`, `external_http_method`), `attributes['k']` and `resource['k']`.
 - Logs: `body`, `severity_text`, `severity_number`, `trace_id`, `span_id`, `scope_name`, `attributes['k']` and `resource['k']`.
