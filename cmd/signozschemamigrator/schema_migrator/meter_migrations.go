@@ -367,13 +367,11 @@ var MeterMigrations = []SchemaMigrationRecord{
 							FROM signoz_metrics.samples_v4_reduced_last_60s FINAL
 							WHERE unix_milli >= last_hour - 7200000 AND unix_milli < last_hour + 3600000
 								AND __meter_fingerprint != 0
-								AND NOT match(metric_name, '^(signoz|otelcol)')
 							UNION ALL
 							SELECT __meter_fingerprint, intDiv(unix_milli, 3600000) * 3600000 AS counted_hour
 							FROM signoz_metrics.samples_v4_reduced_sum_60s FINAL
 							WHERE unix_milli >= last_hour - 7200000 AND unix_milli < last_hour + 3600000
 								AND __meter_fingerprint != 0
-								AND NOT match(metric_name, '^(signoz|otelcol)')
 						)
 						GROUP BY __meter_fingerprint, counted_hour`,
 			},
