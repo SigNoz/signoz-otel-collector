@@ -9,6 +9,7 @@ import (
 	"go.opentelemetry.io/collector/consumer"
 
 	"github.com/SigNoz/signoz-otel-collector/connectors/signozmeterconnector/internal/metadata"
+	"github.com/SigNoz/signoz-otel-collector/pkg/metering"
 )
 
 const (
@@ -29,17 +30,7 @@ func NewFactory() connector.Factory {
 // createDefaultConfig creates the default configuration.
 func createDefaultConfig() component.Config {
 	return &Config{
-		Dimensions: []Dimension{
-			{
-				Name: "service.name",
-			},
-			{
-				Name: "deployment.environment",
-			},
-			{
-				Name: "host.name",
-			},
-		},
+		Dimensions:           metering.DefaultDimensions(),
 		MetricsFlushInterval: defaultMetricsFlushInterval,
 	}
 }

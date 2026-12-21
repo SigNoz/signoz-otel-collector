@@ -3,6 +3,7 @@ package metadataexporter
 import (
 	"context"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -23,6 +24,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	kash "github.com/SigNoz/signoz-otel-collector/exporter/metadataexporter/cache"
+	"github.com/SigNoz/signoz-otel-collector/exporter/metadataexporter/internal/fieldvalues"
 )
 
 const (
@@ -44,6 +46,10 @@ type metadataExporter struct {
 
 	conn     driver.Conn
 	keyCache kash.KeyCache
+
+	// fieldKeys writes the field keys and the resource values of logs and
+	// traces. It is nil unless field_values.enabled is set.
+	fieldKeys *fieldvalues.Writer
 
 	tracesTracker  *ValueTracker
 	metricsTracker *ValueTracker
@@ -89,7 +95,7 @@ func flattenJSONToStringMap(data map[string]any) map[string]string {
 	return res
 }
 
-func newMetadataExporter(ctx context.Context, cfg Config, set exporter.Settings) (*metadataExporter, error) {
+func newMetadataExporter(ctx context.Context, cfg Config, set exporter.Settings, signal pipeline.Signal) (*metadataExporter, error) {
 	opts, err := clickhouse.ParseDSN(cfg.DSN)
 	if err != nil {
 		return nil, err
@@ -233,6 +239,24 @@ func newMetadataExporter(ctx context.Context, cfg Config, set exporter.Settings)
 		e.logsMetadataWriters = append(e.logsMetadataWriters, jsonProc)
 	}
 
+	if cfg.Enabled && cfg.FieldValues.Enabled && signal != pipeline.SignalMetrics {
+		settings := fieldvalues.Settings{Signal: signal, Conn: conn, Logger: set.Logger, Telemetry: set.TelemetrySettings, ExporterID: set.ID.String()}
+		// Body keys follow the JSON config, so they are written only where
+		// the JSON writer runs.
+		if signal == pipeline.SignalLogs && cfg.JSON.Enabled {
+			settings.BodyJSON = &fieldvalues.BodyJSONLimits{
+				MaxDepthTraverse:        *cfg.JSON.MaxDepthTraverse,
+				MaxArrayElementsAllowed: *cfg.JSON.MaxArrayElementsAllowed,
+				MaxKeysAtLevel:          *cfg.JSON.MaxKeysAtLevel,
+			}
+		}
+		fieldKeys, err := fieldvalues.New(cfg.FieldValues, settings)
+		if err != nil {
+			return nil, errors.Wrap(err, "failed to create field values writer")
+		}
+		e.fieldKeys = fieldKeys
+	}
+
 	return e, nil
 }
 
@@ -241,6 +265,10 @@ func (e *metadataExporter) Start(_ context.Context, host component.Host) error {
 		return nil
 	}
 	e.set.Logger.Info("starting metadata exporter")
+
+	if e.fieldKeys != nil {
+		e.fieldKeys.Start()
+	}
 
 	go e.periodicallyUpdateTagValueCountFromDB(
 		e.logTagValueCountCtx,
@@ -291,6 +319,10 @@ func (e *metadataExporter) Shutdown(ctx context.Context) error {
 	e.tracesTracker.Close()
 	e.metricsTracker.Close()
 	e.logsTracker.Close()
+
+	if e.fieldKeys != nil {
+		e.fieldKeys.Shutdown()
+	}
 
 	if e.keyCache != nil {
 		if err := e.keyCache.Close(ctx); err != nil {
@@ -687,6 +719,11 @@ func (e *metadataExporter) PushTraces(ctx context.Context, td ptrace.Traces) err
 	if !e.cfg.Enabled {
 		return nil
 	}
+	if e.fieldKeys != nil {
+		var fieldValues sync.WaitGroup
+		fieldValues.Go(func() { e.fieldKeys.WriteTraces(ctx, td) })
+		defer fieldValues.Wait()
+	}
 	stmt, err := e.conn.PrepareBatch(ctx, insertStmtQuery, driver.WithReleaseConnection())
 	if err != nil {
 		e.set.Logger.Error("failed to prepare batch", zap.Error(err), zap.String("pipeline", pipeline.SignalTraces.String()))
@@ -858,6 +895,14 @@ func (e *metadataExporter) PushLogs(ctx context.Context, ld plog.Logs) error {
 		return nil
 	}
 	g, gCtx := errgroup.WithContext(ctx)
+	if e.fieldKeys != nil {
+		// The context of the push: an error of another writer must not stop
+		// the insert of the resource values.
+		g.Go(func() error {
+			e.fieldKeys.WriteLogs(ctx, ld)
+			return nil
+		})
+	}
 	for _, proc := range e.logsMetadataWriters {
 		g.Go(func() error { return proc.Process(gCtx, ld) })
 	}

@@ -18,7 +18,6 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"net/url"
 	"regexp"
 	"sort"
 	"strconv"
@@ -40,18 +39,20 @@ import (
 	conventions "go.opentelemetry.io/otel/semconv/v1.6.1"
 	"go.uber.org/zap"
 
+	"github.com/SigNoz/signoz-otel-collector/internal/common/semconvfamilies"
+	"github.com/SigNoz/signoz-otel-collector/internal/common/spanurl"
 	"github.com/SigNoz/signoz-otel-collector/processor/signozspanmetricsprocessor/internal/cache"
 )
 
 const (
-	serviceNameKey          = string(conventions.ServiceNameKey)
-	operationKey            = "operation"   // OpenTelemetry non-standard constant.
-	spanKindKey             = "span.kind"   // OpenTelemetry non-standard constant.
-	statusCodeKey           = "status.code" // OpenTelemetry non-standard constant.
-	tagHTTPStatusCode       = string(conventions.HTTPStatusCodeKey)
-	tagHTTPStatusCodeStable = "http.response.status_code"
-	metricKeySeparator      = string(byte(0))
-	traceIDKey              = "trace_id"
+	serviceNameKey        = string(conventions.ServiceNameKey)
+	operationKey          = "operation"   // OpenTelemetry non-standard constant.
+	spanKindKey           = "span.kind"   // OpenTelemetry non-standard constant.
+	statusCodeKey         = "status.code" // OpenTelemetry non-standard constant.
+	tagHTTPStatusCode     = string(conventions.HTTPStatusCodeKey)
+	metricKeySeparator    = string(byte(0))
+	metricKeySlotHasValue = '='
+	traceIDKey            = "trace_id"
 
 	signozID = "signoz.collector.id"
 
@@ -67,6 +68,29 @@ var (
 	defaultLatencyHistogramBucketsMs = []float64{
 		2, 4, 6, 8, 10, 50, 100, 200, 400, 800, 1000, 1400, 2000, 5000, 10_000, 15_000,
 	}
+	// Read for every span, so the families are resolved one time.
+	dbSystemNames    = semconvfamilies.Members(string(semconv143.DBSystemNameKey))
+	rpcSystemNames   = semconvfamilies.Members(string(semconv143.RPCSystemNameKey))
+	peerServiceNames = semconvfamilies.Members(string(semconv143.ServicePeerNameKey))
+	urlNames         = semconvfamilies.Members("url.full")
+	// The address name and the port name of a peer, in the order to try them.
+	// An old name comes before its current name, because queries match the
+	// address that the old name gives. The two can differ in the port part.
+	peerAddressNames = [][2]string{
+		// Since net.peer.name is readable, it is preferred over net.peer.ip.
+		{string(conventions.NetPeerNameKey), string(conventions.NetPeerPortKey)},
+		// net.peer.name|net.host.name is renamed to server.address
+		{"server.address", "server.port"},
+		{string(conventions.NetPeerIPKey), string(conventions.NetPeerPortKey)},
+		// net.peer.ip is renamed to net.sock.peer.addr
+		{"net.sock.peer.addr", "net.sock.peer.port"},
+		// And later net.sock.peer.addr is renamed to network.peer.address
+		{"network.peer.address", "network.peer.port"},
+	}
+	// The names to try for a span that is not an RPC. http.host has no port
+	// name. It comes before server.address, because queries match the address
+	// that it gives.
+	hostAddressNames = append([][2]string{{string(conventions.HTTPHostKey), ""}}, peerAddressNames...)
 )
 
 // parseTimesFromKeyOrNow parses the time bucket prefix from a metric key and returns the StartTimeUnixNano and TimeUnixNano fields for metrics.
@@ -201,6 +225,8 @@ type processorImp struct {
 type dimension struct {
 	name  string
 	value *pcommon.Value
+	// The family of name: the current name first, then the old names.
+	members []string
 }
 
 func newDimensions(cfgDims []Dimension) []dimension {
@@ -210,6 +236,7 @@ func newDimensions(cfgDims []Dimension) []dimension {
 	dims := make([]dimension, len(cfgDims))
 	for i := range cfgDims {
 		dims[i].name = cfgDims[i].Name
+		dims[i].members = semconvfamilies.Members(cfgDims[i].Name)
 		if cfgDims[i].Default != nil {
 			val := pcommon.NewValueStr(*cfgDims[i].Default)
 			dims[i].value = &val
@@ -847,65 +874,41 @@ func (p *processorImp) getDimensionsByExternalCallMetricKey(k metricKey) (pcommo
 func getRemoteAddress(span ptrace.Span) (string, bool) {
 	var addr string
 
-	getPeerAddress := func(attrs pcommon.Map) (string, bool) {
-		var addr string
-		// Since net.peer.name is readable, it is preferred over net.peer.ip.
-		peerName, ok := attrs.Get(string(conventions.NetPeerNameKey))
-		if ok {
-			addr = peerName.Str()
-			port, ok := attrs.Get(string(conventions.NetPeerPortKey))
-			if ok {
-				addr += ":" + port.Str()
-			}
-			return addr, true
+	// The first source that has a value gives the address. When no source
+	// has a value, the address is the first empty result, so a span with
+	// only empty values is still an external call.
+	var emptyAddr string
+	foundEmpty := false
+	rememberEmpty := func(addr string) {
+		if !foundEmpty {
+			emptyAddr, foundEmpty = addr, true
 		}
-		// net.peer.name|net.host.name is renamed to server.address
-		peerAddress, ok := attrs.Get("server.address")
-		if ok {
-			addr = peerAddress.Str()
-			port, ok := attrs.Get("server.port")
-			if ok {
-				addr += ":" + port.Str()
-			}
-			return addr, true
-		}
+	}
 
-		peerIp, ok := attrs.Get(string(conventions.NetPeerIPKey))
-		if ok {
-			addr = peerIp.Str()
-			port, ok := attrs.Get(string(conventions.NetPeerPortKey))
-			if ok {
-				addr += ":" + port.Str()
+	getPeerAddress := func(attrs pcommon.Map, addressNames [][2]string) (string, bool) {
+		for _, names := range addressNames {
+			address, ok := attrs.Get(names[0])
+			if !ok {
+				continue
 			}
-			return addr, true
-		}
-		// net.peer.ip is renamed to net.sock.peer.addr
-		peerAddress, ok = attrs.Get("net.sock.peer.addr")
-		if ok {
-			addr = peerAddress.Str()
-			port, ok := attrs.Get("net.sock.peer.port")
-			if ok {
-				addr += ":" + port.Str()
+			addr := address.Str()
+			if names[1] != "" {
+				if port, ok := attrs.Get(names[1]); ok {
+					// Str gives no text for an integer port, so the address
+					// is "host:". Queries match that value.
+					addr += ":" + port.Str()
+				}
 			}
-			return addr, true
-		}
-
-		// And later net.sock.peer.addr is renamed to network.peer.address
-		peerAddress, ok = attrs.Get("network.peer.address")
-		if ok {
-			addr = peerAddress.Str()
-			port, ok := attrs.Get("network.peer.port")
-			if ok {
-				addr += ":" + port.Str()
+			if address.Str() != "" {
+				return addr, true
 			}
-			return addr, true
+			rememberEmpty(addr)
 		}
-
 		return "", false
 	}
 
 	attrs := span.Attributes()
-	_, isRPC := attrs.Get(string(conventions.RPCSystemKey))
+	_, isRPC := semconvfamilies.Value(rpcSystemNames, attrs)
 	// If the span is an RPC, the remote address is service/method.
 	if isRPC {
 		service, svcOK := attrs.Get(string(conventions.RPCServiceKey))
@@ -914,23 +917,35 @@ func getRemoteAddress(span ptrace.Span) (string, bool) {
 		}
 		method, methodOK := attrs.Get(string(conventions.RPCMethodKey))
 		if methodOK {
-			addr += "/" + method.Str()
+			// The current rpc.method is fully qualified, e.g.
+			// com.example.ExampleService/exampleMethod, and a span that
+			// follows it has no rpc.service.
+			name := method.Str()
+			qualified := strings.Contains(name, "/")
+			if addr != "" {
+				qualified = len(name) > len(addr) && name[len(addr)] == '/' && strings.HasPrefix(name, addr)
+			}
+			if qualified {
+				addr = name
+			} else {
+				addr += "/" + name
+			}
 		}
-		if addr != "" {
+		if addr == "/" {
+			// The span has an empty rpc.method and no service name.
+			rememberEmpty(addr)
+		} else if addr != "" {
 			return addr, true
 		}
 		// Ideally shouldn't reach here but if for some reason
 		// service/method not set for RPC, fallback to peer address.
-		return getPeerAddress(attrs)
+		if peerAddress, ok := getPeerAddress(attrs, peerAddressNames); ok {
+			return peerAddress, true
+		}
 	}
 
 	// If HTTP host is set, use it.
-	host, ok := attrs.Get(string(conventions.HTTPHostKey))
-	if ok {
-		return host.Str(), true
-	}
-
-	peerAddress, ok := getPeerAddress(attrs)
+	peerAddress, ok := getPeerAddress(attrs, hostAddressNames)
 	if ok {
 		// If the peer address is set and the transport is not unix domain socket, or pipe
 		transport, ok := attrs.Get(string(conventions.NetTransportKey))
@@ -941,34 +956,33 @@ func getRemoteAddress(span ptrace.Span) (string, bool) {
 	}
 
 	// If none of the above is set, check for full URL.
-	httpURL, ok := attrs.Get(string(conventions.HTTPURLKey))
-	if !ok {
-		// http.url is renamed to url.full
-		httpURL, ok = attrs.Get("url.full")
-	}
-	if ok {
-		urlValue := httpURL.Str()
-		// url pattern from godoc [scheme:][//[userinfo@]host][/]path[?query][#fragment]
-		if !strings.HasPrefix(urlValue, "http://") && !strings.HasPrefix(urlValue, "https://") {
-			urlValue = "http://" + urlValue
+	// http.url is renamed to url.full
+	for _, name := range urlNames {
+		httpURL, ok := attrs.Get(name)
+		if !ok {
+			continue
 		}
-		parsedURL, err := url.Parse(urlValue)
+		parsedURL, err := spanurl.Parse(httpURL.Str())
 		if err != nil {
-			return "", false
+			continue
 		}
-		return parsedURL.Host, true
+		// A URL such as https://:443/x has a port and no host name.
+		if parsedURL.Hostname() != "" {
+			return parsedURL.Host, true
+		}
+		rememberEmpty(parsedURL.Host)
 	}
 
-	peerService, ok := attrs.Get(string(conventions.PeerServiceKey))
-	if !ok {
-		// peer.service is renamed to service.peer.name
-		peerService, ok = attrs.Get(string(semconv143.ServicePeerNameKey))
-	}
+	// peer.service is renamed to service.peer.name
+	peerValue, ok := semconvfamilies.Value(peerServiceNames, attrs)
 	if ok {
-		return peerService.Str(), true
+		if peerValue.Str() != "" {
+			return peerValue.Str(), true
+		}
+		rememberEmpty(peerValue.Str())
 	}
 
-	return "", false
+	return emptyAddr, foundEmpty
 }
 
 func (p *processorImp) aggregateMetricsForSpan(serviceName string, span ptrace.Span, resourceAttr pcommon.Map) {
@@ -1022,7 +1036,7 @@ func (p *processorImp) aggregateMetricsForSpan(serviceName string, span ptrace.S
 		p.updateExternalHistogram(externalCallKey, latencyInMilliseconds, span.TraceID(), span.SpanID())
 	}
 
-	_, dbCallPresent := spanAttr.Get("db.system")
+	_, dbCallPresent := semconvfamilies.Value(dbSystemNames, spanAttr)
 	if span.Kind() != ptrace.SpanKindServer && dbCallPresent {
 		dbCallKey := p.buildCustomMetricKey(serviceName, span, p.dbCallDimensions, resourceAttr, nil)
 		p.dbCallCache(serviceName, span, dbCallKey, resourceAttr)
@@ -1199,12 +1213,12 @@ func (p *processorImp) buildDimensionKVs(serviceName string, span ptrace.Span, o
 		if d.name == signozID {
 			continue
 		}
-		v, ok, foundInResource := getDimensionValueWithResource(d, span.Attributes(), resourceAttrs)
+		v, ok, resourceValue, foundInResource := getDimensionValueWithResource(d, span.Attributes(), resourceAttrs)
 		if ok {
 			v.CopyTo(dims.PutEmpty(d.name))
 		}
 		if foundInResource {
-			v.CopyTo(dims.PutEmpty(resourcePrefix + d.name))
+			resourceValue.CopyTo(dims.PutEmpty(resourcePrefix + d.name))
 		}
 	}
 	dims.Range(func(k string, v pcommon.Value) bool {
@@ -1232,12 +1246,12 @@ func (p *processorImp) buildCustomDimensionKVs(serviceName string, span ptrace.S
 		if d.name == signozID {
 			continue
 		}
-		v, ok, foundInResource := getDimensionValueWithResource(d, span.Attributes(), resourceAttrs)
+		v, ok, resourceValue, foundInResource := getDimensionValueWithResource(d, span.Attributes(), resourceAttrs)
 		if ok {
 			v.CopyTo(dims.PutEmpty(d.name))
 		}
 		if foundInResource {
-			v.CopyTo(dims.PutEmpty(resourcePrefix + d.name))
+			resourceValue.CopyTo(dims.PutEmpty(resourcePrefix + d.name))
 		}
 	}
 	dims.Range(func(k string, v pcommon.Value) bool {
@@ -1280,11 +1294,7 @@ func (p *processorImp) buildKey(dest *bytes.Buffer, serviceName string, span ptr
 	concatDimensionValue(dest, SpanKindStr(span.Kind()), true)
 	concatDimensionValue(dest, StatusCodeStr(span.Status().Code()), true)
 
-	for _, d := range optionalDims {
-		if v, ok := getDimensionValue(d, span.Attributes(), resourceAttrs); ok {
-			concatDimensionValue(dest, v.AsString(), true)
-		}
-	}
+	concatDimensionSlots(dest, span, optionalDims, resourceAttrs)
 	if _, ok := p.serviceToOperations[serviceName]; !ok {
 		p.serviceToOperations[serviceName] = make(map[string]struct{})
 	}
@@ -1304,63 +1314,92 @@ func buildCustomKey(dest *bytes.Buffer, serviceName string, span ptrace.Span, op
 		concatDimensionValue(dest, val, true)
 	}
 
-	for _, d := range optionalDims {
-		v, ok, foundInResource := getDimensionValueWithResource(d, span.Attributes(), resourceAttrs)
-		if ok {
-			concatDimensionValue(dest, v.AsString(), true)
-		}
+	concatDimensionSlots(dest, span, optionalDims, resourceAttrs)
+}
 
+// concatDimensionSlots writes two slots for each dimension: one for the value
+// of its label and one for the value of its resource_ label. The number of
+// slots does not depend on the span, and a slot with a value starts with
+// metricKeySlotHasValue, so a label that is not there and a label with an empty
+// value have different slots. Two spans have the same key only when they have
+// the same labels. Without this, the labels of the first span stay for all
+// spans of the key.
+func concatDimensionSlots(dest *bytes.Buffer, span ptrace.Span, dims []dimension, resourceAttrs pcommon.Map) {
+	for _, d := range dims {
+		v, ok, resourceValue, foundInResource := getDimensionValueWithResource(d, span.Attributes(), resourceAttrs)
+		dest.WriteString(metricKeySeparator)
+		if ok {
+			dest.WriteByte(metricKeySlotHasValue)
+			dest.WriteString(v.AsString())
+		}
+		dest.WriteString(metricKeySeparator)
 		if foundInResource {
-			concatDimensionValue(dest, resourcePrefix+v.AsString(), true)
+			dest.WriteByte(metricKeySlotHasValue)
+			dest.WriteString(resourceValue.AsString())
 		}
 	}
 }
 
-// getDimensionValue gets the dimension value for the given configured dimension.
+// getDimensionValueWithResource gets the dimension value for the given configured dimension.
 // It searches through the span's attributes first, being the more specific;
 // falling back to searching in resource attributes if it can't be found in the span.
 // Finally, falls back to the configured default value if provided.
 //
 // The ok flag indicates if a dimension value was fetched in order to differentiate
 // an empty string value from a state where no value was found.
-func getDimensionValue(d dimension, spanAttr pcommon.Map, resourceAttr pcommon.Map) (v pcommon.Value, ok bool) {
-	// The more specific span attribute should take precedence.
-	if attr, exists := spanAttr.Get(d.name); exists {
-		return attr, true
-	} else if d.name == tagHTTPStatusCode {
-		if attr, exists := spanAttr.Get(tagHTTPStatusCodeStable); exists {
-			return attr, true
+//
+// The value is the one that semconvfamilies.Value gives for the family of the
+// dimension over the span and the resource. resourceValue is the one that it
+// gives over the resource alone, so a span attribute does not replace the
+// value of the resource_ label. Both come from one pass, because this runs for
+// every dimension of every span.
+func getDimensionValueWithResource(d dimension, spanAttr pcommon.Map, resourceAttr pcommon.Map) (v pcommon.Value, ok bool, resourceValue pcommon.Value, foundInResource bool) {
+	var empty pcommon.Value
+	foundEmpty, resourceHasValue := false, false
+	for _, name := range d.members {
+		if ok && resourceHasValue {
+			break
+		}
+		var candidate pcommon.Value
+		exists := false
+		if !ok {
+			// The more specific span attribute should take precedence.
+			candidate, exists = spanAttr.Get(name)
+		}
+		readValueFromResource := !ok && !exists
+		if readValueFromResource || !resourceHasValue {
+			onResource, resourceHasName := resourceAttr.Get(name)
+			if resourceHasName && !resourceHasValue {
+				resourceValue, foundInResource, resourceHasValue = onResource, true, !isEmptyString(onResource)
+			}
+			if readValueFromResource {
+				candidate, exists = onResource, resourceHasName
+			}
+		}
+		if ok || !exists {
+			continue
+		}
+		if !isEmptyString(candidate) {
+			v, ok = candidate, true
+		} else if !foundEmpty {
+			empty, foundEmpty = candidate, true
 		}
 	}
-	if attr, exists := resourceAttr.Get(d.name); exists {
-		return attr, true
+	if ok {
+		return v, true, resourceValue, foundInResource
+	}
+	if foundEmpty {
+		return empty, true, resourceValue, foundInResource
 	}
 	// Set the default if configured, otherwise this metric will have no value set for the dimension.
 	if d.value != nil {
-		return *d.value, true
+		return *d.value, true, resourceValue, foundInResource
 	}
-	return v, ok
+	return v, false, resourceValue, foundInResource
 }
 
-func getDimensionValueWithResource(d dimension, spanAttr pcommon.Map, resourceAttr pcommon.Map) (v pcommon.Value, ok bool, foundInResource bool) {
-	if attr, exists := spanAttr.Get(d.name); exists {
-		if _, exists := resourceAttr.Get(d.name); exists {
-			return attr, true, true
-		}
-		return attr, true, false
-	} else if d.name == tagHTTPStatusCode {
-		if attr, exists := spanAttr.Get(tagHTTPStatusCodeStable); exists {
-			return attr, true, false
-		}
-	}
-	if attr, exists := resourceAttr.Get(d.name); exists {
-		return attr, true, true
-	}
-	// Set the default if configured, otherwise this metric will have no value set for the dimension.
-	if d.value != nil {
-		return *d.value, true, false
-	}
-	return v, ok, foundInResource
+func isEmptyString(value pcommon.Value) bool {
+	return value.Type() == pcommon.ValueTypeStr && value.Str() == ""
 }
 
 // cache the dimension key-value map for the metricKey if there is a cache miss.

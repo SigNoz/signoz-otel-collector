@@ -31,7 +31,7 @@ func createDefaultConfig() component.Config {
 	return &Config{
 		SystemTablesMetrics: SystemTablesMetricsConfig{
 			CollectionInterval:   defaultMetricsCollectionInterval,
-			MetricsBuilderConfig: metadata.DefaultMetricsBuilderConfig(),
+			MetricsBuilderConfig: metadata.NewDefaultMetricsBuilderConfig(),
 		},
 	}
 }
