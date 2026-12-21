@@ -74,20 +74,23 @@ var (
 	peerServiceNames = semconvfamilies.Members(string(semconv143.ServicePeerNameKey))
 	urlNames         = semconvfamilies.Members("url.full")
 	// The address name and the port name of a peer, in the order to try them.
+	// An old name comes before its current name, because queries match the
+	// address that the old name gives. The two can differ in the port part.
 	peerAddressNames = [][2]string{
-		// net.peer.name|net.host.name is renamed to server.address
-		{"server.address", "server.port"},
 		// Since net.peer.name is readable, it is preferred over net.peer.ip.
 		{string(conventions.NetPeerNameKey), string(conventions.NetPeerPortKey)},
+		// net.peer.name|net.host.name is renamed to server.address
+		{"server.address", "server.port"},
+		{string(conventions.NetPeerIPKey), string(conventions.NetPeerPortKey)},
 		// net.peer.ip is renamed to net.sock.peer.addr
+		{"net.sock.peer.addr", "net.sock.peer.port"},
 		// And later net.sock.peer.addr is renamed to network.peer.address
 		{"network.peer.address", "network.peer.port"},
-		{"net.sock.peer.addr", "net.sock.peer.port"},
-		{string(conventions.NetPeerIPKey), string(conventions.NetPeerPortKey)},
 	}
 	// The names to try for a span that is not an RPC. http.host has no port
-	// name, and it comes after server.address, which is its current name.
-	hostAddressNames = append([][2]string{peerAddressNames[0], {string(conventions.HTTPHostKey), ""}}, peerAddressNames[1:]...)
+	// name. It comes before server.address, because queries match the address
+	// that it gives.
+	hostAddressNames = append([][2]string{{string(conventions.HTTPHostKey), ""}}, peerAddressNames...)
 )
 
 // parseTimesFromKeyOrNow parses the time bucket prefix from a metric key and returns the StartTimeUnixNano and TimeUnixNano fields for metrics.
@@ -891,13 +894,9 @@ func getRemoteAddress(span ptrace.Span) (string, bool) {
 			addr := address.Str()
 			if names[1] != "" {
 				if port, ok := attrs.Get(names[1]); ok {
-					// An IPv6 address gets brackets, so that its last group
-					// and the port stay apart. Only an IPv6 address has more
-					// than one colon.
-					if strings.Count(addr, ":") > 1 && !strings.HasPrefix(addr, "[") {
-						addr = "[" + addr + "]"
-					}
-					addr += ":" + port.AsString()
+					// Str gives no text for an integer port, so the address
+					// is "host:". Queries match that value.
+					addr += ":" + port.Str()
 				}
 			}
 			if address.Str() != "" {
@@ -945,7 +944,7 @@ func getRemoteAddress(span ptrace.Span) (string, bool) {
 		}
 	}
 
-	// If HTTP host is set, use it, unless the span has server.address.
+	// If HTTP host is set, use it.
 	peerAddress, ok := getPeerAddress(attrs, hostAddressNames)
 	if ok {
 		// If the peer address is set and the transport is not unix domain socket, or pipe
