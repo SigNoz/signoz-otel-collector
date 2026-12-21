@@ -146,14 +146,31 @@ func (c *InMemoryKeyCache) AddAttrsToResource(ctx context.Context, resourceFp ui
 	entry.Value().mu.Lock()
 	defer entry.Value().mu.Unlock()
 
-	// Check if adding these attributes will exceed the limit
-	if uint64(len(entry.Value().attrs))+uint64(len(attrFps)) > maxAttrCount {
-		return fmt.Errorf("too many attribute fingerprints for resource %d in %s cache",
-			resourceFp, ds.String())
+	// Fill the resource up to the limit rather than rejecting the whole batch.
+	// Rejecting every batch that did not fit left the cache stalled just below
+	// the limit, so CardinalityLimitExceeded never reported the resource as
+	// full and the caller kept writing rows for fingerprints that were never
+	// cached. The error is still returned, so the caller knows the add was
+	// partial.
+	room := uint64(0)
+	if used := uint64(len(entry.Value().attrs)); used < maxAttrCount {
+		room = maxAttrCount - used
 	}
-
+	skipped := 0
 	for _, a := range attrFps {
+		if _, ok := entry.Value().attrs[a]; ok {
+			continue
+		}
+		if room == 0 {
+			skipped++
+			continue
+		}
 		entry.Value().attrs[a] = struct{}{}
+		room--
+	}
+	if skipped > 0 {
+		return fmt.Errorf("resource %d in %s cache is full: %d attribute fingerprints over the limit of %d were not cached",
+			resourceFp, ds.String(), skipped, maxAttrCount)
 	}
 	return nil
 }
@@ -181,22 +198,45 @@ func (c *InMemoryKeyCache) AttrsExistForResource(ctx context.Context, resourceFp
 }
 
 func (c *InMemoryKeyCache) ResourcesLimitExceeded(ctx context.Context, ds pipeline.Signal) bool {
-	cache, _, _ := c.getCacheAndLimits(ds)
-	return uint64(len(cache.Keys())) >= c.maxTracesResourceFp
+	cache, maxResourceCount, _ := c.getCacheAndLimits(ds)
+	return uint64(len(cache.Keys())) >= maxResourceCount
 }
 
 func (c *InMemoryKeyCache) TotalCardinalityLimitExceeded(ctx context.Context, ds pipeline.Signal) bool {
-	// combine the cardinality of all resources
-	var totalCardinality uint64
-	for _, resourceFp := range c.tracesCache.Keys() {
-		entry := c.tracesCache.Get(resourceFp)
-		totalCardinality += uint64(len(entry.Value().attrs))
+	cache, _, _ := c.getCacheAndLimits(ds)
+	if cache == nil {
+		return false
 	}
-	return totalCardinality >= c.maxTracesCardinalityPerResource
+
+	// combine the cardinality of all resources in this signal's cache
+	var totalCardinality uint64
+	for _, resourceFp := range cache.Keys() {
+		entry := cache.Get(resourceFp)
+		if entry == nil {
+			continue
+		}
+		entry.Value().mu.RLock()
+		totalCardinality += uint64(len(entry.Value().attrs))
+		entry.Value().mu.RUnlock()
+	}
+	return totalCardinality >= c.getMaxTotalCardinality(ds)
+}
+
+// getMaxTotalCardinality returns the total cardinality limit for the pipeline.
+func (c *InMemoryKeyCache) getMaxTotalCardinality(ds pipeline.Signal) uint64 {
+	switch ds {
+	case pipeline.SignalTraces:
+		return c.tracesMaxTotalCardinality
+	case pipeline.SignalMetrics:
+		return c.metricsMaxTotalCardinality
+	case pipeline.SignalLogs:
+		return c.logsMaxTotalCardinality
+	}
+	return 0
 }
 
 func (c *InMemoryKeyCache) CardinalityLimitExceededMulti(ctx context.Context, resourceFps []uint64, ds pipeline.Signal) ([]bool, error) {
-	cache, _, _ := c.getCacheAndLimits(ds)
+	cache, _, maxAttrCount := c.getCacheAndLimits(ds)
 
 	out := make([]bool, len(resourceFps))
 	for i, resourceFp := range resourceFps {
@@ -205,18 +245,22 @@ func (c *InMemoryKeyCache) CardinalityLimitExceededMulti(ctx context.Context, re
 			out[i] = false
 			continue
 		}
-		out[i] = uint64(len(entry.Value().attrs)) >= c.maxTracesCardinalityPerResource
+		entry.Value().mu.RLock()
+		out[i] = uint64(len(entry.Value().attrs)) >= maxAttrCount
+		entry.Value().mu.RUnlock()
 	}
 	return out, nil
 }
 
 func (c *InMemoryKeyCache) CardinalityLimitExceeded(ctx context.Context, resourceFp uint64, ds pipeline.Signal) bool {
-	cache, _, _ := c.getCacheAndLimits(ds)
+	cache, _, maxAttrCount := c.getCacheAndLimits(ds)
 	entry := cache.Get(resourceFp)
 	if entry == nil {
 		return false
 	}
-	return uint64(len(entry.Value().attrs)) >= c.maxTracesCardinalityPerResource
+	entry.Value().mu.RLock()
+	defer entry.Value().mu.RUnlock()
+	return uint64(len(entry.Value().attrs)) >= maxAttrCount
 }
 
 func (c *InMemoryKeyCache) Debug(ctx context.Context) {
