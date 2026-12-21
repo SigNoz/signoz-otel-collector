@@ -47,7 +47,7 @@ type metadataExporter struct {
 	conn     driver.Conn
 	keyCache kash.KeyCache
 
-	// fieldKeys writes the field keys and the resource values of logs and
+	// fieldKeys writes the field keys and the field values of logs and
 	// traces. It is nil unless field_values.enabled is set.
 	fieldKeys *fieldvalues.Writer
 
@@ -897,7 +897,7 @@ func (e *metadataExporter) PushLogs(ctx context.Context, ld plog.Logs) error {
 	g, gCtx := errgroup.WithContext(ctx)
 	if e.fieldKeys != nil {
 		// The context of the push: an error of another writer must not stop
-		// the insert of the resource values.
+		// the insert of the field values.
 		g.Go(func() error {
 			e.fieldKeys.WriteLogs(ctx, ld)
 			return nil
