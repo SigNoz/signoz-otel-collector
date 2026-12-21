@@ -299,7 +299,7 @@ var MeterMigrations = []SchemaMigrationRecord{
 				Engine: Distributed{
 					Database:    "signoz_meter",
 					Table:       "reduced_dimensions",
-					ShardingKey: "cityHash64(meter_fingerprint)",
+					ShardingKey: "rand()",
 				},
 			},
 			CreateMaterializedViewOperation{
@@ -338,7 +338,7 @@ var MeterMigrations = []SchemaMigrationRecord{
 				Engine: Distributed{
 					Database:    "signoz_meter",
 					Table:       "reduced_samples_raw",
-					ShardingKey: "cityHash64(meter_fingerprint)",
+					ShardingKey: "rand()",
 				},
 			},
 			// Every hour, counts the reduced rows of the hour that ended an hour
