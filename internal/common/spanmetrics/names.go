@@ -17,7 +17,6 @@ var spanMetrics = map[string]struct{}{
 	"signoz_external_call_latency_count": {},
 }
 
-// IsSpanMetric reports whether the span-metrics processor writes metricName.
 func IsSpanMetric(metricName string) bool {
 	_, ok := spanMetrics[metricName]
 	return ok
