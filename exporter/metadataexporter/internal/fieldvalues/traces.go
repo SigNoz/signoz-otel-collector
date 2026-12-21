@@ -19,13 +19,17 @@ func (p *push) addSpans(rs ptrace.ResourceSpans) {
 	for j := 0; j < sss.Len(); j++ {
 		ss := sss.At(j)
 		p.pairs = p.pairs[:0]
-		if name := ss.Scope().Name(); name != "" {
-			p.addString(contextScope, typeString, "scope.name", name)
+		// The traces exporter stores the name and the version of a scope as
+		// scope attributes, and an attribute of the scope with the same
+		// name takes their place.
+		scopeAttrs := ss.Scope().Attributes()
+		if _, replaced := scopeAttrs.Get("scope.name"); !replaced && ss.Scope().Name() != "" {
+			p.addString(contextScope, typeString, "scope.name", ss.Scope().Name())
 		}
-		if version := ss.Scope().Version(); version != "" {
-			p.addString(contextScope, typeString, "scope.version", version)
+		if _, replaced := scopeAttrs.Get("scope.version"); !replaced && ss.Scope().Version() != "" {
+			p.addString(contextScope, typeString, "scope.version", ss.Scope().Version())
 		}
-		p.addAttrs(contextScope, ss.Scope().Attributes(), false, false)
+		p.addAttrs(contextScope, scopeAttrs, false, false)
 		scope := len(p.pairs)
 		spans := ss.Spans()
 		for k := 0; k < spans.Len(); k++ {

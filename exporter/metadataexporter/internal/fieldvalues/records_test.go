@@ -241,6 +241,26 @@ func TestValueRowsOfSpansHaveTheStoredNamesAndEventsAreOutsideTheSet(t *testing.
 
 // A field of an event has the same limit of values. It is counted when a
 // pair of it is new for its resource.
+func TestScopeAttributeTakesThePlaceOfTheScopeFieldOfItsName(t *testing.T) {
+	e, w := newTestWriter(t, Settings{Signal: pipeline.SignalTraces})
+	td := ptrace.NewTraces()
+	rs := td.ResourceSpans().AppendEmpty()
+	rs.Resource().Attributes().PutStr("service.name", "checkout")
+	ss := rs.ScopeSpans().AppendEmpty()
+	ss.Scope().SetName("otel-go")
+	ss.Scope().SetVersion("1.2.0")
+	ss.Scope().Attributes().PutStr("scope.name", "custom")
+	ss.Spans().AppendEmpty().SetName("GET /cart")
+	e.WriteTraces(context.Background(), td)
+	var scope []string
+	for _, r := range w.rows {
+		if r.key.ctx == contextScope {
+			scope = append(scope, r.key.name+"="+r.str)
+		}
+	}
+	assert.ElementsMatch(t, []string{"scope.name=custom", "scope.version=1.2.0"}, scope)
+}
+
 func TestEventFieldOverItsLimitKeepsASample(t *testing.T) {
 	e, w := newTestWriter(t, Settings{Signal: pipeline.SignalTraces})
 	e.records.limit = 2
