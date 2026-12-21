@@ -1,12 +1,12 @@
 # Field keys and field values
 
-This package writes the field keys of logs and traces to
+This package writes the field keys of logs, traces and metrics to
 `signoz_metadata.field_keys_v2`. A field key is a field that a user can filter
 or group by: its field context, its name and its data type.
 
-It also writes the values of the fields of logs and traces to
-`signoz_metadata.field_values_sets`: see "Resource values" and "Record
-values" below. The values of the labels of metrics are not written yet.
+It also writes the values of the fields to
+`signoz_metadata.field_values_sets`: see "Resource values", "Record values"
+and "Metrics" below.
 
 A field with too many values has a row in
 `signoz_metadata.field_days_over_limit`, which all collectors read: see
@@ -36,11 +36,11 @@ ORDER BY (signal, source, metric_name, field_context, field_name, field_data_typ
 TTL last_seen + toIntervalDay(90)
 ```
 
-- `signal` is `logs` or `traces`.
+- `signal` is `logs`, `traces` or `metrics`.
 - `source` is a space inside the signal, such as the audit logs. This package
   writes the default space only, so it is empty.
-- `metric_name` is empty. It is in the sort key for the keys of metrics, which
-  this package does not write yet.
+- `metric_name` is empty for logs and traces. A key of a metric has the name
+  of the series: see "Metrics".
 - `last_seen` is the time of the insert. A key is written once per UTC day,
   so a key that is no longer seen expires after 90 days.
 - The table has no partition. ReplacingMergeTree keeps one row for a key only
@@ -264,10 +264,16 @@ alone.
   exports at 00:05 gives a row of the new day.
 - **The memory is bounded.** A resource takes about 50 bytes for each day
   that the set holds: 12 bytes outside the Go heap, and about 36 bytes of the
-  Go heap for the index of the set. The set holds two days. A day holds at
-  most 2.8 million resources in its 32 MiB outside the heap; past that, the
-  set drops the oldest ids, and such a resource is written again at its next
-  push. In a test, the index of a full day used 72 to 144 MiB of the Go heap.
+  Go heap for the index of the set. The set holds two days. A day holds
+  about 2.8 million ids in its 32 MiB outside the heap. The set takes this
+  memory as the ids come. In a test, the index of a full day used 72 to
+  144 MiB of the Go heap.
+- **A full set leaves the new ids out.** A set that is full drops its
+  oldest ids, and their rows would be written again at each push. So the
+  writer counts the ids of a day, and stops at four fifths of what the set
+  holds: the parts of the set do not fill at the same rate. From then until
+  the next UTC day, what is new has no rows, and the writer logs a warning.
+  The keys are still written.
 - **The set has its own metrics** (`otelcol.timebucketedset.*`, with the
   exporter and the signal): the ids in memory, the memory in use and its
   limit, the buckets and their evictions, and the answers of the lookups.
@@ -314,9 +320,9 @@ alone.
   over its limit is still written, so a push with a new value has an insert
   and waits for it. The ids of these values are in the same set as the ids
   of the resources, and take the same memory. An attribute with a new value
-  in each record, such as a request id, fills the set (the metric
-  `otelcol.timebucketedset.bucket.evictions`) and gives one row for each
-  record. Do not enable the writer on such data.
+  in each record, such as a request id, gives one row for each record until
+  the set is full. From then, no resource that is new has rows until the
+  next UTC day. Do not enable the writer on such data.
 
 ## Record values
 
@@ -444,10 +450,8 @@ SETTINGS distributed_product_mode = 'local'
   sooner.
 - **The ids of the sets are in the set of the ids of the resources.** It
   holds 2.8 million ids for a day: those of the resources, of the sets, and
-  of the pairs that are not in a set. When it is full it drops its oldest
-  ids (the metric `otelcol.timebucketedset.bucket.evictions`). A set with a
-  dropped id is written one more time, and it takes one more place of the
-  limit of its resource.
+  of the pairs that are not in a set. Past four fifths of that, a set that
+  is new has no rows until the next UTC day: see "Resource values".
 - **The limits are not measured on the data of a tenant.** They are
   constants of this package.
 - **The insert is the insert of the resources.** A push inserts its new
@@ -457,6 +461,110 @@ SETTINGS distributed_product_mode = 'local'
   rows inserts them in parts, so that it does not hold all of them at one
   time. In the 15 seconds after a failed insert, a push records its keys
   only.
+
+## Metrics
+
+A gauge `http.server.active_requests` of the resource
+`service.name = checkout`, with one series that has the label
+`http.method = GET`, gives these rows:
+
+| `metric_name` | `field_context` | `field_name` | `string_value` | `attrs_hash` | `in_hash` |
+|---|---|---|---|---|---|
+| empty | `resource` | `service.name` | `checkout` | 0 | true |
+| empty | `resource` | `__name__` | `http.server.active_requests` | 0 | false |
+| `http.server.active_requests` | `attribute` | `http.method` | `GET` | the id of the series | true |
+
+The rows of the resource are those of "Resource values", with the signal
+`metrics`. The second row says that the resource has the metric. The third
+is a row of the series: a series is a set as in "Record values", and its
+fields are its labels.
+
+The keys of the metric, in `field_keys_v2`:
+
+```sql
+SELECT field_context, field_name
+FROM signoz_metadata.distributed_field_keys_v2
+WHERE signal = 'metrics' AND source = '' AND metric_name = 'http.server.active_requests'
+GROUP BY field_context, field_name
+```
+
+The values of a label of the metric, for the series that have
+`http.status_code = 500`:
+
+```sql
+SELECT string_value
+FROM signoz_metadata.distributed_field_values_sets
+WHERE signal = 'metrics' AND source = ''
+  AND field_name = 'http.method' AND metric_name = 'http.server.active_requests'
+  AND field_context = 'attribute'
+  AND (resource_hash, attrs_hash) IN
+  (
+      SELECT resource_hash, attrs_hash FROM signoz_metadata.distributed_field_values_sets
+      WHERE signal = 'metrics' AND source = ''
+        AND field_name = 'http.status_code' AND metric_name = 'http.server.active_requests'
+        AND field_context = 'attribute' AND string_value = '500'
+  )
+GROUP BY string_value
+SETTINGS distributed_product_mode = 'local'
+```
+
+The values of a resource attribute for the resources that have the metric:
+
+```sql
+SELECT string_value
+FROM signoz_metadata.distributed_field_values_sets
+WHERE signal = 'metrics' AND source = '' AND metric_name = ''
+  AND field_name = 'k8s.namespace.name' AND field_context = 'resource'
+  AND resource_hash IN
+  (
+      SELECT resource_hash FROM signoz_metadata.distributed_field_values_sets
+      WHERE signal = 'metrics' AND source = '' AND metric_name = ''
+        AND field_name = '__name__' AND field_context = 'resource'
+        AND string_value = 'http.server.active_requests'
+  )
+GROUP BY string_value
+SETTINGS distributed_product_mode = 'local'
+```
+
+- **The metric name is the name of the stored series.** The metrics
+  exporter stores a gauge or a sum under the name of the metric. It stores
+  a histogram as the series `.count`, `.sum`, `.min`, `.max` and `.bucket`,
+  an exponential histogram without `.bucket`, and a summary as `.count`,
+  `.sum` and `.quantile`. Each of these names is a metric here, with its
+  own keys, rows and counts, because a reader asks with the stored name.
+  A point with no sum, minimum or maximum has no rows for that part.
+- **A label is an attribute of the scope or of the data point.** Its
+  context is `scope` or `attribute`, and its data type is `string`: the
+  metrics exporter stores each label as a string. The name and the version
+  of the scope are not labels here. The metrics exporter stores them under
+  names that start with `__`, which a reader does not list.
+- **The keys of a metric have the attributes of its resources.** A read of
+  the keys of one metric then needs one table. A key of a metric has no row
+  without the metric name.
+- **`le` and `quantile` are not in the hash of a set.** The series of one
+  point differ only in them. `.bucket` has the key `le` and `.quantile` the
+  key `quantile`. Their values are written for the resource only with a set
+  that is new, so a bound that a later point of a known series has first
+  waits for the next day.
+- **The row of `__name__` is the only row of a metric with no labels.**
+  It has no metric name and no set, as a row of a resource has, and it is
+  written one time in a UTC day for a metric and a resource. A read finds
+  with it the resources of a metric and the metrics of a resource.
+- **A label has the limit of a resource attribute:** 100,000 new values in
+  a UTC day on one collector, for one metric. A label often names what a
+  resource attribute names, such as the pod or the host of a Prometheus
+  exporter. The count has an error of about 13%, in 64 bytes for each
+  label of a metric. The writer counts the first 131,072 of them that it
+  sees after a start, which is 8 MiB. A later label has its key and no
+  values.
+- **The limit of sets is for each metric of a resource:** 16,384 new
+  series in a UTC day. One resource can have all the series of a metric, as
+  a Prometheus exporter does.
+- **A series with five labels gives five rows in a day.** The set of ids
+  of metrics holds about 22 million ids in 256 MiB outside the heap, which
+  is the size of the set of series of the metrics exporter. It takes this
+  memory as the ids come, and leaves the new ids out past four fifths of
+  it.
 
 ## Fields over their limit
 
@@ -468,7 +576,7 @@ than its limit:
 |---|---|
 | `signal` | `logs` |
 | `source` | empty |
-| `metric_name` | empty |
+| `metric_name` | empty, or the name of the series for a label of a metric |
 | `field_context` | `attribute` |
 | `field_name` | `user.id` |
 | `field_data_type` | `string` |

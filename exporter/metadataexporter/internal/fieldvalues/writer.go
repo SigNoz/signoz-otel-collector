@@ -14,6 +14,7 @@ import (
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 	"go.opentelemetry.io/collector/component"
 	"go.opentelemetry.io/collector/pdata/plog"
+	"go.opentelemetry.io/collector/pdata/pmetric"
 	"go.opentelemetry.io/collector/pdata/ptrace"
 	"go.opentelemetry.io/collector/pipeline"
 	"go.opentelemetry.io/otel/attribute"
@@ -42,6 +43,17 @@ const (
 	// overLimitStartTimeout bounds the read at the start, so a slow server
 	// does not hold up the start of the collector.
 	overLimitStartTimeout = 5 * time.Second
+	// idSetBytes is the size of the set of the ids of a window. It is the
+	// smallest that the set takes, and holds about 2.8 million ids of 12
+	// bytes each. The set takes its memory as the ids come.
+	idSetBytes = 32 << 20
+	// metricIDSetBytes is that size for metrics, where each series of a
+	// day has an id. It is the size of the set of the series of the
+	// metrics exporter, and holds about 22 million ids.
+	metricIDSetBytes = 256 << 20
+	// idBytes is the memory of one id in the set: its 8 bytes and 4 of the
+	// set.
+	idBytes = 12
 )
 
 type Settings struct {
@@ -67,8 +79,8 @@ type Writer struct {
 	keys *fieldKeys
 
 	// ids holds the ids with rows in the window: those of resources, of
-	// sets, and of pairs outside the hash of a set. When a bucket is full it
-	// drops its oldest ids, and their rows are written again.
+	// sets, and of pairs outside the hash of a set. A bucket that is full
+	// drops its oldest ids, so the writer stops at maxIDs.
 	ids *timebucketedset.Set
 	// fields counts the values of the resource attributes, and takes an
 	// attribute over its limit out of the ids. records does the same for
@@ -78,6 +90,12 @@ type Writer struct {
 	// sets counts the new sets of each resource in the day, up to maxSets.
 	sets    atomic.Pointer[setCounts]
 	maxSets uint32
+	// idsIn counts the ids of each window, and maxIDs is the count that a
+	// window takes: four fifths of what the set holds, because the parts
+	// of the set do not fill at the same rate.
+	idsMu  sync.Mutex
+	idsIn  map[int64]int
+	maxIDs int
 
 	// passed holds the fields that passed their limit by the count of this
 	// collector, until their rows are in field_days_over_limit.
@@ -113,9 +131,13 @@ func New(cfg Config, set Settings) (*Writer, error) {
 }
 
 func newWriter(set Settings, rows rowWriter) (*Writer, error) {
+	idSet := idSetBytes
+	if set.Signal == pipeline.SignalMetrics {
+		idSet = metricIDSetBytes
+	}
 	// Two buckets: the window, and the next window for the ids that are
-	// written ahead. The bucket size is the smallest that the set takes.
-	ids, err := timebucketedset.New(valuesWindow, timebucketedset.Config{MaxBuckets: 2, MaxBucketSize: 32 << 20, PreWriteWindow: valuesPreWriteWindow}, set.Telemetry,
+	// written ahead.
+	ids, err := timebucketedset.New(valuesWindow, timebucketedset.Config{MaxBuckets: 2, MaxBucketSize: idSet, PreWriteWindow: valuesPreWriteWindow}, set.Telemetry,
 		attribute.String("exporter", set.ExporterID),
 		attribute.String("signal", set.Signal.String()))
 	if err != nil {
@@ -130,11 +152,17 @@ func newWriter(set Settings, rows rowWriter) (*Writer, error) {
 		keys:     newFieldKeys(),
 		ids:      ids,
 		maxSets:  maxSetsPerResource,
+		idsIn:    make(map[int64]int),
+		maxIDs:   idSet / idBytes * 4 / 5,
 		keysNow:  make(chan struct{}, 1),
 		stop:     make(chan struct{}),
 	}
 	w.fields = &resourceFields{limit: maxResourceFieldValues, passed: w.fieldPassed}
-	w.records = &recordFields{limit: maxRecordFieldValues, topLevelLimit: maxTopLevelFieldValues, passed: w.fieldPassed}
+	if set.Signal == pipeline.SignalMetrics {
+		w.records = newRecordFields(maxMetricLabelValues, maxMetricLabelValues, maxCountedMetricLabels, metricValueRegisters, w.fieldPassed)
+	} else {
+		w.records = newRecordFields(maxRecordFieldValues, maxTopLevelFieldValues, maxCountedRecordFields, recordValueRegisters, w.fieldPassed)
+	}
 	return w, nil
 }
 
@@ -315,6 +343,19 @@ func (w *Writer) WriteTraces(ctx context.Context, td ptrace.Traces) {
 	w.writeRows(ctx, p)
 }
 
+// WriteMetrics records the keys of the metrics and writes what is new in
+// the window, as WriteLogs does.
+func (w *Writer) WriteMetrics(ctx context.Context, md pmetric.Metrics) {
+	p := w.newPush(ctx)
+	defer p.release()
+	rms := md.ResourceMetrics()
+	for i := 0; i < rms.Len(); i++ {
+		p.addMetrics(rms.At(i))
+	}
+	w.see(p.keys)
+	w.writeRows(ctx, p)
+}
+
 func (w *Writer) newPush(ctx context.Context) *push {
 	t := w.now()
 	now, day := t.UnixMilli(), utcDay(t)
@@ -332,6 +373,15 @@ func (w *Writer) newPush(ctx context.Context) *push {
 	p.ids, p.sets = w.ids, sets
 	p.window, p.now, p.day = w.ids.BucketStart(now), now, day
 	p.values = now >= w.valuesRetryAt.Load()
+	w.idsMu.Lock()
+	for window := range w.idsIn {
+		if window < p.window {
+			delete(w.idsIn, window)
+		}
+	}
+	p.room = w.maxIDs - w.idsIn[p.window]
+	p.roomAhead = w.maxIDs - w.idsIn[p.window+valuesWindow.Milliseconds()]
+	w.idsMu.Unlock()
 	return p
 }
 
@@ -340,6 +390,10 @@ func (w *Writer) newPush(ctx context.Context) *push {
 // failed insert, a later push writes it again. Something new with no value
 // that can be stored has no rows, and counts as written.
 func (w *Writer) writeRows(ctx context.Context, p *push) {
+	if p.noRoom {
+		p.noRoom = false
+		w.warn("the set of the ids of the day is full: the values that are new are not written until the next day", zap.Int("ids", w.maxIDs))
+	}
 	if len(p.written) == 0 {
 		return
 	}
@@ -386,6 +440,11 @@ func (w *Writer) writeRows(ctx context.Context, p *push) {
 				}
 			}
 		})
+		w.idsMu.Lock()
+		for _, window := range p.written {
+			w.idsIn[window]++
+		}
+		w.idsMu.Unlock()
 	}
 	w.confirmMu.Unlock()
 	if err != nil {

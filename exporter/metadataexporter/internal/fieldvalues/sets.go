@@ -1,5 +1,7 @@
 package fieldvalues
 
+import "go.opentelemetry.io/collector/pdata/pcommon"
+
 const (
 	// overflowSet is the id of the set that holds the fields of a resource
 	// at its limit of sets. 0 is the id of the rows of a resource.
@@ -45,7 +47,11 @@ func setOf(pairs []pair) (id uint64, outside bool) {
 //   - a field over its limit of values, as a sample of its values;
 //   - each field of a resource at its limit of sets. These rows have the
 //     overflow set of the resource.
-func (p *push) addRecord(resource uint64, fields, events []pair) {
+//
+// counted picks the count of new sets: the resource for logs and traces,
+// and the resource with the metric for a series. It returns the set of the
+// rows of the record.
+func (p *push) addRecord(resource, counted uint64, fields, events []pair) uint64 {
 	var set, id uint64
 	var outside, write, ahead, overflowed bool
 	var overflow *uint64
@@ -63,7 +69,7 @@ func (p *push) addRecord(resource uint64, fields, events []pair) {
 			break
 		}
 	}
-	count := p.sets.of(resource)
+	count := p.sets.of(counted)
 	switch {
 	case overflowed:
 		set = overflowSet
@@ -97,6 +103,7 @@ func (p *push) addRecord(resource uint64, fields, events []pair) {
 	for i := range events {
 		p.addOutside(resource, set, events, i)
 	}
+	return set
 }
 
 // addOutside collects the row of a pair that is not in the hash of the set,
@@ -137,5 +144,9 @@ func (p *push) addOutside(resource, set uint64, pairs []pair, i int) {
 }
 
 func (pr *pair) row(resource, set uint64, inHash bool, seen int64) row {
-	return row{key: pr.key, str: pr.str, num: pr.num, resourceHash: resource, attrsHash: set, inHash: inHash, seen: seen}
+	str := pr.str
+	if pr.number != (pcommon.Value{}) {
+		str = pr.number.AsString()
+	}
+	return row{key: pr.key, str: str, num: pr.num, resourceHash: resource, attrsHash: set, inHash: inHash, seen: seen}
 }

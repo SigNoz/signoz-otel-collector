@@ -25,17 +25,8 @@ const (
 	maxValueBytes = 256
 )
 
-// addResource records the keys of the resource, looks the resource up and
-// collects its rows when it is new. The id of
-// a resource is the hash in the resource fingerprint that the logs and
-// traces exporters store: the hash of all its attributes, also of those
-// with no row here.
-//
-// An attribute over its limit of values is not in the id. Each of its values
-// is written one time in a window for the id of the other attributes.
-//
-// It returns the id, which the rows of the records of the resource have.
-func (p *push) addResource(attrs pcommon.Map, flattenMaps bool) uint64 {
+// seeResourceKeys records the keys of the resource of logs or of spans.
+func (p *push) seeResourceKeys(attrs pcommon.Map, flattenMaps bool) {
 	attrs.Range(func(name string, v pcommon.Value) bool {
 		if flattenMaps && v.Type() == pcommon.ValueTypeMap {
 			p.seeFlatKeys(name, v)
@@ -44,6 +35,18 @@ func (p *push) addResource(attrs pcommon.Map, flattenMaps bool) uint64 {
 		}
 		return true
 	})
+}
+
+// addResource looks the resource up and collects its rows when it is new.
+// The id of a resource is the hash in the resource fingerprint that the
+// logs and traces exporters store: the hash of all its attributes, also of
+// those with no row here.
+//
+// An attribute over its limit of values is not in the id. Each of its values
+// is written one time in a window for the id of the other attributes.
+//
+// It returns the id, which the rows of the records of the resource have.
+func (p *push) addResource(attrs pcommon.Map, flattenMaps bool) uint64 {
 	if !p.values {
 		return 0
 	}

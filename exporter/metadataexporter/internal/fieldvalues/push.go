@@ -83,6 +83,18 @@ type push struct {
 	overflowed [1 << 8]uint64
 	newSets    []newSet
 	samples    []sample
+	// room is the count of ids that the window still takes, and roomAhead
+	// that of the next window. noRoom says that the push left an id out.
+	room, roomAhead int
+	noRoom          bool
+
+	// labels holds the labels of the data point that the walk is at, and
+	// resourceNames the names of the attributes of its resource.
+	// seriesKeys keeps the keys of most series from being listed for each
+	// of their points.
+	labels        []label
+	resourceNames []string
+	seriesKeys    [1 << 12]uint64
 }
 
 var pushPool = sync.Pool{New: func() any { return &push{written: make(map[uint64]int64)} }}
@@ -97,17 +109,23 @@ func (p *push) release() {
 	clear(p.keys)
 	clear(p.rows[:cap(p.rows)])
 	clear(p.written)
-	*p = push{pairs: p.pairs[:0], keys: p.keys[:0], rows: p.rows[:0], written: p.written, newSets: p.newSets[:0], samples: p.samples[:0]}
+	clear(p.labels[:cap(p.labels)])
+	clear(p.resourceNames[:cap(p.resourceNames)])
+	*p = push{pairs: p.pairs[:0], keys: p.keys[:0], rows: p.rows[:0], written: p.written, newSets: p.newSets[:0], samples: p.samples[:0], labels: p.labels[:0], resourceNames: p.resourceNames[:0]}
 	pushPool.Put(p)
 }
 
 func (p *push) seeKey(k fieldKey) uint64 {
 	id := k.id()
+	p.seeKeyID(id, k)
+	return id
+}
+
+func (p *push) seeKeyID(id uint64, k fieldKey) {
 	if slot := &p.keySlots[id%uint64(len(p.keySlots))]; *slot != id {
 		*slot = id
 		p.keys = append(p.keys, seenKey{id: id, key: k})
 	}
-	return id
 }
 
 // addField adds a field with no value to the record of the walk.
@@ -155,7 +173,7 @@ func (p *push) setValue(pr *pair, value uint64) {
 	if pr.field == nil && !p.w.records.full.Load() {
 		pr.field = p.w.records.admit(pr.key, pr.id)
 		if p.w.records.full.Load() {
-			p.w.warn("the count of the fields with values is at its limit: a field that is new has its key only", zap.Int("fields", maxCountedRecordFields))
+			p.w.warn("the count of the fields with values is at its limit: a field that is new has its key only", zap.Int("fields", p.w.records.max))
 		}
 	}
 }
@@ -176,6 +194,12 @@ func (p *push) plan(id uint64) (write, ahead bool) {
 	if !write && !ahead {
 		*slot = id
 	}
+	// A set of ids that is full drops its oldest ids, and their rows are
+	// written again at each push. So an id with no room is left out.
+	if (write && p.room <= 0) || (ahead && p.roomAhead <= 0) {
+		p.noRoom = true
+		return false, false
+	}
 	return write, ahead
 }
 
@@ -187,6 +211,9 @@ func (p *push) mark(id uint64, ahead bool) int64 {
 	if ahead {
 		window += valuesWindow.Milliseconds()
 		seen = window
+		p.roomAhead--
+	} else {
+		p.room--
 	}
 	p.written[id] = window
 	return seen

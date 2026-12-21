@@ -1,0 +1,363 @@
+package fieldvalues
+
+import (
+	"context"
+	"sort"
+	"strconv"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/collector/pdata/pmetric"
+	"go.opentelemetry.io/collector/pipeline"
+)
+
+// takeMetricRows returns the rows written since the last call, as sorted
+// lines of metric name, context, name and value. The line of a row with no
+// set, or of a field that is not in the hash of its set, says so. sets has
+// the ids of the sets of each metric name.
+func (w *fakeWriter) takeMetricRows() (lines []string, sets map[string]map[uint64]struct{}) {
+	sets = make(map[string]map[uint64]struct{})
+	for _, r := range w.rows {
+		line := r.key.metricName() + " " + r.key.ctx.String() + " " + r.key.name + "=" + r.str
+		switch {
+		case r.attrsHash == 0 && r.key.ctx != contextResource:
+			line += " (no set)"
+		case r.attrsHash == overflowSet:
+			line += " (overflow set)"
+		case r.key.ctx != contextResource && !r.inHash:
+			line += " (not in the hash)"
+		}
+		lines = append(lines, line)
+		if r.attrsHash > overflowSet {
+			if sets[r.key.metricName()] == nil {
+				sets[r.key.metricName()] = make(map[uint64]struct{})
+			}
+			sets[r.key.metricName()][r.attrsHash] = struct{}{}
+		}
+	}
+	w.rows = nil
+	sort.Strings(lines)
+	return lines, sets
+}
+
+// takeMetricKeys flushes the keys of e and returns the keys written since
+// the last call, as sorted lines of metric name, context and name.
+func (w *fakeWriter) takeMetricKeys(e *Writer) []string {
+	e.flushKeys(context.Background(), keysFlushTimeout)
+	out := make([]string, 0, len(w.keys))
+	for _, k := range w.keys {
+		out = append(out, k.metricName()+" "+k.ctx.String()+" "+k.name+" "+k.dataType.String())
+	}
+	w.keys = nil
+	sort.Strings(out)
+	return out
+}
+
+// gaugeOf returns a gauge of one resource with a point for each map of
+// attributes.
+func gaugeOf(t *testing.T, resource map[string]any, name string, points ...map[string]any) pmetric.Metrics {
+	t.Helper()
+	md := pmetric.NewMetrics()
+	rm := md.ResourceMetrics().AppendEmpty()
+	require.NoError(t, rm.Resource().Attributes().FromRaw(resource))
+	m := rm.ScopeMetrics().AppendEmpty().Metrics().AppendEmpty()
+	m.SetName(name)
+	dps := m.SetEmptyGauge().DataPoints()
+	for _, attrs := range points {
+		require.NoError(t, dps.AppendEmpty().Attributes().FromRaw(attrs))
+	}
+	return md
+}
+
+func TestSeriesHasRowsForItsResourceItsMetricAndItsLabels(t *testing.T) {
+	e, w := newTestWriter(t, Settings{Signal: pipeline.SignalMetrics})
+	md := gaugeOf(t, map[string]any{"service.name": "checkout", "host.name": "h1"}, "http.server.active_requests",
+		map[string]any{"http.method": "GET", "http.status_code": int64(200), "ratio": 0.5, "empty": ""},
+		map[string]any{"http.method": "POST", "http.status_code": int64(200), "ratio": 0.5, "empty": ""})
+	sm := md.ResourceMetrics().At(0).ScopeMetrics().At(0)
+	sm.Scope().SetName("otel-go")
+	sm.Scope().Attributes().PutStr("lib", "otelhttp")
+
+	e.WriteMetrics(context.Background(), md)
+	rows, sets := w.takeMetricRows()
+	assert.Equal(t, []string{
+		" resource __name__=http.server.active_requests",
+		" resource host.name=h1",
+		" resource service.name=checkout",
+		"http.server.active_requests attribute http.method=GET",
+		"http.server.active_requests attribute http.method=POST",
+		"http.server.active_requests attribute http.status_code=200",
+		"http.server.active_requests attribute http.status_code=200",
+		"http.server.active_requests attribute ratio=0.5",
+		"http.server.active_requests attribute ratio=0.5",
+		"http.server.active_requests scope lib=otelhttp",
+		"http.server.active_requests scope lib=otelhttp",
+	}, rows, "the rows of the resource have no metric name; each series has a row for each label with a value; the name of the scope is not a label")
+	assert.Len(t, sets["http.server.active_requests"], 2, "each series is a set")
+	assert.Equal(t, []string{
+		"http.server.active_requests attribute empty string",
+		"http.server.active_requests attribute http.method string",
+		"http.server.active_requests attribute http.status_code string",
+		"http.server.active_requests attribute ratio string",
+		"http.server.active_requests resource host.name string",
+		"http.server.active_requests resource service.name string",
+		"http.server.active_requests scope lib string",
+	}, w.takeMetricKeys(e), "the keys of a metric are the attributes of its resource and its labels, all strings")
+
+	e.WriteMetrics(context.Background(), md)
+	rows, _ = w.takeMetricRows()
+	assert.Empty(t, rows, "the resource, the metric and the series have their rows of the window")
+	assert.Empty(t, w.takeMetricKeys(e))
+}
+
+func TestSeriesOfAPointHaveTheStoredNames(t *testing.T) {
+	testCases := []struct {
+		name     string
+		metric   func(pmetric.Metric)
+		wantRows []string
+		wantKeys []string
+	}{
+		{
+			name: "Sum_WithNoLabels",
+			metric: func(m pmetric.Metric) {
+				m.SetEmptySum().DataPoints().AppendEmpty()
+			},
+			wantRows: []string{" resource __name__=m"},
+			wantKeys: []string{"m resource service.name string"},
+		},
+		{
+			name: "Histogram_WithSum",
+			metric: func(m pmetric.Metric) {
+				dp := m.SetEmptyHistogram().DataPoints().AppendEmpty()
+				dp.Attributes().PutStr("route", "/cart")
+				dp.SetSum(3)
+				dp.ExplicitBounds().FromRaw([]float64{0.5, 10})
+			},
+			wantRows: []string{
+				" resource __name__=m.bucket",
+				" resource __name__=m.count",
+				" resource __name__=m.sum",
+				"m.bucket attribute le=+Inf (not in the hash)",
+				"m.bucket attribute le=0.5 (not in the hash)",
+				"m.bucket attribute le=10 (not in the hash)",
+				"m.bucket attribute route=/cart",
+				"m.count attribute route=/cart",
+				"m.sum attribute route=/cart",
+			},
+			wantKeys: []string{
+				"m.bucket attribute le string",
+				"m.bucket attribute route string",
+				"m.bucket resource service.name string",
+				"m.count attribute route string",
+				"m.count resource service.name string",
+				"m.sum attribute route string",
+				"m.sum resource service.name string",
+			},
+		},
+		{
+			name: "ExponentialHistogram_WithMinAndMax",
+			metric: func(m pmetric.Metric) {
+				dp := m.SetEmptyExponentialHistogram().DataPoints().AppendEmpty()
+				dp.SetMin(1)
+				dp.SetMax(2)
+			},
+			wantRows: []string{
+				" resource __name__=m.count",
+				" resource __name__=m.max",
+				" resource __name__=m.min",
+			},
+			wantKeys: []string{
+				"m.count resource service.name string",
+				"m.max resource service.name string",
+				"m.min resource service.name string",
+			},
+		},
+		{
+			name: "Summary_WithQuantiles",
+			metric: func(m pmetric.Metric) {
+				dp := m.SetEmptySummary().DataPoints().AppendEmpty()
+				dp.Attributes().PutStr("route", "/cart")
+				dp.QuantileValues().AppendEmpty().SetQuantile(0.5)
+				dp.QuantileValues().AppendEmpty().SetQuantile(0.99)
+			},
+			wantRows: []string{
+				" resource __name__=m.count",
+				" resource __name__=m.quantile",
+				" resource __name__=m.sum",
+				"m.count attribute route=/cart",
+				"m.quantile attribute quantile=0.5 (not in the hash)",
+				"m.quantile attribute quantile=0.99 (not in the hash)",
+				"m.quantile attribute route=/cart",
+				"m.sum attribute route=/cart",
+			},
+			wantKeys: []string{
+				"m.count attribute route string",
+				"m.count resource service.name string",
+				"m.quantile attribute quantile string",
+				"m.quantile attribute route string",
+				"m.quantile resource service.name string",
+				"m.sum attribute route string",
+				"m.sum resource service.name string",
+			},
+		},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			e, w := newTestWriter(t, Settings{Signal: pipeline.SignalMetrics})
+			md := pmetric.NewMetrics()
+			rm := md.ResourceMetrics().AppendEmpty()
+			rm.Resource().Attributes().PutStr("service.name", "checkout")
+			m := rm.ScopeMetrics().AppendEmpty().Metrics().AppendEmpty()
+			m.SetName("m")
+			testCase.metric(m)
+
+			e.WriteMetrics(context.Background(), md)
+			rows, _ := w.takeMetricRows()
+			assert.ElementsMatch(t, append([]string{" resource service.name=checkout"}, testCase.wantRows...), rows)
+			assert.Equal(t, testCase.wantKeys, w.takeMetricKeys(e))
+
+			e.WriteMetrics(context.Background(), md)
+			rows, _ = w.takeMetricRows()
+			assert.Empty(t, rows, "the bounds and the quantiles are written only with a set that is new")
+		})
+	}
+}
+
+func TestLabelOverItsLimitLeavesTheSetsOfItsMetricOnly(t *testing.T) {
+	e, w := newTestWriter(t, Settings{Signal: pipeline.SignalMetrics})
+	e.records.limit = 2
+	noon := time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)
+	e.now = func() time.Time { return noon }
+	resource := map[string]any{"service.name": "checkout"}
+	for _, id := range []string{"1", "2", "3", "4"} {
+		e.WriteMetrics(context.Background(), gaugeOf(t, resource, "jobs.active", map[string]any{"job.id": id, "queue": "mail"}))
+	}
+	e.WriteMetrics(context.Background(), gaugeOf(t, resource, "jobs.done", map[string]any{"job.id": "1", "queue": "mail"}))
+
+	rows, sets := w.takeMetricRows()
+	assert.Equal(t, []string{
+		" resource __name__=jobs.active",
+		" resource __name__=jobs.done",
+		" resource service.name=checkout",
+		"jobs.active attribute job.id=1",
+		"jobs.active attribute job.id=2",
+		"jobs.active attribute job.id=3 (not in the hash)",
+		"jobs.active attribute job.id=4 (not in the hash)",
+		"jobs.active attribute queue=mail",
+		"jobs.active attribute queue=mail",
+		"jobs.active attribute queue=mail",
+		"jobs.done attribute job.id=1",
+		"jobs.done attribute queue=mail",
+	}, rows, "the third value of job.id of jobs.active is over the limit of 2; the label of jobs.done has its own count")
+	assert.Len(t, sets["jobs.active"], 3, "two sets with job.id, and one of the series without it")
+
+	e.writeOverLimit(context.Background(), keysFlushTimeout)
+	assert.Equal(t, []overField{{key: fieldKey{ctx: contextAttribute, dataType: typeString, name: "job.id", metric: "jobs.active"}, day: utcDay(noon)}}, w.overLimit)
+}
+
+func TestLabelWithARowIsOutFromTheFirstPush(t *testing.T) {
+	e, w := newTestWriter(t, Settings{Signal: pipeline.SignalMetrics})
+	w.inDatabase = []fieldKey{{ctx: contextAttribute, dataType: typeString, name: "job.id", metric: "jobs.active.count"}}
+	e.readOverLimit(context.Background(), keysFlushTimeout)
+
+	md := pmetric.NewMetrics()
+	rm := md.ResourceMetrics().AppendEmpty()
+	rm.Resource().Attributes().PutStr("service.name", "checkout")
+	m := rm.ScopeMetrics().AppendEmpty().Metrics().AppendEmpty()
+	m.SetName("jobs.active")
+	m.SetEmptyExponentialHistogram().DataPoints().AppendEmpty().Attributes().PutStr("job.id", "1")
+	e.WriteMetrics(context.Background(), md)
+	other := gaugeOf(t, map[string]any{"service.name": "checkout"}, "jobs.active", map[string]any{"job.id": "1"})
+	e.WriteMetrics(context.Background(), other)
+
+	rows, _ := w.takeMetricRows()
+	assert.Equal(t, []string{
+		" resource __name__=jobs.active",
+		" resource __name__=jobs.active.count",
+		" resource service.name=checkout",
+		"jobs.active attribute job.id=1",
+		"jobs.active.count attribute job.id=1 (not in the hash)",
+	}, rows, "the row is of the stored name of the series: the gauge with the name of the histogram has its own count")
+}
+
+func TestLimitOfSetsIsForEachMetricOfAResource(t *testing.T) {
+	e, w := newTestWriter(t, Settings{Signal: pipeline.SignalMetrics})
+	e.maxSets = 2
+	resource := map[string]any{"service.name": "checkout"}
+	e.WriteMetrics(context.Background(), gaugeOf(t, resource, "queue.size",
+		map[string]any{"queue": "a"}, map[string]any{"queue": "b"}, map[string]any{"queue": "c"}))
+	e.WriteMetrics(context.Background(), gaugeOf(t, resource, "queue.age", map[string]any{"queue": "a"}))
+
+	rows, _ := w.takeMetricRows()
+	assert.Equal(t, []string{
+		" resource __name__=queue.age",
+		" resource __name__=queue.size",
+		" resource service.name=checkout",
+		"queue.age attribute queue=a",
+		"queue.size attribute queue=a",
+		"queue.size attribute queue=b",
+		"queue.size attribute queue=c (overflow set)",
+	}, rows, "the third series of queue.size has no room; queue.age of the same resource has its own count")
+}
+
+func TestIDWithNoRoomInTheSetIsLeftOut(t *testing.T) {
+	e, w := newTestWriter(t, Settings{Signal: pipeline.SignalMetrics})
+	// The resource, the metric of the resource and two series.
+	e.maxIDs = 4
+	noon := time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)
+	e.now = func() time.Time { return noon }
+	resource := map[string]any{"service.name": "checkout"}
+	points := []map[string]any{{"queue": "a"}, {"queue": "b"}, {"queue": "c"}, {"queue": "d"}}
+	md := gaugeOf(t, resource, "queue.size", points...)
+
+	e.WriteMetrics(context.Background(), md)
+	rows, _ := w.takeMetricRows()
+	assert.Equal(t, []string{
+		" resource __name__=queue.size",
+		" resource service.name=checkout",
+		"queue.size attribute queue=a",
+		"queue.size attribute queue=b",
+	}, rows)
+
+	e.WriteMetrics(context.Background(), md)
+	rows, _ = w.takeMetricRows()
+	assert.Empty(t, rows, "a series with no room is not written, and no id is written a second time")
+
+	e.now = func() time.Time { return noon.Add(12 * time.Hour) }
+	e.WriteMetrics(context.Background(), md)
+	rows, _ = w.takeMetricRows()
+	assert.Len(t, rows, 4, "the next day has its own room")
+}
+
+// A series that has its rows costs the same for each of its points. So the
+// allocations of a push of known series do not grow with its points.
+func TestPushOfKnownSeriesAllocatesNothingForEachPoint(t *testing.T) {
+	e, _ := newTestWriter(t, Settings{Signal: pipeline.SignalMetrics})
+	metricsOf := func(points int) pmetric.Metrics {
+		md := pmetric.NewMetrics()
+		rm := md.ResourceMetrics().AppendEmpty()
+		rm.Resource().Attributes().PutStr("service.name", "checkout")
+		m := rm.ScopeMetrics().AppendEmpty().Metrics().AppendEmpty()
+		m.SetName("http.server.duration")
+		dps := m.SetEmptyHistogram().DataPoints()
+		for i := 0; i < points; i++ {
+			dp := dps.AppendEmpty()
+			dp.Attributes().PutStr("http.route", "/r"+strconv.Itoa(i))
+			dp.Attributes().PutInt("http.status_code", 200)
+			dp.SetSum(1)
+			dp.ExplicitBounds().FromRaw([]float64{1, 5, 10})
+		}
+		return md
+	}
+	allocs := func(points int) float64 {
+		md := metricsOf(points)
+		e.WriteMetrics(context.Background(), md)
+		return testing.AllocsPerRun(10, func() { e.WriteMetrics(context.Background(), md) })
+	}
+	// The race detector makes the pool of pushes drop a push now and then,
+	// so the two counts are not always equal. One allocation for a point
+	// would be 900 more.
+	assert.InDelta(t, allocs(100), allocs(1000), 50)
+}

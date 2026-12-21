@@ -7,6 +7,7 @@ import "go.opentelemetry.io/collector/pdata/plog"
 var logsScopeNames = []string{"name", "scope.name", "scope_name", "version", "scope.version", "scope_version"}
 
 func (p *push) addLogs(rl plog.ResourceLogs) {
+	p.seeResourceKeys(rl.Resource().Attributes(), false)
 	resource := p.addResource(rl.Resource().Attributes(), false)
 	sls := rl.ScopeLogs()
 	for j := 0; j < sls.Len(); j++ {
@@ -28,7 +29,7 @@ func (p *push) addLogs(rl plog.ResourceLogs) {
 				p.addBody(lr.Body())
 			}
 			if p.values {
-				p.addRecord(resource, p.pairs, nil)
+				p.addRecord(resource, resource, p.pairs, nil)
 				p.flushIfFull()
 			}
 		}
