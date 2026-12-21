@@ -575,9 +575,12 @@ SETTINGS distributed_product_mode = 'local'
   rows would be written again at each push. So the writer counts the ids
   of a day. Past four fifths of what the set holds, which is 2.2 million
   ids, a series that is new has no rows until the next UTC day, and the
-  writer logs a warning. The resources, the rows of `__name__` and the
-  keys are still written. A collector with more series in a day than that
-  has the label values of the first of them only.
+  writer logs a warning. A collector with more series in a day than that
+  has the label values of the first of them only. The resources, the rows
+  of `__name__` and the keys are still written. The ids of the resources
+  and of the rows of `__name__` are in the same set and in the same count,
+  and have no bound: when they fill the set, it drops its oldest ids, and
+  those rows are written again.
 
 ## Fields over their limit
 

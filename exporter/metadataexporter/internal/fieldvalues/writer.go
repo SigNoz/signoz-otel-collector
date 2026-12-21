@@ -49,8 +49,8 @@ const (
 	idSetBytes = 32 << 20
 	// maxMetricIDs is the count of ids of a window above which a series
 	// that is new has no rows: four fifths of what the set holds, because
-	// the parts of the set do not fill at the same rate. The rest is for
-	// the resources.
+	// the parts of the set do not fill at the same rate. The count has
+	// all ids of the window, also those of resources.
 	maxMetricIDs = idSetBytes / 12 * 4 / 5
 )
 
