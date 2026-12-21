@@ -2,19 +2,16 @@ package fieldvalues
 
 import "go.opentelemetry.io/collector/pdata/plog"
 
+// logsScopeNames are the names for which a read of logs gives the name or
+// the version of a scope.
+var logsScopeNames = []string{"name", "scope.name", "scope_name", "version", "scope.version", "scope_version"}
+
 func (p *push) addLogs(rl plog.ResourceLogs) {
 	resource := p.addResource(rl.Resource().Attributes(), false)
 	sls := rl.ScopeLogs()
 	for j := 0; j < sls.Len(); j++ {
 		sl := sls.At(j)
-		p.pairs = p.pairs[:0]
-		if name := sl.Scope().Name(); name != "" {
-			p.addString(contextScope, typeString, "scope_name", name)
-		}
-		if version := sl.Scope().Version(); version != "" {
-			p.addString(contextScope, typeString, "scope_version", version)
-		}
-		p.addAttrs(contextScope, sl.Scope().Attributes(), false, false)
+		p.addScope(sl.Scope(), "scope_name", "scope_version", logsScopeNames)
 		scope := len(p.pairs)
 		lrs := sl.LogRecords()
 		for k := 0; k < lrs.Len(); k++ {

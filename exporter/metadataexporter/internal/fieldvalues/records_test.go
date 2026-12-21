@@ -241,24 +241,44 @@ func TestValueRowsOfSpansHaveTheStoredNamesAndEventsAreOutsideTheSet(t *testing.
 
 // A field of an event has the same limit of values. It is counted when a
 // pair of it is new for its resource.
-func TestScopeAttributeTakesThePlaceOfTheScopeFieldOfItsName(t *testing.T) {
-	e, w := newTestWriter(t, Settings{Signal: pipeline.SignalTraces})
-	td := ptrace.NewTraces()
-	rs := td.ResourceSpans().AppendEmpty()
-	rs.Resource().Attributes().PutStr("service.name", "checkout")
-	ss := rs.ScopeSpans().AppendEmpty()
-	ss.Scope().SetName("otel-go")
-	ss.Scope().SetVersion("1.2.0")
-	ss.Scope().Attributes().PutStr("scope.name", "custom")
-	ss.Spans().AppendEmpty().SetName("GET /cart")
-	e.WriteTraces(context.Background(), td)
-	var scope []string
-	for _, r := range w.rows {
-		if r.key.ctx == contextScope {
-			scope = append(scope, r.key.name+"="+r.str)
+func TestScopeFieldsHaveTheNameAndTheVersionOfTheScope(t *testing.T) {
+	scopeRows := func(w *fakeWriter) []string {
+		var rows []string
+		for _, r := range w.rows {
+			if r.key.ctx == contextScope {
+				rows = append(rows, r.key.name+"="+r.str)
+			}
 		}
+		sort.Strings(rows)
+		return rows
 	}
-	assert.ElementsMatch(t, []string{"scope.name=custom", "scope.version=1.2.0"}, scope)
+
+	t.Run("Traces", func(t *testing.T) {
+		e, w := newTestWriter(t, Settings{Signal: pipeline.SignalTraces})
+		td := ptrace.NewTraces()
+		rs := td.ResourceSpans().AppendEmpty()
+		rs.Resource().Attributes().PutStr("service.name", "checkout")
+		ss := rs.ScopeSpans().AppendEmpty()
+		ss.Scope().SetName("otel-go")
+		ss.Scope().SetVersion("1.2.0")
+		require.NoError(t, ss.Scope().Attributes().FromRaw(map[string]any{"scope.name": "custom", "scope.version": "9", "name": "short", "lang": "go"}))
+		ss.Spans().AppendEmpty().SetName("GET /cart")
+		e.WriteTraces(context.Background(), td)
+		assert.Equal(t, []string{"lang=go", "name=short", "scope.name=otel-go", "scope.version=1.2.0"}, scopeRows(w))
+		assert.Contains(t, w.takeKeys(e), "scope scope.name string")
+	})
+
+	t.Run("Logs", func(t *testing.T) {
+		e, w := newTestWriter(t, Settings{Signal: pipeline.SignalLogs})
+		ld := logsOf(t, map[string]any{"service.name": "checkout"}, map[string]any{"http.method": "GET"})
+		scope := ld.ResourceLogs().At(0).ScopeLogs().At(0).Scope()
+		scope.SetName("com.shop.Cart")
+		scope.SetVersion("4.1")
+		require.NoError(t, scope.Attributes().FromRaw(map[string]any{"scope_name": "a", "scope.name": "b", "name": "c", "version": "d", "lang": "java"}))
+		e.WriteLogs(context.Background(), ld)
+		assert.Equal(t, []string{"lang=java", "scope_name=com.shop.Cart", "scope_version=4.1"}, scopeRows(w))
+		assert.Contains(t, w.takeKeys(e), "scope name string", "the attribute keeps its key")
+	})
 }
 
 func TestEventFieldOverItsLimitKeepsASample(t *testing.T) {

@@ -13,23 +13,16 @@ const (
 	isRemoteMask    uint32 = 0x00000200
 )
 
+// tracesScopeNames are the names for which a read of traces gives the name
+// or the version of a scope.
+var tracesScopeNames = []string{"scope.name", "scope.version"}
+
 func (p *push) addSpans(rs ptrace.ResourceSpans) {
 	resource := p.addResource(rs.Resource().Attributes(), true)
 	sss := rs.ScopeSpans()
 	for j := 0; j < sss.Len(); j++ {
 		ss := sss.At(j)
-		p.pairs = p.pairs[:0]
-		// The traces exporter stores the name and the version of a scope as
-		// scope attributes, and an attribute of the scope with the same
-		// name takes their place.
-		scopeAttrs := ss.Scope().Attributes()
-		if _, replaced := scopeAttrs.Get("scope.name"); !replaced && ss.Scope().Name() != "" {
-			p.addString(contextScope, typeString, "scope.name", ss.Scope().Name())
-		}
-		if _, replaced := scopeAttrs.Get("scope.version"); !replaced && ss.Scope().Version() != "" {
-			p.addString(contextScope, typeString, "scope.version", ss.Scope().Version())
-		}
-		p.addAttrs(contextScope, scopeAttrs, false, false)
+		p.addScope(ss.Scope(), "scope.name", "scope.version", tracesScopeNames)
 		scope := len(p.pairs)
 		spans := ss.Spans()
 		for k := 0; k < spans.Len(); k++ {

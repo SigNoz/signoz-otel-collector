@@ -1,6 +1,7 @@
 package fieldvalues
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 
@@ -31,6 +32,22 @@ func (p *push) addAttrs(ctx fieldContext, m pcommon.Map, skipInternal bool, flat
 		}
 		return true
 	})
+}
+
+// addScope starts the fields of the records of a scope with the fields of
+// the scope. A reader gives the name or the version of the scope for each
+// of the reserved names, and not a scope attribute with such a name. So
+// such an attribute has its key and no value.
+func (p *push) addScope(scope pcommon.InstrumentationScope, nameField, versionField string, reserved []string) {
+	p.pairs = p.pairs[:0]
+	p.addAttrs(contextScope, scope.Attributes(), false, false)
+	p.pairs = slices.DeleteFunc(p.pairs, func(pr pair) bool { return slices.Contains(reserved, pr.key.name) })
+	if name := scope.Name(); name != "" {
+		p.addString(contextScope, typeString, nameField, name)
+	}
+	if version := scope.Version(); version != "" {
+		p.addString(contextScope, typeString, versionField, version)
+	}
 }
 
 // addAttr gives an attribute the type under which its exporter stores it.

@@ -403,6 +403,12 @@ SETTINGS distributed_product_mode = 'local'
   are an empty string, a string of more than 256 bytes, NaN and the
   infinities, a map, a slice and bytes, the message of a body, and the key of
   an array of objects. Records that differ only in such fields have one set.
+- **The scope fields have the name and the version of the scope.** A read
+  of traces gives them for `scope.name` and `scope.version`. A read of logs
+  gives them for `scope_name` and `scope_version`, and also for `name`,
+  `scope.name`, `version` and `scope.version`. A scope attribute with one of
+  these names is stored beside them, but a read by that name does not give
+  it. So such an attribute has its key and no value.
 - **A record must not have a name two times.** OTLP says that the keys of
   the attributes of a record are unique. A record that has a name two times
   has a row for each of the two values.
