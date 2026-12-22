@@ -373,79 +373,87 @@ func TestRowOfTheDayOfAResourceAttributeOfAMetricWaitsOneTimeAfterFailedInserts(
 // attribute of the scope or of the resource takes the place of that label.
 func TestLabelThatTheMetricsExporterSetsIsTheStoredOne(t *testing.T) {
 	testCases := []struct {
-		name string
+		name  string
+		label string
 		// part has the attribute with the name of the label.
 		part string
+		// wantRows is false for the label that has no rows here.
+		wantRows bool
 	}{
-		{name: "AttributeOfThePoint", part: "point"},
-		{name: "AttributeOfTheScope", part: "scope"},
-		{name: "AttributeOfTheResource", part: "resource"},
-		{name: "NoAttribute"},
+		{name: "Bucket_AttributeOfThePoint", label: "le", part: "point"},
+		{name: "Bucket_AttributeOfTheScope", label: "le", part: "scope", wantRows: true},
+		{name: "Bucket_AttributeOfTheResource", label: "le", part: "resource", wantRows: true},
+		{name: "Bucket_NoAttribute", label: "le"},
+		{name: "Quantile_AttributeOfThePoint", label: "quantile", part: "point", wantRows: true},
+		{name: "Quantile_AttributeOfTheScope", label: "quantile", part: "scope", wantRows: true},
+		{name: "Quantile_AttributeOfTheResource", label: "quantile", part: "resource", wantRows: true},
+		{name: "Quantile_NoAttribute", label: "quantile", wantRows: true},
 	}
 	for _, testCase := range testCases {
-		for _, label := range []string{"le", "quantile"} {
-			t.Run(testCase.name+"_"+label, func(t *testing.T) {
-				attrs := func(part string) map[string]any {
-					if part == testCase.part {
-						return map[string]any{label: "of the " + part, "route": "/cart"}
-					}
-					return map[string]any{}
+		t.Run(testCase.name, func(t *testing.T) {
+			label := testCase.label
+			attrs := func(part string) map[string]any {
+				if part == testCase.part {
+					return map[string]any{label: "of the " + part, "route": "/cart"}
 				}
-				md := pmetric.NewMetrics()
-				rm := md.ResourceMetrics().AppendEmpty()
-				require.NoError(t, rm.Resource().Attributes().FromRaw(attrs("resource")))
-				sm := rm.ScopeMetrics().AppendEmpty()
-				require.NoError(t, sm.Scope().Attributes().FromRaw(attrs("scope")))
-				m := sm.Metrics().AppendEmpty()
-				m.SetName("m")
-				var point pcommon.Map
-				series, value := "m.bucket", "0.5"
-				if label == "le" {
-					dp := m.SetEmptyHistogram().DataPoints().AppendEmpty()
-					dp.ExplicitBounds().FromRaw([]float64{0.5})
-					point = dp.Attributes()
-				} else {
-					dp := m.SetEmptySummary().DataPoints().AppendEmpty()
-					dp.QuantileValues().AppendEmpty().SetQuantile(0.5)
-					point = dp.Attributes()
-					series = "m.quantile"
-				}
-				require.NoError(t, point.FromRaw(attrs("point")))
+				return map[string]any{}
+			}
+			md := pmetric.NewMetrics()
+			rm := md.ResourceMetrics().AppendEmpty()
+			require.NoError(t, rm.Resource().Attributes().FromRaw(attrs("resource")))
+			sm := rm.ScopeMetrics().AppendEmpty()
+			require.NoError(t, sm.Scope().Attributes().FromRaw(attrs("scope")))
+			m := sm.Metrics().AppendEmpty()
+			m.SetName("m")
+			var point pcommon.Map
+			series := "m.bucket"
+			if label == "le" {
+				dp := m.SetEmptyHistogram().DataPoints().AppendEmpty()
+				dp.ExplicitBounds().FromRaw([]float64{0.5})
+				point = dp.Attributes()
+			} else {
+				dp := m.SetEmptySummary().DataPoints().AppendEmpty()
+				dp.QuantileValues().AppendEmpty().SetQuantile(0.5)
+				point = dp.Attributes()
+				series = "m.quantile"
+			}
+			require.NoError(t, point.FromRaw(attrs("point")))
 
-				// The labels of the series, as the metrics exporter makes
-				// them.
-				resource := seriesfingerprint.NewFingerprint(seriesfingerprint.ResourceFingerprintType, seriesfingerprint.InitialOffset, rm.Resource().Attributes(), map[string]string{})
-				scope := seriesfingerprint.NewFingerprint(seriesfingerprint.ScopeFingerprintType, resource.Hash(), sm.Scope().Attributes(), map[string]string{})
-				fingerprint := seriesfingerprint.NewFingerprint(seriesfingerprint.PointFingerprintType, scope.Hash(), point, map[string]string{label: value})
-				var stored map[string]string
-				require.NoError(t, json.Unmarshal([]byte(seriesfingerprint.NewLabelsAsJSONString(series, fingerprint.AttributesAsMap(), scope.AttributesAsMap(), resource.AttributesAsMap())), &stored))
+			// The labels of the series, as the metrics exporter makes
+			// them.
+			resource := seriesfingerprint.NewFingerprint(seriesfingerprint.ResourceFingerprintType, seriesfingerprint.InitialOffset, rm.Resource().Attributes(), map[string]string{})
+			scope := seriesfingerprint.NewFingerprint(seriesfingerprint.ScopeFingerprintType, resource.Hash(), sm.Scope().Attributes(), map[string]string{})
+			fingerprint := seriesfingerprint.NewFingerprint(seriesfingerprint.PointFingerprintType, scope.Hash(), point, map[string]string{label: "0.5"})
+			var stored map[string]string
+			require.NoError(t, json.Unmarshal([]byte(seriesfingerprint.NewLabelsAsJSONString(series, fingerprint.AttributesAsMap(), scope.AttributesAsMap(), resource.AttributesAsMap())), &stored))
 
-				e, w := newTestWriter(t, Settings{Signal: pipeline.SignalMetrics})
-				e.WriteMetrics(context.Background(), md)
-				var got []string
-				for _, r := range w.rows {
-					if r.key.name == label && (r.key.metricName() == series || r.key.metricName() == "") {
-						got = append(got, r.str)
-					}
+			e, w := newTestWriter(t, Settings{Signal: pipeline.SignalMetrics})
+			e.WriteMetrics(context.Background(), md)
+			var got []string
+			for _, r := range w.rows {
+				if r.key.name == label && (r.key.metricName() == series || r.key.metricName() == "") {
+					got = append(got, r.str)
 				}
-				keys := 0
-				for _, k := range w.takeMetricKeys(e) {
-					if fields := strings.Fields(k); fields[0] == series && fields[2] == label {
-						keys++
-					}
+			}
+			keys := 0
+			for _, k := range w.takeMetricKeys(e) {
+				fields := strings.Fields(k)
+				require.Len(t, fields, 4)
+				if fields[0] == series && fields[2] == label {
+					keys++
 				}
-				if label == "le" && stored[label] == value {
-					assert.Empty(t, got, "the bound of a bucket has no row")
-					assert.Zero(t, keys)
-					return
-				}
-				for _, v := range got {
-					assert.Equal(t, stored[label], v)
-				}
-				assert.NotEmpty(t, got)
-				assert.Equal(t, 1, keys, "the key has one context")
-			})
-		}
+			}
+			if !testCase.wantRows {
+				assert.Empty(t, got)
+				assert.Zero(t, keys)
+				return
+			}
+			assert.NotEmpty(t, got)
+			for _, v := range got {
+				assert.Equal(t, stored[label], v)
+			}
+			assert.Equal(t, 1, keys, "the key has one context")
+		})
 	}
 }
 
@@ -972,7 +980,9 @@ func TestRowsOfASeriesAreTheLabelsThatTheMetricsExporterStores(t *testing.T) {
 
 	keys := make(map[string]int)
 	for _, k := range w.takeMetricKeys(e) {
-		keys[strings.Fields(k)[2]]++
+		fields := strings.Fields(k)
+		require.Len(t, fields, 4)
+		keys[fields[2]]++
 	}
 	for name := range stored {
 		if !strings.HasPrefix(name, "__") {

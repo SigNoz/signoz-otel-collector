@@ -42,7 +42,6 @@ type sample struct {
 	field *recordField
 }
 
-// idOfWindow is an id and the start of the window of its rows.
 type idOfWindow struct {
 	id     uint64
 	window int64

@@ -26,7 +26,6 @@ const (
 	maxValueBytes = 256
 )
 
-// seeResourceKeys records the keys of the resource of logs or of spans.
 func (p *push) seeResourceKeys(attrs pcommon.Map, flattenMaps bool) {
 	attrs.Range(func(name string, v pcommon.Value) bool {
 		if flattenMaps && v.Type() == pcommon.ValueTypeMap {

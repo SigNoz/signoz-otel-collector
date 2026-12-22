@@ -53,21 +53,14 @@ var seriesSuffixes = [seriesKinds]string{
 }
 
 // seriesLabels has the label that the metrics exporter sets on each series
-// of a kind, in place of an attribute of the point with that name: the
-// bound of a bucket and the quantile. Such a label is not in the set of its
-// series, which would be a set for each bound. An attribute of the scope or
-// of the resource with that name takes the place of the label, as it does
-// for each attribute of a point.
-//
-// A quantile is a value that a user filters on, so quantile has its key and
-// its values, one time for a metric: see addSeries. le has no key and no
-// value: a reader of buckets uses all of them, and the rows would need a
-// walk of the bounds of each point.
+// of a kind, in place of an attribute of the point with that name. The
+// label is not in the set of its series, which would be a set for each
+// bound. An attribute of the scope or of the resource with that name takes
+// the place of the label.
 var seriesLabels = [seriesKinds]string{seriesBucket: "le", seriesQuantile: "quantile"}
 
-// label is one label of the data point that the walk is at: an attribute
-// of its scope or of the point. The metrics exporter stores each label as a
-// string.
+// label is an attribute of the scope or of the data point that the walk is
+// at.
 type label struct {
 	ctx  fieldContext
 	name string
@@ -84,7 +77,6 @@ type label struct {
 	nameHash, hash, value uint64
 }
 
-// metricWalk is the metric that the walk is at.
 type metricWalk struct {
 	name     string
 	resource uint64
@@ -101,21 +93,8 @@ type metricWalk struct {
 }
 
 // addMetrics records the keys of the metrics of a resource, and collects
-// the rows of what is new in the window:
-//
-//   - the rows of the resource, which have no metric name, as for logs
-//     and traces;
-//   - a row for each metric of the resource, with the name of the metric
-//     as the value of metricNameField. A read finds the resources of a
-//     metric with it, also for a metric that has no labels;
-//   - with that row, the values of the resource attributes that the metric
-//     has no row of yet: see addResourceValuesOfMetric;
-//   - the rows of each series. A series is a record: its fields are its
-//     labels, which have the name of the metric in their key.
-//
-// A label is an attribute of the scope or of the data point. The name and
-// the version of the scope are not labels here: the metrics exporter stores
-// them under names that a reader does not list.
+// the rows of what is new in the window. A series is a record: its fields
+// are its labels, which have the name of the metric in their key.
 //
 // The points that the metrics exporter does not store have no rows: a
 // point with a value, a sum, a minimum, a maximum or a quantile that is not
@@ -395,10 +374,8 @@ func (p *push) addMetricOfResource(m *metricWalk, suffix string, metric uint64) 
 }
 
 // addOverLimitOfMetric writes the row of the day in field_days_over_limit
-// for each attribute of the resource that is out of its id. Such an
-// attribute has no rows with the name of the metric: see
-// addResourceValuesOfMetric. The row is written one time: its id is in the
-// set of ids.
+// for each attribute of the resource that is out of its id. The row is
+// written one time: its id is in the set of ids.
 func (p *push) addOverLimitOfMetric(m *metricWalk, suffix string, metric uint64, ahead bool) {
 	day := p.day
 	if ahead {
@@ -418,22 +395,14 @@ func (p *push) addOverLimitOfMetric(m *metricWalk, suffix string, metric uint64,
 }
 
 // addResourceValuesOfMetric collects the values of the attributes of the
-// resource that the metric has no row of in the window. A row has the name
-// of the metric, the context of the resource, and the id of this resource:
-// the first one that had the value for the metric. So a read of the values
-// of a resource attribute for one metric is the read of a label. A read
-// with a filter on a resource must use the rows of the resources, which
-// have no metric name: these rows are not in the hash.
+// resource that the metric has no row of in the window. A row has the id of
+// this resource: the first one that had the value for the metric.
 //
 // A reader must find, for a metric and an attribute, each value in these
-// rows or a row in field_days_over_limit for the day. With that row the
-// reader finds the values through the rows of metricNameField.
-//
-// An attribute in the id of a resource has each value in these rows: a new
-// value of it makes a new resource. An attribute over its limit is out of
-// the id, so nothing here would see its next value. It has no such rows,
-// and the row of each day on which a resource with the attribute has the
-// metric: see addMetricOfResource.
+// rows or a row in field_days_over_limit for the day. An attribute in the
+// id of a resource has each value here: a new value of it makes a new
+// resource. An attribute that is out of the id has no rows here, because
+// nothing would see its next value: see addOverLimitOfMetric.
 func (p *push) addResourceValuesOfMetric(m *metricWalk, suffix string, metric uint64, ahead bool) {
 	over := p.w.fields.overLimit()
 	m.attrs.Range(func(name string, v pcommon.Value) bool {
