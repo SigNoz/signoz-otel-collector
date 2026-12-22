@@ -4,7 +4,6 @@
 package logspattern
 
 import (
-	"context"
 	"time"
 
 	"go.opentelemetry.io/collector/pdata/pcommon"
@@ -20,7 +19,6 @@ const (
 	AttrKind        = "kind"
 	AttrLogID       = "log_id"
 	AttrFingerprint = "fingerprint"
-	AttrInstanceID  = "instance_id"
 	AttrPatternID   = "pattern_id"
 	// AttrFromID is 0 for a new pattern.
 	AttrFromID = "from_id"
@@ -33,13 +31,6 @@ const (
 	// timestamp when it changed.
 	KindChange = "change"
 )
-
-// StateStore keeps the processor's miner state. LatestState returns nil when
-// there is none.
-type StateStore interface {
-	SaveState(ctx context.Context, instanceID string, state []byte) error
-	LatestState(ctx context.Context) ([]byte, error)
-}
 
 // NewBatch returns logs with one scope named scope, to append records to.
 func NewBatch(scope string) (plog.Logs, plog.LogRecordSlice) {

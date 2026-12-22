@@ -10,7 +10,6 @@ import (
 	"github.com/SigNoz/signoz-otel-collector/exporter/signozclickhousemetrics"
 	"github.com/SigNoz/signoz-otel-collector/exporter/signozkafkaexporter"
 	signozhealthcheckextension "github.com/SigNoz/signoz-otel-collector/extension/healthcheckextension"
-	"github.com/SigNoz/signoz-otel-collector/extension/signozlogspatternstateextension"
 	"github.com/SigNoz/signoz-otel-collector/extension/signozmetricreductionrulesextension"
 	_ "github.com/SigNoz/signoz-otel-collector/pkg/parser/grok"
 	"github.com/SigNoz/signoz-otel-collector/processor/signozidgeneratorprocessor"
@@ -464,7 +463,6 @@ func CoreComponents(
 		healthcheckextension.NewFactory(),
 		pprofextension.NewFactory(),
 		signozhealthcheckextension.NewFactory(),
-		signozlogspatternstateextension.NewFactory(),
 		signozmetricreductionrulesextension.NewFactory(),
 		zpagesextension.NewFactory(),
 		azureauthextension.NewFactory(),
