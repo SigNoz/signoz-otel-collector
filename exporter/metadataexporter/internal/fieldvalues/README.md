@@ -619,7 +619,12 @@ SETTINGS distributed_product_mode = 'local'
 - **A reader finds each value of a resource attribute for a metric in
   these rows, or a row of the day in `field_days_over_limit`.** With that
   row the reader uses the read through `__name__`, which is complete at the
-  cost of a join. The rows of the resource itself are not changed by any
+  cost of a join. The reader looks for the row from the day before the
+  start of its range: an attribute that is out of the id stays out until
+  the collector restarts, and the row of a day is written with the first
+  push of a resource with the attribute for the metric, so the first
+  minutes of a day can have values and not yet the row. The rows of the
+  resource itself are not changed by any
   rule here: the limit of 100,000 of "Resource values" is the only one that
   takes a value away.
 - **A resource attribute has one limit: 100,000 new values in a UTC day on
@@ -635,9 +640,8 @@ SETTINGS distributed_product_mode = 'local'
   not only for a resource that is new for the metric: without the
   attribute, a resource can have the id of one that the metric has already.
   When it writes a resource ahead for the metric, in the last hour of a
-  day, it also writes the row of the next day, so that day has the row
-  before its first push.
-  `service.name` has no limit. The rows need no
+  day, it also writes the row of the next day. `service.name` has no
+  limit. The rows need no
   count for a metric: an attribute that the collector does not count stays
   in the id, so each of its values has its row.
 - **A label has two limits, for one metric in a UTC day on one collector.**
