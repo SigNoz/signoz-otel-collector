@@ -21,3 +21,4 @@ metadataexporter:
   field_values:
     enabled: true
     async_insert_busy_timeout: 2s
+    metrics_id_set_bytes: 536870912

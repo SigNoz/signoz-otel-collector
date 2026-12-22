@@ -210,6 +210,23 @@ const (
 	maxCountedRecordFields = 1 << 14
 	// recordValueRegisters gives an error of about 6.5% (1.04 / sqrt(256)).
 	recordValueRegisters = 1 << 8
+	// maxMetricLabelSetValues is that count for a label of one metric. A
+	// label in the hash makes each of its values a set with a row for each
+	// label of the series. The limit is above the values of a label that a
+	// user groups by, such as a route or a status, and below those of a
+	// label with a value for each pod of a large cluster.
+	maxMetricLabelSetValues = 5000
+	// maxMetricLabelValues is the count of new values of a day that are
+	// written for a label that is out of the hash. Such a label often names
+	// what a resource attribute names, such as the pod or the host of a
+	// Prometheus exporter, so it has the limit of a resource attribute.
+	maxMetricLabelValues = maxResourceFieldValues
+	// maxCountedMetricLabels bounds the memory of the counts of metrics. A
+	// label is counted for each metric, so the bound is above that of the
+	// fields of logs. With metricValueRegisters, 131,072 counts are 8 MiB.
+	maxCountedMetricLabels = 1 << 17
+	// metricValueRegisters gives an error of about 13% (1.04 / sqrt(64)).
+	metricValueRegisters = 1 << 6
 	// maxSetsPerResource is the count of new sets of one resource, in a UTC
 	// day on one collector, above which the fields of its records go to its
 	// overflow set. It bounds the rows of a resource whose fields have many
@@ -222,6 +239,9 @@ type recordField struct {
 	// id is that of the key of the field.
 	id    uint64
 	limit uint64
+	// sample is the count of new values of a day that are written after
+	// out, less one.
+	sample uint64
 	// out says that the field passed its limit of values, here or on
 	// another collector. From then until the collector restarts it is not
 	// in the hash of a set, and its values are a sample. If it came back on
@@ -236,25 +256,28 @@ type recordField struct {
 	count valueCount
 }
 
-// sampleFull says whether the sample of the day has limit + 1 values: one
-// more than the limit, so that a reader can see that the field is over it.
+// sampleFull says whether the sample of the day has sample + 1 values. For
+// logs and traces that is one more than the limit of the field, so that a
+// reader can see that the field is over it.
 func (f *recordField) sampleFull(day uint64) bool {
 	s := f.samples.Load()
-	return s>>32 >= day && s&math.MaxUint32 > f.limit
+	return s>>32 >= day && s&math.MaxUint32 > f.sample
 }
 
-func (f *recordField) reserveSample(day uint64) bool {
+// reserveSample takes a place in the sample of the day. It returns the count
+// of the sample with that place, and 0 when the sample is full.
+func (f *recordField) reserveSample(day uint64) uint64 {
 	for {
 		s := f.samples.Load()
 		next := s + 1
 		switch {
 		case s>>32 < day:
 			next = day<<32 | 1
-		case s&math.MaxUint32 > f.limit:
-			return false
+		case s&math.MaxUint32 > f.sample:
+			return 0
 		}
 		if f.samples.CompareAndSwap(s, next) {
-			return true
+			return next & math.MaxUint32
 		}
 	}
 }
@@ -273,6 +296,12 @@ func (f *recordField) releaseSample(day uint64) {
 // restart loses them.
 type recordFields struct {
 	limit, topLevelLimit uint64
+	// sample is recordField.sample of each field, or 0 for the limit of the
+	// field.
+	sample uint64
+	// max is the most fields with a count, and registers the length of
+	// each count.
+	max, registers int
 	// passed gets each field that passes its limit by the count of this
 	// collector. It runs under the lock.
 	passed func(overField)
@@ -288,8 +317,12 @@ type recordFields struct {
 	// the next free place after it. A field is added under the lock and
 	// never removed, so the table is read with no lock. It has two places
 	// for each field, so a search ends at a free place soon.
-	table [2 * maxCountedRecordFields]atomic.Pointer[recordField]
+	table []atomic.Pointer[recordField]
 	full  atomic.Bool
+}
+
+func newRecordFields(limit, topLevelLimit, sample uint64, max, registers int, passed func(overField)) *recordFields {
+	return &recordFields{limit: limit, topLevelLimit: topLevelLimit, sample: sample, max: max, registers: registers, passed: passed, table: make([]atomic.Pointer[recordField], 2*max)}
 }
 
 func (f *recordFields) get(id uint64) *recordField {
@@ -314,23 +347,29 @@ func (f *recordFields) admit(k fieldKey, id uint64) *recordField {
 			return field
 		}
 	}
-	if f.n >= maxCountedRecordFields {
+	if f.n >= f.max {
 		return nil
 	}
 	limit := f.limit
 	if k.ctx == contextSpan || k.ctx == contextLog {
 		limit = f.topLevelLimit
 	}
+	// The field outlives the data of the push.
 	k.name = strings.Clone(k.name)
-	field := &recordField{key: k, id: id, limit: limit}
+	k.metric, k.suffix = strings.Clone(k.metricName()), ""
+	sample := f.sample
+	if sample == 0 {
+		sample = limit
+	}
+	field := &recordField{key: k, id: id, limit: limit, sample: sample}
 	if _, out := f.outInDatabase[id]; out {
 		field.out.Store(true)
 	} else {
-		field.count = make(valueCount, recordValueRegisters)
+		field.count = make(valueCount, f.registers)
 	}
 	f.table[i].Store(field)
 	f.n++
-	f.full.Store(f.n >= maxCountedRecordFields)
+	f.full.Store(f.n >= f.max)
 	return field
 }
 

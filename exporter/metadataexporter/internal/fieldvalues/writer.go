@@ -14,6 +14,7 @@ import (
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 	"go.opentelemetry.io/collector/component"
 	"go.opentelemetry.io/collector/pdata/plog"
+	"go.opentelemetry.io/collector/pdata/pmetric"
 	"go.opentelemetry.io/collector/pdata/ptrace"
 	"go.opentelemetry.io/collector/pipeline"
 	"go.opentelemetry.io/otel/attribute"
@@ -42,6 +43,16 @@ const (
 	// overLimitStartTimeout bounds the read at the start, so a slow server
 	// does not hold up the start of the collector.
 	overLimitStartTimeout = 5 * time.Second
+	// idSetBytes is the size of the set of the ids of a window of logs or
+	// of traces. It is the smallest that the set takes, and holds about 2.8
+	// million ids of idBytes each.
+	idSetBytes = 32 << 20
+	// idBytes is what an id takes of the set: its 8 bytes and 4 of the set.
+	idBytes = 12
+	// defaultMetricsIDSetBytes is that size for metrics, which have an id
+	// for each series. It is the size of one bucket of the set of series
+	// of the metrics exporter, and holds about 22 million ids.
+	defaultMetricsIDSetBytes = 256 << 20
 )
 
 type Settings struct {
@@ -78,11 +89,22 @@ type Writer struct {
 	// sets counts the new sets of each resource in the day, up to maxSets.
 	sets    atomic.Pointer[setCounts]
 	maxSets uint32
+	// maxIDs is the count of ids of a window of metrics above which a
+	// series, or a metric of a resource, that is new has no rows: four
+	// fifths of what the set holds, because the parts of the set do not
+	// fill at the same rate. The count has all ids of the window, also
+	// those of resources. It is 0 for the other signals, which have no such
+	// bound. idsIn counts the ids of each window.
+	maxIDs int
+	idsMu  sync.Mutex
+	idsIn  map[int64]int
 
 	// passed holds the fields that passed their limit by the count of this
-	// collector, until their rows are in field_days_over_limit.
+	// collector, until their rows are in field_days_over_limit. A push
+	// whose insert fails gives the row of a resource attribute of a metric
+	// again at its next try, so a field and a day are here one time.
 	passedMu sync.Mutex
-	passed   []overField
+	passed   map[overField]struct{}
 
 	keysNow  chan struct{}
 	stop     chan struct{}
@@ -109,13 +131,17 @@ type Writer struct {
 }
 
 func New(cfg Config, set Settings) (*Writer, error) {
-	return newWriter(set, &clickhouseWriter{conn: set.Conn, signal: set.Signal.String(), asyncTimeout: cfg.AsyncInsertBusyTimeout})
+	return newWriter(cfg, set, &clickhouseWriter{conn: set.Conn, signal: set.Signal.String(), asyncTimeout: cfg.AsyncInsertBusyTimeout})
 }
 
-func newWriter(set Settings, rows rowWriter) (*Writer, error) {
+func newWriter(cfg Config, set Settings, rows rowWriter) (*Writer, error) {
+	setBytes := idSetBytes
+	if set.Signal == pipeline.SignalMetrics {
+		setBytes = cfg.MetricsIDSetBytes
+	}
 	// Two buckets: the window, and the next window for the ids that are
-	// written ahead. The bucket size is the smallest that the set takes.
-	ids, err := timebucketedset.New(valuesWindow, timebucketedset.Config{MaxBuckets: 2, MaxBucketSize: 32 << 20, PreWriteWindow: valuesPreWriteWindow}, set.Telemetry,
+	// written ahead.
+	ids, err := timebucketedset.New(valuesWindow, timebucketedset.Config{MaxBuckets: 2, MaxBucketSize: setBytes, PreWriteWindow: valuesPreWriteWindow}, set.Telemetry,
 		attribute.String("exporter", set.ExporterID),
 		attribute.String("signal", set.Signal.String()))
 	if err != nil {
@@ -134,7 +160,12 @@ func newWriter(set Settings, rows rowWriter) (*Writer, error) {
 		stop:     make(chan struct{}),
 	}
 	w.fields = &resourceFields{limit: maxResourceFieldValues, passed: w.fieldPassed}
-	w.records = &recordFields{limit: maxRecordFieldValues, topLevelLimit: maxTopLevelFieldValues, passed: w.fieldPassed}
+	if set.Signal == pipeline.SignalMetrics {
+		w.maxIDs, w.idsIn = setBytes/idBytes*4/5, make(map[int64]int)
+		w.records = newRecordFields(maxMetricLabelSetValues, maxMetricLabelSetValues, maxMetricLabelValues, maxCountedMetricLabels, metricValueRegisters, w.fieldPassed)
+	} else {
+		w.records = newRecordFields(maxRecordFieldValues, maxTopLevelFieldValues, 0, maxCountedRecordFields, recordValueRegisters, w.fieldPassed)
+	}
 	return w, nil
 }
 
@@ -234,7 +265,10 @@ func (w *Writer) overLimitLoop(ctx context.Context) {
 
 func (w *Writer) fieldPassed(f overField) {
 	w.passedMu.Lock()
-	w.passed = append(w.passed, f)
+	if w.passed == nil {
+		w.passed = make(map[overField]struct{})
+	}
+	w.passed[f] = struct{}{}
 	w.passedMu.Unlock()
 }
 
@@ -242,7 +276,10 @@ func (w *Writer) fieldPassed(f overField) {
 // here. After a failed insert they wait for the next interval.
 func (w *Writer) writeOverLimit(ctx context.Context, timeout time.Duration) {
 	w.passedMu.Lock()
-	fields := w.passed
+	fields := make([]overField, 0, len(w.passed))
+	for f := range w.passed {
+		fields = append(fields, f)
+	}
 	w.passed = nil
 	w.passedMu.Unlock()
 	if len(fields) == 0 {
@@ -252,9 +289,9 @@ func (w *Writer) writeOverLimit(ctx context.Context, timeout time.Duration) {
 	defer cancel()
 	if err := w.rows.writeOverLimit(ctx, fields); err != nil {
 		w.warn("failed to insert the fields over their limit", zap.Int("fields", len(fields)), zap.Error(err))
-		w.passedMu.Lock()
-		w.passed = append(fields, w.passed...)
-		w.passedMu.Unlock()
+		for _, f := range fields {
+			w.fieldPassed(f)
+		}
 	}
 }
 
@@ -269,13 +306,19 @@ func (w *Writer) readOverLimit(ctx context.Context, timeout time.Duration) {
 		w.warn("failed to read the fields over their limit", zap.Error(err))
 		return
 	}
+	// A row of a resource attribute with a metric name is for a reader of
+	// the values of the attribute for that metric: see
+	// addResourceValuesOfMetric. It must not take the attribute out of the
+	// id of a resource. The row of the attribute with no metric name does
+	// that, on each collector.
 	var resource []string
 	records := fields[:0]
 	for _, k := range fields {
-		if k.ctx == contextResource {
-			resource = append(resource, k.name)
-		} else {
+		switch {
+		case k.ctx != contextResource:
 			records = append(records, k)
+		case k.metric == "":
+			resource = append(resource, k.name)
 		}
 	}
 	w.fields.markOver(resource)
@@ -315,6 +358,19 @@ func (w *Writer) WriteTraces(ctx context.Context, td ptrace.Traces) {
 	w.writeRows(ctx, p)
 }
 
+// WriteMetrics records the keys of the metrics and writes what is new in
+// the window, as WriteLogs does.
+func (w *Writer) WriteMetrics(ctx context.Context, md pmetric.Metrics) {
+	p := w.newPush(ctx)
+	defer p.release()
+	rms := md.ResourceMetrics()
+	for i := 0; i < rms.Len(); i++ {
+		p.addMetrics(rms.At(i))
+	}
+	w.see(p.keys)
+	w.writeRows(ctx, p)
+}
+
 func (w *Writer) newPush(ctx context.Context) *push {
 	t := w.now()
 	now, day := t.UnixMilli(), utcDay(t)
@@ -332,6 +388,17 @@ func (w *Writer) newPush(ctx context.Context) *push {
 	p.ids, p.sets = w.ids, sets
 	p.window, p.now, p.day = w.ids.BucketStart(now), now, day
 	p.values = now >= w.valuesRetryAt.Load()
+	if w.maxIDs > 0 {
+		w.idsMu.Lock()
+		for window := range w.idsIn {
+			if window < p.window {
+				delete(w.idsIn, window)
+			}
+		}
+		p.room = w.maxIDs - w.idsIn[p.window]
+		p.roomAhead = w.maxIDs - w.idsIn[p.window+valuesWindow.Milliseconds()]
+		w.idsMu.Unlock()
+	}
 	return p
 }
 
@@ -340,6 +407,10 @@ func (w *Writer) newPush(ctx context.Context) *push {
 // failed insert, a later push writes it again. Something new with no value
 // that can be stored has no rows, and counts as written.
 func (w *Writer) writeRows(ctx context.Context, p *push) {
+	if p.noRoom {
+		p.noRoom = false
+		w.warn("the set of the ids of the day has no room: a series, or a metric of a resource, that is new has no rows until the next day", zap.Int("ids", w.maxIDs))
+	}
 	if len(p.written) == 0 {
 		return
 	}
@@ -378,10 +449,22 @@ func (w *Writer) writeRows(ctx context.Context, p *push) {
 		w.valuesRetryAt.Store(w.now().UnixMilli() + keysFlushInterval.Milliseconds())
 		p.values = false
 	} else {
+		if w.maxIDs > 0 {
+			// Another push can have marked an id of this push in the
+			// meantime. It is one id of the set.
+			w.idsMu.Lock()
+			for written := range p.written {
+				binary.LittleEndian.PutUint64(id[:], written.id)
+				if !w.ids.Has(id[:], written.window) {
+					w.idsIn[written.window]++
+				}
+			}
+			w.idsMu.Unlock()
+		}
 		w.ids.Apply(func(yield func([]byte, int64) bool) {
-			for hash, window := range p.written {
-				binary.LittleEndian.PutUint64(id[:], hash)
-				if !yield(id[:], window) {
+			for written := range p.written {
+				binary.LittleEndian.PutUint64(id[:], written.id)
+				if !yield(id[:], written.window) {
 					return
 				}
 			}
