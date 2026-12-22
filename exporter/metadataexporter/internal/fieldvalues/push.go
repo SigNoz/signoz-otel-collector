@@ -199,11 +199,12 @@ func (p *push) plan(id uint64) (write, ahead bool) {
 	return write, ahead
 }
 
-// planValue is plan for the id of a set or of a pair outside a set. For
-// metrics such an id is left out when the set of ids has no room for it. A
-// set of ids that is full drops its oldest ids, and a series comes again
-// at each interval of its metric, so the rows of the dropped ids would be
-// written again at each push. The ids of resources have no such bound.
+// planValue is plan for the id of a set, of a pair outside a set or of a
+// metric of a resource. For metrics such an id is left out when the set of
+// ids has no room for it. A set of ids that is full drops its oldest ids,
+// and a series comes again at each interval of its metric, so the rows of
+// the dropped ids would be written again at each push. The ids of resources
+// have no such bound.
 func (p *push) planValue(id uint64) (write, ahead bool) {
 	write, ahead = p.plan(id)
 	if p.w.maxIDs > 0 && ((write && p.room <= 0) || (ahead && p.roomAhead <= 0)) {

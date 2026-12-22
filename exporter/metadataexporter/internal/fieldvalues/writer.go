@@ -43,15 +43,16 @@ const (
 	// overLimitStartTimeout bounds the read at the start, so a slow server
 	// does not hold up the start of the collector.
 	overLimitStartTimeout = 5 * time.Second
-	// idSetBytes is the size of the set of the ids of a window. It is the
-	// smallest that the set takes, and holds about 2.8 million ids of 12
-	// bytes each: the 8 bytes of an id and 4 of the set.
+	// idSetBytes is the size of the set of the ids of a window of logs or
+	// of traces. It is the smallest that the set takes, and holds about 2.8
+	// million ids of idBytes each.
 	idSetBytes = 32 << 20
-	// maxMetricIDs is the count of ids of a window above which a series
-	// that is new has no rows: four fifths of what the set holds, because
-	// the parts of the set do not fill at the same rate. The count has
-	// all ids of the window, also those of resources.
-	maxMetricIDs = idSetBytes / 12 * 4 / 5
+	// idBytes is what an id takes of the set: its 8 bytes and 4 of the set.
+	idBytes = 12
+	// defaultMetricsIDSetBytes is that size for metrics, which have an id
+	// for each series. It is the size of one bucket of the set of series
+	// of the metrics exporter, and holds about 22 million ids.
+	defaultMetricsIDSetBytes = 256 << 20
 )
 
 type Settings struct {
@@ -85,11 +86,19 @@ type Writer struct {
 	// the fields of the records and the hash of a set.
 	fields  *resourceFields
 	records *recordFields
+	// metricResources counts the values of each resource attribute of each
+	// metric, for the rows of addResourceValuesOfMetric. It has its own
+	// room, so that the attributes of resources take no count from a label.
+	metricResources *recordFields
 	// sets counts the new sets of each resource in the day, up to maxSets.
 	sets    atomic.Pointer[setCounts]
 	maxSets uint32
-	// maxIDs is maxMetricIDs for metrics, and 0 for the other signals,
-	// which have no such bound. idsIn counts the ids of each window.
+	// maxIDs is the count of ids of a window of metrics above which a
+	// series, or a metric of a resource, that is new has no rows: four
+	// fifths of what the set holds, because the parts of the set do not
+	// fill at the same rate. The count has all ids of the window, also
+	// those of resources. It is 0 for the other signals, which have no such
+	// bound. idsIn counts the ids of each window.
 	maxIDs int
 	idsMu  sync.Mutex
 	idsIn  map[int64]int
@@ -124,13 +133,17 @@ type Writer struct {
 }
 
 func New(cfg Config, set Settings) (*Writer, error) {
-	return newWriter(set, &clickhouseWriter{conn: set.Conn, signal: set.Signal.String(), asyncTimeout: cfg.AsyncInsertBusyTimeout})
+	return newWriter(cfg, set, &clickhouseWriter{conn: set.Conn, signal: set.Signal.String(), asyncTimeout: cfg.AsyncInsertBusyTimeout})
 }
 
-func newWriter(set Settings, rows rowWriter) (*Writer, error) {
+func newWriter(cfg Config, set Settings, rows rowWriter) (*Writer, error) {
+	setBytes := idSetBytes
+	if set.Signal == pipeline.SignalMetrics {
+		setBytes = cfg.MetricsIDSetBytes
+	}
 	// Two buckets: the window, and the next window for the ids that are
 	// written ahead.
-	ids, err := timebucketedset.New(valuesWindow, timebucketedset.Config{MaxBuckets: 2, MaxBucketSize: idSetBytes, PreWriteWindow: valuesPreWriteWindow}, set.Telemetry,
+	ids, err := timebucketedset.New(valuesWindow, timebucketedset.Config{MaxBuckets: 2, MaxBucketSize: setBytes, PreWriteWindow: valuesPreWriteWindow}, set.Telemetry,
 		attribute.String("exporter", set.ExporterID),
 		attribute.String("signal", set.Signal.String()))
 	if err != nil {
@@ -150,10 +163,11 @@ func newWriter(set Settings, rows rowWriter) (*Writer, error) {
 	}
 	w.fields = &resourceFields{limit: maxResourceFieldValues, passed: w.fieldPassed}
 	if set.Signal == pipeline.SignalMetrics {
-		w.maxIDs, w.idsIn = maxMetricIDs, make(map[int64]int)
-		w.records = newRecordFields(maxMetricLabelValues, maxMetricLabelValues, maxCountedMetricLabels, metricValueRegisters, w.fieldPassed)
+		w.maxIDs, w.idsIn = setBytes/idBytes*4/5, make(map[int64]int)
+		w.records = newRecordFields(maxMetricLabelSetValues, maxMetricLabelSetValues, maxMetricLabelValues, maxCountedMetricLabels, metricValueRegisters, w.fieldPassed)
+		w.metricResources = newRecordFields(maxMetricResourceValues, maxMetricResourceValues, 0, maxCountedMetricResourceFields, metricValueRegisters, w.fieldPassed)
 	} else {
-		w.records = newRecordFields(maxRecordFieldValues, maxTopLevelFieldValues, maxCountedRecordFields, recordValueRegisters, w.fieldPassed)
+		w.records = newRecordFields(maxRecordFieldValues, maxTopLevelFieldValues, 0, maxCountedRecordFields, recordValueRegisters, w.fieldPassed)
 	}
 	return w, nil
 }
@@ -289,17 +303,27 @@ func (w *Writer) readOverLimit(ctx context.Context, timeout time.Duration) {
 		w.warn("failed to read the fields over their limit", zap.Error(err))
 		return
 	}
+	// A row of a resource attribute with a metric name is of the values of
+	// the attribute for that metric. It does not take the attribute out of
+	// the id of a resource.
 	var resource []string
+	var metricResources []fieldKey
 	records := fields[:0]
 	for _, k := range fields {
-		if k.ctx == contextResource {
-			resource = append(resource, k.name)
-		} else {
+		switch {
+		case k.ctx != contextResource:
 			records = append(records, k)
+		case k.metric == "":
+			resource = append(resource, k.name)
+		default:
+			metricResources = append(metricResources, k)
 		}
 	}
 	w.fields.markOver(resource)
 	w.records.markOut(records)
+	if w.metricResources != nil {
+		w.metricResources.markOut(metricResources)
+	}
 }
 
 func utcDay(t time.Time) uint64 {
@@ -386,7 +410,7 @@ func (w *Writer) newPush(ctx context.Context) *push {
 func (w *Writer) writeRows(ctx context.Context, p *push) {
 	if p.noRoom {
 		p.noRoom = false
-		w.warn("the set of the ids of the day has no room for a series: the labels of a series that is new are not written until the next day", zap.Int("ids", w.maxIDs))
+		w.warn("the set of the ids of the day has no room: a series, or a metric of a resource, that is new has no rows until the next day", zap.Int("ids", w.maxIDs))
 	}
 	if len(p.written) == 0 {
 		return
@@ -426,6 +450,18 @@ func (w *Writer) writeRows(ctx context.Context, p *push) {
 		w.valuesRetryAt.Store(w.now().UnixMilli() + keysFlushInterval.Milliseconds())
 		p.values = false
 	} else {
+		if w.maxIDs > 0 {
+			// Another push can have marked an id of this push in the
+			// meantime. It is one id of the set.
+			w.idsMu.Lock()
+			for hash, window := range p.written {
+				binary.LittleEndian.PutUint64(id[:], hash)
+				if !w.ids.Has(id[:], window) {
+					w.idsIn[window]++
+				}
+			}
+			w.idsMu.Unlock()
+		}
 		w.ids.Apply(func(yield func([]byte, int64) bool) {
 			for hash, window := range p.written {
 				binary.LittleEndian.PutUint64(id[:], hash)
@@ -434,13 +470,6 @@ func (w *Writer) writeRows(ctx context.Context, p *push) {
 				}
 			}
 		})
-		if w.maxIDs > 0 {
-			w.idsMu.Lock()
-			for _, window := range p.written {
-				w.idsIn[window]++
-			}
-			w.idsMu.Unlock()
-		}
 	}
 	w.confirmMu.Unlock()
 	if err != nil {

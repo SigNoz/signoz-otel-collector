@@ -125,14 +125,15 @@ func (p *push) addOutside(resource, set uint64, pairs []pair, i int) {
 	}
 	switch {
 	case over:
-		if !pr.field.reserveSample(p.day) {
+		n := pr.field.reserveSample(p.day)
+		if n == 0 {
 			return
 		}
 		p.samples = append(p.samples, sample{id: id, field: pr.field})
-		// A full sample says that the field still has more new values in
-		// the day than its limit. The row of the day keeps the field out
-		// on a collector that starts.
-		if pr.field.sampleFull(p.day) {
+		// The field still has more new values in the day than its limit.
+		// The row of the day keeps the field out on a collector that
+		// starts.
+		if n == pr.field.limit+1 {
 			p.w.fieldPassed(overField{key: pr.field.key, day: p.day})
 		}
 	case write && !pr.in:

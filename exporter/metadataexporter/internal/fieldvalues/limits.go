@@ -210,15 +210,33 @@ const (
 	maxCountedRecordFields = 1 << 14
 	// recordValueRegisters gives an error of about 6.5% (1.04 / sqrt(256)).
 	recordValueRegisters = 1 << 8
-	// maxMetricLabelValues is that count for a label of one metric. A
-	// label of a metric often names what a resource attribute names, such
-	// as the pod or the host of a Prometheus exporter, so it has the limit
-	// of a resource attribute.
+	// maxMetricLabelSetValues is that count for a label of one metric. A
+	// label in the hash makes each of its values a set with a row for each
+	// label of the series. The limit is above the values of a label that a
+	// user groups by, such as a route or a status, and below those of a
+	// label with a value for each pod of a large cluster.
+	maxMetricLabelSetValues = 5000
+	// maxMetricResourceValues is the count of new values of one resource
+	// attribute, for one metric in a UTC day on one collector, above which
+	// the values are not written with the name of the metric. Under it one
+	// read gives all the values; a reader of an attribute with a value for
+	// each pod goes through the resources of the metric.
+	maxMetricResourceValues = maxMetricLabelSetValues
+	// maxMetricLabelValues is the count of new values of a day that are
+	// written for a label that is out of the hash. Such a label often names
+	// what a resource attribute names, such as the pod or the host of a
+	// Prometheus exporter, so it has the limit of a resource attribute.
 	maxMetricLabelValues = maxResourceFieldValues
 	// maxCountedMetricLabels bounds the memory of the counts of metrics. A
 	// label is counted for each metric, so the bound is above that of the
 	// fields of logs. With metricValueRegisters, 131,072 counts are 8 MiB.
 	maxCountedMetricLabels = 1 << 17
+	// maxCountedMetricResourceFields is that bound for the resource
+	// attributes of each metric. A metric has all attributes of its
+	// resources, and often more of them than labels, so the bound is two
+	// times that of the labels. With its name, a counted attribute of a
+	// metric takes about 280 bytes.
+	maxCountedMetricResourceFields = 1 << 18
 	// metricValueRegisters gives an error of about 13% (1.04 / sqrt(64)).
 	metricValueRegisters = 1 << 6
 	// maxSetsPerResource is the count of new sets of one resource, in a UTC
@@ -233,6 +251,9 @@ type recordField struct {
 	// id is that of the key of the field.
 	id    uint64
 	limit uint64
+	// sample is the count of new values of a day that are written after
+	// out, less one.
+	sample uint64
 	// out says that the field passed its limit of values, here or on
 	// another collector. From then until the collector restarts it is not
 	// in the hash of a set, and its values are a sample. If it came back on
@@ -243,29 +264,42 @@ type recordField struct {
 	// count of the sample values of the day, with those of the inserts that
 	// are not done yet.
 	samples atomic.Uint64
+	// overDay is the last UTC day with a row in field_days_over_limit from
+	// passOn.
+	overDay atomic.Uint64
 	// count is nil after out. The lock of recordFields guards it.
 	count valueCount
 }
 
-// sampleFull says whether the sample of the day has limit + 1 values: one
-// more than the limit, so that a reader can see that the field is over it.
-func (f *recordField) sampleFull(day uint64) bool {
-	s := f.samples.Load()
-	return s>>32 >= day && s&math.MaxUint32 > f.limit
+// passOn says whether the day needs its row in field_days_over_limit, for a
+// field that is out. It says so one time for a day.
+func (f *recordField) passOn(day uint64) bool {
+	last := f.overDay.Load()
+	return last < day && f.overDay.CompareAndSwap(last, day)
 }
 
-func (f *recordField) reserveSample(day uint64) bool {
+// sampleFull says whether the sample of the day has sample + 1 values. For
+// logs and traces that is one more than the limit of the field, so that a
+// reader can see that the field is over it.
+func (f *recordField) sampleFull(day uint64) bool {
+	s := f.samples.Load()
+	return s>>32 >= day && s&math.MaxUint32 > f.sample
+}
+
+// reserveSample takes a place in the sample of the day. It returns the count
+// of the sample with that place, and 0 when the sample is full.
+func (f *recordField) reserveSample(day uint64) uint64 {
 	for {
 		s := f.samples.Load()
 		next := s + 1
 		switch {
 		case s>>32 < day:
 			next = day<<32 | 1
-		case s&math.MaxUint32 > f.limit:
-			return false
+		case s&math.MaxUint32 > f.sample:
+			return 0
 		}
 		if f.samples.CompareAndSwap(s, next) {
-			return true
+			return next & math.MaxUint32
 		}
 	}
 }
@@ -284,6 +318,9 @@ func (f *recordField) releaseSample(day uint64) {
 // restart loses them.
 type recordFields struct {
 	limit, topLevelLimit uint64
+	// sample is recordField.sample of each field, or 0 for the limit of the
+	// field.
+	sample uint64
 	// max is the most fields with a count, and registers the length of
 	// each count.
 	max, registers int
@@ -306,8 +343,8 @@ type recordFields struct {
 	full  atomic.Bool
 }
 
-func newRecordFields(limit, topLevelLimit uint64, max, registers int, passed func(overField)) *recordFields {
-	return &recordFields{limit: limit, topLevelLimit: topLevelLimit, max: max, registers: registers, passed: passed, table: make([]atomic.Pointer[recordField], 2*max)}
+func newRecordFields(limit, topLevelLimit, sample uint64, max, registers int, passed func(overField)) *recordFields {
+	return &recordFields{limit: limit, topLevelLimit: topLevelLimit, sample: sample, max: max, registers: registers, passed: passed, table: make([]atomic.Pointer[recordField], 2*max)}
 }
 
 func (f *recordFields) get(id uint64) *recordField {
@@ -342,7 +379,11 @@ func (f *recordFields) admit(k fieldKey, id uint64) *recordField {
 	// The field outlives the data of the push.
 	k.name = strings.Clone(k.name)
 	k.metric, k.suffix = strings.Clone(k.metricName()), ""
-	field := &recordField{key: k, id: id, limit: limit}
+	sample := f.sample
+	if sample == 0 {
+		sample = limit
+	}
+	field := &recordField{key: k, id: id, limit: limit, sample: sample}
 	if _, out := f.outInDatabase[id]; out {
 		field.out.Store(true)
 	} else {
@@ -376,6 +417,7 @@ func (f *recordFields) count(day uint64, pairs []pair) (passed bool) {
 			passed = passed || pairs[i].in
 		case field.count.add(pairs[i].value) && field.count.estimate() > field.limit:
 			field.out.Store(true)
+			field.overDay.Store(day)
 			field.count = nil
 			passed = true
 			f.passed(overField{key: field.key, day: day})

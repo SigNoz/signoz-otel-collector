@@ -1,13 +1,14 @@
 package fieldvalues
 
 import (
+	"encoding/binary"
 	"math"
 	"slices"
-	"strconv"
 
 	"github.com/cespare/xxhash/v2"
 	"go.opentelemetry.io/collector/pdata/pcommon"
 	"go.opentelemetry.io/collector/pdata/pmetric"
+	"go.uber.org/zap"
 
 	"github.com/SigNoz/signoz-otel-collector/pkg/metricreductionrule"
 )
@@ -20,6 +21,18 @@ const (
 	// linkSeed keeps the id of such a row apart from the other ids of its
 	// resource.
 	linkSeed = 0xc2b2ae3d27d4eb4f
+	// metricValueSeed keeps the id of a value of a resource attribute of a
+	// metric apart from the other ids.
+	metricValueSeed = 0x27d4eb2f165667c5
+	// bucketLabel and quantileLabel are the labels that the metrics
+	// exporter adds to the series of the buckets of a histogram and of the
+	// quantiles of a summary. A value of them is a bound or a quantile and
+	// not a thing that a user looks for, and its rows would need a walk of
+	// the bounds of each point with a new series. So they are not labels
+	// here, also when a data point has an attribute with such a name: no
+	// key, no value.
+	bucketLabel   = "le"
+	quantileLabel = "quantile"
 	// numberSeed keeps the hash of a number apart from that of a string.
 	numberSeed = 0x165667b19e3779f9
 )
@@ -47,11 +60,6 @@ var seriesSuffixes = [seriesKinds]string{
 	seriesQuantile: metricreductionrule.QuantilesSuffix,
 }
 
-// seriesLabels has the label that the metrics exporter adds to each series
-// of a kind. Its values are those of the bounds or of the quantiles of the
-// point.
-var seriesLabels = [seriesKinds]string{seriesBucket: "le", seriesQuantile: "quantile"}
-
 // label is one label of the data point that the walk is at: an attribute
 // of its scope or of the point. The metrics exporter stores each label as a
 // string.
@@ -75,6 +83,8 @@ type label struct {
 type metricWalk struct {
 	name     string
 	resource uint64
+	// attrs is the attributes of the resource.
+	attrs pcommon.Map
 	// resourceKeys is a hash of the names of the attributes of the
 	// resource.
 	resourceKeys uint64
@@ -91,6 +101,8 @@ type metricWalk struct {
 //   - a row for each metric of the resource, with the name of the metric
 //     as the value of metricNameField. A read finds the resources of a
 //     metric with it, also for a metric that has no labels;
+//   - with that row, the values of the resource attributes that the metric
+//     has no row of yet: see addResourceValuesOfMetric;
 //   - the rows of each series. A series is a record: its fields are its
 //     labels, which have the name of the metric in their key.
 //
@@ -99,12 +111,20 @@ type metricWalk struct {
 // them under names that a reader does not list.
 //
 // The points that the metrics exporter does not store have no rows: a
-// point with a value, a sum, a minimum or a maximum that is not a number.
+// point with a value, a sum, a minimum, a maximum or a quantile that is not
+// a number, and an exponential histogram that is not delta. That exporter
+// stores an exponential histogram only when its own setting allows it; this
+// writer does not have the setting, and writes the rows of each delta one.
 func (p *push) addMetrics(rm pmetric.ResourceMetrics) {
 	attrs := rm.Resource().Attributes()
 	p.resourceNames, p.resourceNameHashes = p.resourceNames[:0], p.resourceNameHashes[:0]
 	var resourceKeys uint64
 	attrs.Range(func(name string, _ pcommon.Value) bool {
+		// The metrics exporter stores the name of the metric under this
+		// name, so a filter does not read an attribute with it.
+		if name == metricNameField {
+			return true
+		}
 		h := xxhash.Sum64String(name)
 		p.resourceNames = append(p.resourceNames, name)
 		p.resourceNameHashes = append(p.resourceNameHashes, h)
@@ -124,7 +144,7 @@ func (p *push) addMetrics(rm pmetric.ResourceMetrics) {
 			if metric.Name() == "" {
 				continue
 			}
-			m := metricWalk{name: metric.Name(), resource: resource, resourceKeys: resourceKeys}
+			m := metricWalk{name: metric.Name(), resource: resource, attrs: attrs, resourceKeys: resourceKeys}
 			switch metric.Type() {
 			case pmetric.MetricTypeGauge:
 				dps := metric.Gauge().DataPoints()
@@ -146,16 +166,13 @@ func (p *push) addMetrics(rm pmetric.ResourceMetrics) {
 					p.labels = p.labels[:scope]
 					p.addLabels(contextAttribute, dp.Attributes(), scope)
 					p.addParts(&m, dp.HasSum(), dp.HasMin(), dp.HasMax())
-					if set, isNew := p.addSeries(&m, seriesBucket); isNew {
-						bounds := dp.ExplicitBounds()
-						for b := 0; b < bounds.Len(); b++ {
-							p.addSeriesLabel(&m, seriesBucket, set, strconv.FormatFloat(bounds.At(b), 'f', -1, 64))
-						}
-						p.addSeriesLabel(&m, seriesBucket, set, "+Inf")
-					}
+					p.addSeries(&m, seriesBucket)
 					p.flushIfFull()
 				}
 			case pmetric.MetricTypeExponentialHistogram:
+				if metric.ExponentialHistogram().AggregationTemporality() != pmetric.AggregationTemporalityDelta {
+					continue
+				}
 				dps := metric.ExponentialHistogram().DataPoints()
 				for l := 0; l < dps.Len(); l++ {
 					dp := dps.At(l)
@@ -171,25 +188,19 @@ func (p *push) addMetrics(rm pmetric.ResourceMetrics) {
 				dps := metric.Summary().DataPoints()
 				for l := 0; l < dps.Len(); l++ {
 					dp := dps.At(l)
-					if math.IsNaN(dp.Sum()) {
+					quantiles := dp.QuantileValues()
+					stored := !math.IsNaN(dp.Sum())
+					for q := 0; q < quantiles.Len() && stored; q++ {
+						stored = !math.IsNaN(quantiles.At(q).Value())
+					}
+					if !stored {
 						continue
 					}
 					p.labels = p.labels[:scope]
 					p.addLabels(contextAttribute, dp.Attributes(), scope)
 					p.addParts(&m, true, false, false)
-					quantiles := dp.QuantileValues()
-					stored := false
-					for q := 0; q < quantiles.Len() && !stored; q++ {
-						stored = !math.IsNaN(quantiles.At(q).Value())
-					}
-					if stored {
-						if set, isNew := p.addSeries(&m, seriesQuantile); isNew {
-							for q := 0; q < quantiles.Len(); q++ {
-								if !math.IsNaN(quantiles.At(q).Value()) {
-									p.addSeriesLabel(&m, seriesQuantile, set, strconv.FormatFloat(quantiles.At(q).Quantile(), 'f', -1, 64))
-								}
-							}
-						}
+					if quantiles.Len() > 0 {
+						p.addSeries(&m, seriesQuantile)
 					}
 					p.flushIfFull()
 				}
@@ -233,7 +244,7 @@ func (p *push) addParts(m *metricWalk, hasSum, hasMin, hasMax bool) {
 func (p *push) addLabels(ctx fieldContext, attrs pcommon.Map, scope int) {
 	attrs.Range(func(name string, v pcommon.Value) bool {
 		h := xxhash.Sum64String(name)
-		if slices.Contains(p.resourceNameHashes, h) || name == metricNameField {
+		if slices.Contains(p.resourceNameHashes, h) || name == metricNameField || name == bucketLabel || name == quantileLabel {
 			return true
 		}
 		for i := range p.labels[:scope] {
@@ -264,10 +275,8 @@ func (p *push) addLabels(ctx fieldContext, attrs pcommon.Map, scope int) {
 }
 
 // addSeries adds one series of the data point that the walk is at: the
-// labels of the point, with the name of the series as their metric. It
-// returns the set of the series, and whether the set is new in the window
-// or is written ahead.
-func (p *push) addSeries(m *metricWalk, kind int) (set uint64, isNew bool) {
+// labels of the point, with the name of the series as their metric.
+func (p *push) addSeries(m *metricWalk, kind int) {
 	suffix := seriesSuffixes[kind]
 	metric := m.hashes[kind]
 	if metric == 0 {
@@ -299,45 +308,110 @@ func (p *push) addSeries(m *metricWalk, kind int) (set uint64, isNew bool) {
 		for i := range p.pairs {
 			p.seeKeyID(p.pairs[i].id, p.pairs[i].key)
 		}
-		if name := seriesLabels[kind]; name != "" {
-			p.seeKey(fieldKey{ctx: contextAttribute, dataType: typeString, name: name, metric: m.name, suffix: suffix})
-		}
 	}
-	if !p.values {
-		return 0, false
+	// A series with no labels has no rows of its own, so it needs no set
+	// and no id.
+	if !p.values || len(p.pairs) == 0 {
+		return
 	}
-	before := len(p.written)
 	// The limit of sets is for each metric of a resource. One resource can
 	// have all the series of a metric, as a Prometheus exporter does.
-	set = p.addRecord(m.resource, m.resource^metric, p.pairs, nil)
-	return set, len(p.written) > before
-}
-
-// addSeriesLabel writes a value of the label that the metrics exporter adds
-// to the series of a kind: a bound of a histogram, or a quantile of a
-// summary. It is not in the hash of the set: the series of a point differ
-// only in it. The caller adds the values only with a set that is new, so a
-// bound that a later point of the series has first waits for the next day.
-func (p *push) addSeriesLabel(m *metricWalk, kind int, set uint64, value string) {
-	k := fieldKey{ctx: contextAttribute, dataType: typeString, name: seriesLabels[kind], metric: m.name, suffix: seriesSuffixes[kind]}
-	one := [1]pair{{key: k, id: keyID(labelHash(k.ctx, k.dataType, xxhash.Sum64String(k.name)), m.hashes[kind]), str: value}}
-	p.setValue(&one[0], xxhash.Sum64String(value))
-	p.addOutside(m.resource, set, one[:], 0)
+	p.addRecord(m.resource, m.resource^metric, p.pairs, nil)
 }
 
 // addMetricOfResource writes the row that says that the resource has the
-// metric, one time in a window.
+// metric, one time in a window. When the set of ids has no room, a resource
+// that is new for the metric has no such row.
 func (p *push) addMetricOfResource(m *metricWalk, suffix string, metric uint64) {
 	if !p.values || len(m.name)+len(suffix) > maxValueBytes {
 		return
 	}
 	id := mix64(mix64(m.resource^linkSeed) ^ metric)
-	if write, ahead := p.plan(id); write || ahead {
-		p.rows = append(p.rows, row{
-			key:          fieldKey{ctx: contextResource, dataType: typeString, name: metricNameField},
-			str:          m.name + suffix,
-			resourceHash: m.resource,
-			seen:         p.mark(id, ahead),
-		})
+	write, ahead := p.planValue(id)
+	if !write && !ahead {
+		return
 	}
+	p.rows = append(p.rows, row{
+		key:          fieldKey{ctx: contextResource, dataType: typeString, name: metricNameField},
+		str:          m.name + suffix,
+		resourceHash: m.resource,
+		seen:         p.mark(id, ahead),
+	})
+	p.addResourceValuesOfMetric(m, suffix, metric, ahead)
+}
+
+// addResourceValuesOfMetric collects the values of the attributes of the
+// resource that the metric has no row of in the window. A row has the name
+// of the metric, the context of the resource, and the id of this resource:
+// the first one that had the value for the metric. So a read of the values
+// of a resource attribute for one metric is the read of a label. A read
+// with a filter on a resource must use the rows of the resources, which
+// have no metric name: these rows are not in the hash.
+//
+// The rows are looked up only here, at the moment at which the resource is
+// written for the metric, and for the same window. With a moment of their
+// own, a value that only this resource has would wait for a moment that no
+// later push asks about.
+//
+// An attribute has its values counted for each metric. Past the limit it
+// has no more such rows until the collector restarts, and a row in
+// field_days_over_limit for each day on which a resource is written for the
+// metric: a reader then finds its values through the rows of
+// metricNameField.
+func (p *push) addResourceValuesOfMetric(m *metricWalk, suffix string, metric uint64, ahead bool) {
+	fields := p.w.metricResources
+	window, day := p.window, p.day
+	if ahead {
+		window += valuesWindow.Milliseconds()
+		day++
+	}
+	var key [8]byte
+	m.attrs.Range(func(name string, v pcommon.Value) bool {
+		if name == metricNameField {
+			return true
+		}
+		str := v.Str()
+		if v.Type() != pcommon.ValueTypeStr {
+			str = v.AsString()
+		}
+		if str == "" || len(str) > maxValueBytes {
+			return true
+		}
+		k := fieldKey{ctx: contextResource, dataType: typeString, name: name, metric: m.name, suffix: suffix}
+		fieldID := keyID(labelHash(k.ctx, k.dataType, xxhash.Sum64String(name)), metric)
+		field := fields.get(fieldID)
+		if field == nil && !fields.full.Load() {
+			field = fields.admit(k, fieldID)
+		}
+		if field == nil {
+			p.w.warn("the count of the resource attributes of metrics is at its limit: an attribute that is new for a metric has no values with the name of the metric", zap.Int("fields", fields.max))
+			return true
+		}
+		if field.out.Load() {
+			if field.passOn(day) {
+				p.w.fieldPassed(overField{key: field.key, day: day})
+			}
+			return true
+		}
+		value := xxhash.Sum64String(str)
+		id := mix64(mix64(fieldID^mix64(value)) ^ metricValueSeed)
+		if _, ok := p.written[id]; ok {
+			return true
+		}
+		binary.LittleEndian.PutUint64(key[:], id)
+		if p.ids.Has(key[:], window) {
+			return true
+		}
+		if (ahead && p.roomAhead <= 0) || (!ahead && p.room <= 0) {
+			p.noRoom = true
+			return true
+		}
+		// As for a set, the values are counted only for the window of the
+		// day.
+		if !ahead {
+			fields.count(p.day, []pair{{field: field, value: value}})
+		}
+		p.rows = append(p.rows, row{key: k, str: str, resourceHash: m.resource, seen: p.mark(id, ahead)})
+		return true
+	})
 }
