@@ -453,18 +453,18 @@ func (w *Writer) writeRows(ctx context.Context, p *push) {
 			// Another push can have marked an id of this push in the
 			// meantime. It is one id of the set.
 			w.idsMu.Lock()
-			for hash, window := range p.written {
-				binary.LittleEndian.PutUint64(id[:], hash)
-				if !w.ids.Has(id[:], window) {
-					w.idsIn[window]++
+			for written := range p.written {
+				binary.LittleEndian.PutUint64(id[:], written.id)
+				if !w.ids.Has(id[:], written.window) {
+					w.idsIn[written.window]++
 				}
 			}
 			w.idsMu.Unlock()
 		}
 		w.ids.Apply(func(yield func([]byte, int64) bool) {
-			for hash, window := range p.written {
-				binary.LittleEndian.PutUint64(id[:], hash)
-				if !yield(id[:], window) {
+			for written := range p.written {
+				binary.LittleEndian.PutUint64(id[:], written.id)
+				if !yield(id[:], written.window) {
 					return
 				}
 			}

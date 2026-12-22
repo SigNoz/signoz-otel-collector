@@ -584,8 +584,11 @@ SETTINGS distributed_product_mode = 'local'
   attribute with that name:** on a gauge, a sum, and the `.count`, `.sum`,
   `.min` and `.max` series of a histogram. The exporter sets `le` itself on
   each series of `.bucket` and `quantile` on each series of `.quantile`, in
-  place of such an attribute. There the label is not in the hash of a set,
-  which would be a set for each bound.
+  place of such an attribute of the point. There the label is not in the
+  hash of a set, which would be a set for each bound. An attribute of the
+  scope or of the resource with that name takes the place of the label of
+  the exporter, as it does for each attribute of a point, and the rows have
+  its value.
 - **`quantile` of a `.quantile` series has its key and its values, one row
   for a metric and a quantile.** The row has no set, `in_hash` is false, and
   it has the `resource_hash` of the first resource that had the quantile.
@@ -631,8 +634,9 @@ SETTINGS distributed_product_mode = 'local'
   with the attribute has the metric. It makes the check at each push, and
   not only for a resource that is new for the metric: without the
   attribute, a resource can have the id of one that the metric has already.
-  In the last hour of a day it also writes the row of the next day, so
-  that day has the row before its first push.
+  When it writes a resource ahead for the metric, in the last hour of a
+  day, it also writes the row of the next day, so that day has the row
+  before its first push.
   `service.name` has no limit. The rows need no
   count for a metric: an attribute that the collector does not count stays
   in the id, so each of its values has its row.

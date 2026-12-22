@@ -49,9 +49,8 @@ func setOf(pairs []pair) (id uint64, outside bool) {
 //     overflow set of the resource.
 //
 // counted picks the count of new sets: the resource for logs and traces,
-// and the resource with the metric for a series. It returns the set of the
-// rows of the record.
-func (p *push) addRecord(resource, counted uint64, fields, events []pair) uint64 {
+// and the resource with the metric for a series.
+func (p *push) addRecord(resource, counted uint64, fields, events []pair) {
 	var set, id uint64
 	var outside, write, ahead, overflowed bool
 	var overflow *uint64
@@ -103,7 +102,6 @@ func (p *push) addRecord(resource, counted uint64, fields, events []pair) uint64
 	for i := range events {
 		p.addOutside(resource, set, events, i)
 	}
-	return set
 }
 
 // addOutside collects the row of a pair that is not in the hash of the set,

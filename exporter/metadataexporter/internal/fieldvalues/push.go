@@ -42,6 +42,12 @@ type sample struct {
 	field *recordField
 }
 
+// idOfWindow is an id and the start of the window of its rows.
+type idOfWindow struct {
+	id     uint64
+	window int64
+}
+
 // push holds the work of one push: the walk over its records, and the rows
 // of what is new in the window.
 type push struct {
@@ -73,7 +79,7 @@ type push struct {
 	// written holds the ids that are new in this push, with the start of
 	// the window of their rows. They are marked in the set only after the
 	// insert passed.
-	written map[uint64]int64
+	written map[idOfWindow]struct{}
 	// known holds ids with rows in the window, so that ids is asked for
 	// most of them one time in a push.
 	known [1 << 12]uint64
@@ -98,11 +104,14 @@ type push struct {
 	resourceNameHashes []uint64
 	// outOfID has the places in resourceNames of the attributes that are
 	// out of the id of the resource.
-	outOfID    []int
-	seriesKeys [1 << 12]uint64
+	outOfID []int
+	// quantileOfResource says that the resource has an attribute with the
+	// name of the label of the quantiles of a summary.
+	quantileOfResource bool
+	seriesKeys         [1 << 12]uint64
 }
 
-var pushPool = sync.Pool{New: func() any { return &push{written: make(map[uint64]int64)} }}
+var pushPool = sync.Pool{New: func() any { return &push{written: make(map[idOfWindow]struct{})} }}
 
 // release gives the push back to the pool. Its lists have strings of the
 // data of the push, so they are cleared.
@@ -190,7 +199,10 @@ func (p *push) plan(id uint64) (write, ahead bool) {
 	if *slot == id && id != 0 {
 		return false, false
 	}
-	if _, ok := p.written[id]; ok {
+	if _, ok := p.written[idOfWindow{id: id, window: p.window}]; ok {
+		return false, false
+	}
+	if _, ok := p.written[idOfWindow{id: id, window: p.window + valuesWindow.Milliseconds()}]; ok {
 		return false, false
 	}
 	var key [8]byte
@@ -229,7 +241,7 @@ func (p *push) mark(id uint64, ahead bool) int64 {
 	} else {
 		p.room--
 	}
-	p.written[id] = window
+	p.written[idOfWindow{id: id, window: window}] = struct{}{}
 	return seen
 }
 
@@ -240,12 +252,15 @@ func (p *push) mark(id uint64, ahead bool) int64 {
 // of its own, a value that only this resource has would wait for a moment
 // that no later push asks about.
 func (p *push) newValueOfMetric(id uint64, ahead bool) bool {
-	if _, ok := p.written[id]; ok {
-		return false
-	}
 	window := p.window
 	if ahead {
 		window += valuesWindow.Milliseconds()
+	}
+	// One push can need the id for this window and for the next one: a
+	// resource that is new has the value now, and a known one is written
+	// ahead.
+	if _, ok := p.written[idOfWindow{id: id, window: window}]; ok {
+		return false
 	}
 	var key [8]byte
 	binary.LittleEndian.PutUint64(key[:], id)

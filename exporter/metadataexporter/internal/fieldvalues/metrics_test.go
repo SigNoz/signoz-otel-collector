@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/collector/component/componenttest"
+	"go.opentelemetry.io/collector/pdata/pcommon"
 	"go.opentelemetry.io/collector/pdata/pmetric"
 	"go.opentelemetry.io/collector/pipeline"
 	"go.uber.org/zap"
@@ -367,6 +368,87 @@ func TestRowOfTheDayOfAResourceAttributeOfAMetricWaitsOneTimeAfterFailedInserts(
 	assert.Equal(t, []overField{{key: fieldKey{ctx: contextResource, dataType: typeString, name: "k8s.pod.uid", metric: "jobs.active"}, day: utcDay(now)}}, w.overLimitOf(e))
 }
 
+// The metrics exporter sets le on a bucket series and quantile on a
+// quantile series, in place of an attribute of the point with that name. An
+// attribute of the scope or of the resource takes the place of that label.
+func TestLabelThatTheMetricsExporterSetsIsTheStoredOne(t *testing.T) {
+	testCases := []struct {
+		name string
+		// part has the attribute with the name of the label.
+		part string
+	}{
+		{name: "AttributeOfThePoint", part: "point"},
+		{name: "AttributeOfTheScope", part: "scope"},
+		{name: "AttributeOfTheResource", part: "resource"},
+		{name: "NoAttribute"},
+	}
+	for _, testCase := range testCases {
+		for _, label := range []string{"le", "quantile"} {
+			t.Run(testCase.name+"_"+label, func(t *testing.T) {
+				attrs := func(part string) map[string]any {
+					if part == testCase.part {
+						return map[string]any{label: "of the " + part, "route": "/cart"}
+					}
+					return map[string]any{}
+				}
+				md := pmetric.NewMetrics()
+				rm := md.ResourceMetrics().AppendEmpty()
+				require.NoError(t, rm.Resource().Attributes().FromRaw(attrs("resource")))
+				sm := rm.ScopeMetrics().AppendEmpty()
+				require.NoError(t, sm.Scope().Attributes().FromRaw(attrs("scope")))
+				m := sm.Metrics().AppendEmpty()
+				m.SetName("m")
+				var point pcommon.Map
+				series, value := "m.bucket", "0.5"
+				if label == "le" {
+					dp := m.SetEmptyHistogram().DataPoints().AppendEmpty()
+					dp.ExplicitBounds().FromRaw([]float64{0.5})
+					point = dp.Attributes()
+				} else {
+					dp := m.SetEmptySummary().DataPoints().AppendEmpty()
+					dp.QuantileValues().AppendEmpty().SetQuantile(0.5)
+					point = dp.Attributes()
+					series = "m.quantile"
+				}
+				require.NoError(t, point.FromRaw(attrs("point")))
+
+				// The labels of the series, as the metrics exporter makes
+				// them.
+				resource := seriesfingerprint.NewFingerprint(seriesfingerprint.ResourceFingerprintType, seriesfingerprint.InitialOffset, rm.Resource().Attributes(), map[string]string{})
+				scope := seriesfingerprint.NewFingerprint(seriesfingerprint.ScopeFingerprintType, resource.Hash(), sm.Scope().Attributes(), map[string]string{})
+				fingerprint := seriesfingerprint.NewFingerprint(seriesfingerprint.PointFingerprintType, scope.Hash(), point, map[string]string{label: value})
+				var stored map[string]string
+				require.NoError(t, json.Unmarshal([]byte(seriesfingerprint.NewLabelsAsJSONString(series, fingerprint.AttributesAsMap(), scope.AttributesAsMap(), resource.AttributesAsMap())), &stored))
+
+				e, w := newTestWriter(t, Settings{Signal: pipeline.SignalMetrics})
+				e.WriteMetrics(context.Background(), md)
+				var got []string
+				for _, r := range w.rows {
+					if r.key.name == label && (r.key.metricName() == series || r.key.metricName() == "") {
+						got = append(got, r.str)
+					}
+				}
+				keys := 0
+				for _, k := range w.takeMetricKeys(e) {
+					if fields := strings.Fields(k); fields[0] == series && fields[2] == label {
+						keys++
+					}
+				}
+				if label == "le" && stored[label] == value {
+					assert.Empty(t, got, "the bound of a bucket has no row")
+					assert.Zero(t, keys)
+					return
+				}
+				for _, v := range got {
+					assert.Equal(t, stored[label], v)
+				}
+				assert.NotEmpty(t, got)
+				assert.Equal(t, 1, keys, "the key has one context")
+			})
+		}
+	}
+}
+
 func TestLabelOverItsLimitLeavesTheSetsOfItsMetricOnly(t *testing.T) {
 	e, w := newTestWriter(t, Settings{Signal: pipeline.SignalMetrics})
 	e.records.limit = 2
@@ -587,6 +669,28 @@ func TestResourceAttributeOverItsLimitHasTheRowOfEachDayForAMetric(t *testing.T)
 	rows, over = push("p5")
 	assert.Equal(t, []string{"service.name=checkout"}, rows)
 	assert.Equal(t, []overField{{key: podOfMetric, day: utcDay(noon) + 2}}, over, "a day with no push in the last hour of the day before has the row with its first push")
+}
+
+// One push can need an id for the day and for the next day: the row of the
+// day is new, and the resource is written ahead for the metric.
+func TestRowOfTheDayAndOfTheNextDayAreOfOnePush(t *testing.T) {
+	e, w := newTestWriter(t, Settings{Signal: pipeline.SignalMetrics})
+	noon := time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)
+	now := noon
+	e.now = func() time.Time { return now }
+	// Without the uid, each pod of the service has the id of this resource.
+	e.WriteMetrics(context.Background(), gaugeOf(t, map[string]any{"service.name": "checkout"}, "jobs.active", map[string]any{}))
+	w.inDatabase = []fieldKey{{ctx: contextResource, dataType: typeString, name: "k8s.pod.uid"}}
+	e.readOverLimit(context.Background(), keysFlushTimeout)
+	uidOfMetric := fieldKey{ctx: contextResource, dataType: typeString, name: "k8s.pod.uid", metric: "jobs.active"}
+	md := gaugeOf(t, map[string]any{"service.name": "checkout", "k8s.pod.uid": "u1"}, "jobs.active", map[string]any{})
+
+	now = noon.Add(12*time.Hour - time.Millisecond)
+	e.WriteMetrics(context.Background(), md)
+	assert.ElementsMatch(t, []overField{{key: uidOfMetric, day: utcDay(noon)}, {key: uidOfMetric, day: utcDay(noon) + 1}}, w.overLimitOf(e))
+
+	e.WriteMetrics(context.Background(), md)
+	assert.Empty(t, w.overLimitOf(e), "the two ids are in the set of ids")
 }
 
 // Without an attribute that is out of the id, a resource can have the id of
