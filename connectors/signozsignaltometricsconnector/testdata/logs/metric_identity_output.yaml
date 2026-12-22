@@ -1,0 +1,43 @@
+resourceMetrics:
+  - resource: {}
+    scopeMetrics:
+      - metrics:
+          - description: Logrecords as histogram with log.duration from attributes
+            histogram:
+              aggregationTemporality: 1
+              dataPoints:
+                - attributes:
+                    - key: signoz.collector.id
+                      value:
+                        stringValue: 627cc493-f310-47de-96bd-71410b7dec09
+                  bucketCounts:
+                    - "0"
+                    - "2"
+                    - "1"
+                    - "0"
+                    - "1"
+                    - "0"
+                  count: "4"
+                  explicitBounds:
+                    - 1
+                    - 10
+                    - 50
+                    - 100
+                    - 200
+                  sum: 128
+                  timeUnixNano: "1000000"
+            name: signoz.derived.metric.log.duration
+          - description: Logrecords as sum with log.duration from attributes
+            name: signoz.derived.metric.log.duration
+            sum:
+              aggregationTemporality: 1
+              isMonotonic: true
+              dataPoints:
+                - asDouble: 128
+                  attributes:
+                    - key: signoz.collector.id
+                      value:
+                        stringValue: 627cc493-f310-47de-96bd-71410b7dec09
+                  timeUnixNano: "1000000"
+        scope:
+          name: github.com/SigNoz/signoz-otel-collector/connectors/signozsignaltometricsconnector

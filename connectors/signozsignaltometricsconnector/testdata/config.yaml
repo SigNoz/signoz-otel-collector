@@ -1,0 +1,177 @@
+signoz_signal_to_metrics/duplicate_attributes:
+  spans:
+    - name: signoz.derived.span.sum
+      attributes:
+        - key: key.1
+        - key: key.1
+        - key: key.2
+      sum:
+        value: "1"
+  logs:
+    - name: signoz.derived.log.sum
+      attributes:
+        - key: key.1
+        - key: key.1
+        - key: key.2
+      sum:
+        value: "1"
+signoz_signal_to_metrics/empty:
+  spans: []
+  logs: []
+signoz_signal_to_metrics/invalid_condition:
+  spans:
+    - name: signoz.derived.span.sum
+      attributes:
+        - key: key.1
+      condition: bad_condition
+      sum:
+        value: "1"
+  logs:
+    - name: signoz.derived.log.sum
+      attributes:
+        - key: key.1
+      condition: bad_condition
+      sum:
+        value: "1"
+signoz_signal_to_metrics/invalid_histogram:
+  spans:
+    - name: signoz.derived.span.histogram
+      attributes:
+        - key: key.1
+      histogram: {}
+  logs:
+    - name: signoz.derived.log.histogram
+      attributes:
+        - key: key.1
+      histogram: {}
+signoz_signal_to_metrics/invalid_sum:
+  spans:
+    - name: signoz.derived.span.sum
+      attributes:
+        - key: key.1
+      sum: {}
+  logs:
+    - name: signoz.derived.log.sum
+      attributes:
+        - key: key.1
+      sum: {}
+signoz_signal_to_metrics/invalid_value_program:
+  spans:
+    - name: signoz.derived.span.sum
+      attributes:
+        - key: key.1
+      sum:
+        value: bad_statement(1)
+  logs:
+    - name: signoz.derived.log.sum
+      attributes:
+        - key: key.1
+      sum:
+        value: bad_statement(1)
+signoz_signal_to_metrics/multiple_metric:
+  spans:
+    - name: signoz.derived.span.sum
+      attributes:
+        - key: key.1
+      sum:
+        value: "1"
+      histogram:
+        value: "1"
+  logs:
+    - name: signoz.derived.log.sum
+      attributes:
+        - key: key.1
+      sum:
+        value: "1"
+      histogram:
+        value: "1"
+signoz_signal_to_metrics/no_key_attributes:
+  spans:
+    - name: signoz.derived.span.sum
+      attributes:
+        - optional: true
+      sum:
+        value: "1"
+  logs:
+    - name: signoz.derived.log.sum
+      attributes:
+        - optional: true
+      sum:
+        value: "1"
+signoz_signal_to_metrics/non_finite_buckets:
+  spans:
+    - name: signoz.derived.span.histogram
+      histogram:
+        buckets: [10, .nan]
+        value: duration_nano
+  logs:
+    - name: signoz.derived.log.histogram
+      histogram:
+        buckets: [1, 5, .inf]
+        value: severity_number
+signoz_signal_to_metrics/non_increasing_buckets:
+  spans:
+    - name: signoz.derived.span.histogram
+      histogram:
+        buckets: [10, 100, 50]
+        value: duration_nano
+  logs:
+    - name: signoz.derived.log.histogram
+      histogram:
+        buckets: [1, 5, 5]
+        value: severity_number
+signoz_signal_to_metrics/other_signal_fields:
+  spans:
+    - name: signoz.derived.span.sum
+      condition: body contains 'payment failed'
+      sum:
+        value: "1"
+  logs:
+    - name: signoz.derived.log.sum
+      sum:
+        value: duration_nano
+signoz_signal_to_metrics/valid_full:
+  spans:
+    - name: signoz.derived.span.histogram
+      description: Histogram
+      unit: us
+      include_resource_attributes:
+        - key: key.1
+      attributes:
+        - key: key.2
+        - key: key.3
+          optional: true
+      condition: (resource['service.name'] == 'checkout' and kind_string == 'Server' and http_method in ['GET', 'POST']) or attributes['some.optional.1'] != nil
+      histogram:
+        buckets: [1.1, 11.1, 111.1]
+        value: duration_nano / 1000
+    - name: signoz.derived.span.count
+      description: Count
+      sum:
+        value: "1"
+  logs:
+    - name: signoz.derived.log.sum
+      description: Sum
+      unit: "1"
+      include_resource_attributes:
+        - key: key.1
+      attributes:
+        - key: key.2
+        - key: key.3
+          optional: true
+      condition: severity_text == 'ERROR' and body contains 'payment failed' and not (attributes['reason'] matches '^retry')
+      sum:
+        value: float(attributes['amount'])
+    - name: signoz.derived.log.histogram
+      description: Histogram without buckets
+      histogram:
+        value: severity_number
+signoz_signal_to_metrics/without_name:
+  spans:
+    - description: Span count without a name
+      sum:
+        value: "1"
+  logs:
+    - description: Log count without a name
+      sum:
+        value: "1"

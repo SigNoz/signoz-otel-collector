@@ -102,21 +102,25 @@ exporters:
     use_new_schema: true
   prometheus:
     endpoint: "0.0.0.0:8889"
+connectors:
+  signoz_signal_to_metrics:
+    spans: []
+    logs: []
 service:
   extensions: [zpages]
   pipelines:
     traces:
       receivers: [jaeger, otlp]
       processors: [signozspanmetrics/delta, batch]
-      exporters: [clickhousetraces]
+      exporters: [clickhousetraces, signoz_signal_to_metrics]
     metrics:
-      receivers: [otlp, hostmetrics]
+      receivers: [otlp, hostmetrics, signoz_signal_to_metrics]
       processors: [batch]
       exporters: [signozclickhousemetrics]
     logs:
       receivers: [otlp]
       processors: [batch]
-      exporters: [clickhouselogsexporter]
+      exporters: [clickhouselogsexporter, signoz_signal_to_metrics]
     metrics/spanmetrics:
       receivers: [otlp/spanmetrics]
       exporters: [prometheus]

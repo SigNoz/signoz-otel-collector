@@ -124,15 +124,19 @@ exporters:
       max_elapsed_time: 300s
   prometheus:
     endpoint: "0.0.0.0:8889"
+connectors:
+  signoz_signal_to_metrics:
+    spans: []
+    logs: []
 service:
   extensions: [zpages]
   pipelines:
     traces:
       receivers: [jaeger, otlp]
       processors: [signozspanmetrics/prometheus, batch]
-      exporters: [clickhousetraces]
+      exporters: [clickhousetraces, signoz_signal_to_metrics]
     metrics:
-      receivers: [otlp, hostmetrics]
+      receivers: [otlp, hostmetrics, signoz_signal_to_metrics]
       processors: [batch]
       exporters: [signozclickhousemetrics]
     metrics/spanmetrics:
