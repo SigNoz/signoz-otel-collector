@@ -367,11 +367,13 @@ var MeterMigrations = []SchemaMigrationRecord{
 							FROM signoz_metrics.samples_v4_reduced_last_60s FINAL
 							WHERE unix_milli >= last_hour - 7200000 AND unix_milli < last_hour + 3600000
 								AND __meter_fingerprint != 0
+								AND NOT match(metric_name, '^(signoz|otelcol)')
 							UNION ALL
 							SELECT __meter_fingerprint, intDiv(unix_milli, 3600000) * 3600000 AS counted_hour
 							FROM signoz_metrics.samples_v4_reduced_sum_60s FINAL
 							WHERE unix_milli >= last_hour - 7200000 AND unix_milli < last_hour + 3600000
 								AND __meter_fingerprint != 0
+								AND NOT match(metric_name, '^(signoz|otelcol)')
 						)
 						GROUP BY __meter_fingerprint, counted_hour`,
 			},
@@ -422,6 +424,59 @@ var MeterMigrations = []SchemaMigrationRecord{
 			DropTableOperation{Database: "signoz_meter", Table: "reduced_dimensions_mv"},
 			DropTableOperation{Database: "signoz_meter", Table: "distributed_reduced_dimensions"},
 			DropTableOperation{Database: "signoz_meter", Table: "reduced_dimensions"},
+		},
+	},
+	{
+		MigrationID: 8,
+		UpItems: []Operation{
+			ModifyQueryMaterializedViewOperation{
+				Database: "signoz_meter",
+				ViewName: "reduced_samples_raw_mv",
+				Query: `WITH toInt64(toUnixTimestamp(toStartOfHour(now()))) * 1000 - 7200000 AS last_hour
+						SELECT
+							__meter_fingerprint AS meter_fingerprint,
+							counted_hour AS unix_milli,
+							count() AS value
+						FROM
+						(
+							SELECT __meter_fingerprint, intDiv(unix_milli, 3600000) * 3600000 AS counted_hour
+							FROM signoz_metrics.samples_v4_reduced_last_60s FINAL
+							WHERE unix_milli >= last_hour - 7200000 AND unix_milli < last_hour + 3600000
+								AND __meter_fingerprint != 0
+							UNION ALL
+							SELECT __meter_fingerprint, intDiv(unix_milli, 3600000) * 3600000 AS counted_hour
+							FROM signoz_metrics.samples_v4_reduced_sum_60s FINAL
+							WHERE unix_milli >= last_hour - 7200000 AND unix_milli < last_hour + 3600000
+								AND __meter_fingerprint != 0
+						)
+						GROUP BY __meter_fingerprint, counted_hour`,
+			},
+		},
+		DownItems: []Operation{
+			ModifyQueryMaterializedViewOperation{
+				Database: "signoz_meter",
+				ViewName: "reduced_samples_raw_mv",
+				Query: `WITH toInt64(toUnixTimestamp(toStartOfHour(now()))) * 1000 - 7200000 AS last_hour
+						SELECT
+							__meter_fingerprint AS meter_fingerprint,
+							counted_hour AS unix_milli,
+							count() AS value
+						FROM
+						(
+							SELECT __meter_fingerprint, intDiv(unix_milli, 3600000) * 3600000 AS counted_hour
+							FROM signoz_metrics.samples_v4_reduced_last_60s FINAL
+							WHERE unix_milli >= last_hour - 7200000 AND unix_milli < last_hour + 3600000
+								AND __meter_fingerprint != 0
+								AND NOT match(metric_name, '^(signoz|otelcol)')
+							UNION ALL
+							SELECT __meter_fingerprint, intDiv(unix_milli, 3600000) * 3600000 AS counted_hour
+							FROM signoz_metrics.samples_v4_reduced_sum_60s FINAL
+							WHERE unix_milli >= last_hour - 7200000 AND unix_milli < last_hour + 3600000
+								AND __meter_fingerprint != 0
+								AND NOT match(metric_name, '^(signoz|otelcol)')
+						)
+						GROUP BY __meter_fingerprint, counted_hour`,
+			},
 		},
 	},
 }
