@@ -9,13 +9,13 @@ import (
 	"math"
 	"math/rand/v2"
 	"strconv"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	internalmetadata "github.com/SigNoz/signoz-otel-collector/exporter/signozclickhousemetrics/internal/metadata"
 	"github.com/SigNoz/signoz-otel-collector/internal/common/semconvfamilies"
+	"github.com/SigNoz/signoz-otel-collector/internal/common/spanmetrics"
 	"github.com/SigNoz/signoz-otel-collector/usage"
 	"github.com/google/uuid"
 	"go.opencensus.io/stats"
@@ -1303,7 +1303,7 @@ func (c *clickhouseMetricsExporter) appendTimeSeriesRow(statement driver.Batch, 
 }
 
 func (c *clickhouseMetricsExporter) collectUsageForSample(s *sample) bool {
-	if strings.HasPrefix(s.metricName, "signoz") || strings.HasPrefix(s.metricName, "otelcol") {
+	if spanmetrics.IsSpanMetric(s.metricName) {
 		return false
 	}
 	if s.reducedFingerprint != 0 {
