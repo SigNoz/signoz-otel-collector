@@ -7,6 +7,7 @@ import (
 
 	"github.com/cespare/xxhash/v2"
 	"go.opentelemetry.io/collector/pdata/pcommon"
+	"go.opentelemetry.io/collector/pipeline"
 
 	"github.com/SigNoz/signoz-otel-collector/utils/flatten"
 )
@@ -25,17 +26,7 @@ const (
 	maxValueBytes = 256
 )
 
-// addResource records the keys of the resource, looks the resource up and
-// collects its rows when it is new. The id of
-// a resource is the hash in the resource fingerprint that the logs and
-// traces exporters store: the hash of all its attributes, also of those
-// with no row here.
-//
-// An attribute over its limit of values is not in the id. Each of its values
-// is written one time in a window for the id of the other attributes.
-//
-// It returns the id, which the rows of the records of the resource have.
-func (p *push) addResource(attrs pcommon.Map, flattenMaps bool) uint64 {
+func (p *push) seeResourceKeys(attrs pcommon.Map, flattenMaps bool) {
 	attrs.Range(func(name string, v pcommon.Value) bool {
 		if flattenMaps && v.Type() == pcommon.ValueTypeMap {
 			p.seeFlatKeys(name, v)
@@ -44,6 +35,18 @@ func (p *push) addResource(attrs pcommon.Map, flattenMaps bool) uint64 {
 		}
 		return true
 	})
+}
+
+// addResource looks the resource up and collects its rows when it is new.
+// The id of a resource is the hash in the resource fingerprint that the
+// logs and traces exporters store: the hash of all its attributes, also of
+// those with no row here.
+//
+// An attribute over its limit of values is not in the id. Each of its values
+// is written one time in a window for the id of the other attributes.
+//
+// It returns the id, which the rows of the records of the resource have.
+func (p *push) addResource(attrs pcommon.Map, flattenMaps bool) uint64 {
 	if !p.values {
 		return 0
 	}
@@ -116,6 +119,12 @@ func (p *push) seeFlatKeys(name string, v pcommon.Value) {
 // An empty value, or a value of more than maxValueBytes, gives no row. The
 // attribute still has its key.
 func (p *push) addResourceRows(name string, v pcommon.Value, flattenMaps bool, resourceHash uint64, inHash bool, seen int64) {
+	// For metrics this name is the field of the rows that say which metrics
+	// a resource has, and the metrics exporter stores the name of the metric
+	// under it.
+	if name == metricNameField && p.w.signal == pipeline.SignalMetrics {
+		return
+	}
 	if flattenMaps && v.Type() == pcommon.ValueTypeMap {
 		for leaf, value := range flatten.FlattenJSON(v.Map().AsRaw(), name) {
 			if s := fmt.Sprintf("%v", value); s != "" && len(s) <= maxValueBytes {

@@ -120,7 +120,7 @@ func newTestWriter(t *testing.T, set Settings) (*Writer, *fakeWriter) {
 	set.Logger = zap.NewNop()
 	set.Telemetry = componenttest.NewNopTelemetrySettings()
 	rows := &fakeWriter{}
-	e, err := newWriter(set, rows)
+	e, err := newWriter(DefaultConfig(), set, rows)
 	require.NoError(t, err)
 	t.Cleanup(e.Shutdown)
 	return e, rows
