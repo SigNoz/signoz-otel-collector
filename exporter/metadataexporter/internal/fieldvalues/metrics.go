@@ -135,6 +135,14 @@ func (p *push) addMetrics(rm pmetric.ResourceMetrics) {
 		return true
 	})
 	resource := p.addResource(attrs, false)
+	p.outOfID = p.outOfID[:0]
+	if over := p.w.fields.overLimit(); len(over) > 0 {
+		for i, name := range p.resourceNames {
+			if _, ok := over[name]; ok {
+				p.outOfID = append(p.outOfID, i)
+			}
+		}
+	}
 	sms := rm.ScopeMetrics()
 	for j := 0; j < sms.Len(); j++ {
 		sm := sms.At(j)
@@ -349,6 +357,32 @@ func (p *push) addMetricOfResource(m *metricWalk, suffix string, metric uint64) 
 	if !p.values || len(m.name)+len(suffix) > maxValueBytes {
 		return false, false
 	}
+	// An attribute that is out of the id has no rows with the name of the
+	// metric: see addResourceValuesOfMetric. A reader must then find a row
+	// of the day in field_days_over_limit. The row cannot wait for a
+	// resource that is new for the metric: without the attribute, the id
+	// of this resource can be one that the metric has from an earlier
+	// push. It is written one time: its id is in the set of ids. In the
+	// last hour of a day the row of the next day is written also, so that
+	// the next day has it before its first push.
+	days := 1
+	if p.now >= p.window+(valuesWindow-valuesPreWriteWindow).Milliseconds() {
+		days = 2
+	}
+	for _, i := range p.outOfID {
+		k := fieldKey{ctx: contextResource, dataType: typeString, name: p.resourceNames[i], metric: m.name, suffix: suffix}
+		id := mix64(keyID(labelHash(k.ctx, k.dataType, p.resourceNameHashes[i]), metric) ^ metricValueSeed)
+		for d := range days {
+			if ahead := d == 1; p.newValueOfMetric(id, ahead) {
+				p.mark(id, ahead)
+				// The row outlives the data of the push.
+				over := k
+				over.name = strings.Clone(k.name)
+				over.metric, over.suffix = strings.Clone(k.metricName()), ""
+				p.w.fieldPassed(overField{key: over, day: p.day + uint64(d)})
+			}
+		}
+	}
 	id := mix64(mix64(m.resource^linkSeed) ^ metric)
 	write, ahead := p.planValue(id)
 	if !write && !ahead {
@@ -379,7 +413,8 @@ func (p *push) addMetricOfResource(m *metricWalk, suffix string, metric uint64) 
 // An attribute in the id of a resource has each value in these rows: a new
 // value of it makes a new resource. An attribute over its limit is out of
 // the id, so nothing here would see its next value. It has no such rows,
-// and the row of each day on which a resource is written for the metric.
+// and the row of each day on which a resource with the attribute has the
+// metric: see addMetricOfResource.
 func (p *push) addResourceValuesOfMetric(m *metricWalk, suffix string, metric uint64, ahead bool) {
 	over := p.w.fields.overLimit()
 	m.attrs.Range(func(name string, v pcommon.Value) bool {
@@ -394,23 +429,8 @@ func (p *push) addResourceValuesOfMetric(m *metricWalk, suffix string, metric ui
 			return true
 		}
 		k := fieldKey{ctx: contextResource, dataType: typeString, name: name, metric: m.name, suffix: suffix}
-		id := keyID(labelHash(k.ctx, k.dataType, xxhash.Sum64String(name)), metric)
 		if _, ok := over[name]; !ok {
-			p.addValueOfMetric(k, id, str, m.resource, ahead)
-			return true
-		}
-		// The row of the day is written one time: its id is in the set of
-		// ids.
-		if id = mix64(id ^ metricValueSeed); p.newValueOfMetric(id, ahead) {
-			p.mark(id, ahead)
-			day := p.day
-			if ahead {
-				day++
-			}
-			// The row outlives the data of the push.
-			k.name = strings.Clone(name)
-			k.metric, k.suffix = strings.Clone(k.metricName()), ""
-			p.w.fieldPassed(overField{key: k, day: day})
+			p.addValueOfMetric(k, keyID(labelHash(k.ctx, k.dataType, xxhash.Sum64String(name)), metric), str, m.resource, ahead)
 		}
 		return true
 	})

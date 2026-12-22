@@ -350,6 +350,23 @@ func TestQuantileOfASummaryHasOneRowForItsMetric(t *testing.T) {
 	assert.Equal(t, []string{"rpc.duration.quantile attribute 0.5", "rpc.duration.quantile attribute 0.99"}, quantiles)
 }
 
+// A push whose insert of values fails gives the row of the day again at
+// its next try. The row waits one time for its insert.
+func TestRowOfTheDayOfAResourceAttributeOfAMetricWaitsOneTimeAfterFailedInserts(t *testing.T) {
+	e, w := newTestWriter(t, Settings{Signal: pipeline.SignalMetrics})
+	now := time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)
+	e.now = func() time.Time { return now }
+	w.inDatabase = []fieldKey{{ctx: contextResource, dataType: typeString, name: "k8s.pod.uid"}}
+	e.readOverLimit(context.Background(), keysFlushTimeout)
+	w.failRows = 3
+	for range 3 {
+		e.WriteMetrics(context.Background(), gaugeOf(t, map[string]any{"service.name": "checkout", "k8s.pod.uid": "u1"}, "jobs.active", map[string]any{}))
+		now = now.Add(keysFlushInterval)
+	}
+	require.Zero(t, w.failRows, "each push made an insert")
+	assert.Equal(t, []overField{{key: fieldKey{ctx: contextResource, dataType: typeString, name: "k8s.pod.uid", metric: "jobs.active"}, day: utcDay(now)}}, w.overLimitOf(e))
+}
+
 func TestLabelOverItsLimitLeavesTheSetsOfItsMetricOnly(t *testing.T) {
 	e, w := newTestWriter(t, Settings{Signal: pipeline.SignalMetrics})
 	e.records.limit = 2
@@ -542,7 +559,7 @@ func TestResourceAttributeOverItsLimitHasTheRowOfEachDayForAMetric(t *testing.T)
 	}
 
 	rows, over := push("p1", "p2")
-	assert.Equal(t, []string{"service.name=checkout", "k8s.pod.name=p1", "k8s.pod.name=p2"}, rows, "each value has its row")
+	assert.ElementsMatch(t, []string{"service.name=checkout", "k8s.pod.name=p1", "k8s.pod.name=p2"}, rows, "each value has its row")
 	assert.Empty(t, over)
 
 	rows, over = push("p3", "p4")
@@ -550,16 +567,70 @@ func TestResourceAttributeOverItsLimitHasTheRowOfEachDayForAMetric(t *testing.T)
 	assert.ElementsMatch(t, []overField{{key: pod, day: utcDay(noon)}, {key: podOfMetric, day: utcDay(noon)}}, over,
 		"the row with no metric name takes the attribute out of the id; the row with the metric name is for the reader")
 
-	// At the end of the day each id of the day is written ahead.
+	rows, over = push("p4")
+	assert.Empty(t, rows)
+	assert.Empty(t, over, "the day has its row")
+
+	// In the last hour of a day, the next day has its row before its
+	// first push.
 	now = noon.Add(12*time.Hour - time.Millisecond)
 	rows, over = push("p4")
-	assert.Equal(t, []string{"service.name=checkout"}, rows)
-	assert.Equal(t, []overField{{key: podOfMetric, day: utcDay(noon) + 1}}, over, "the rows that are written ahead are of the next day, so that day has the row of the attribute")
+	assert.Equal(t, []string{"service.name=checkout"}, rows, "the rows of the next day are written ahead")
+	assert.Equal(t, []overField{{key: podOfMetric, day: utcDay(noon) + 1}}, over)
 
 	now = noon.Add(24 * time.Hour)
 	rows, over = push("p5")
 	assert.Empty(t, rows)
 	assert.Empty(t, over, "the day has its row")
+
+	now = noon.Add(48 * time.Hour)
+	rows, over = push("p5")
+	assert.Equal(t, []string{"service.name=checkout"}, rows)
+	assert.Equal(t, []overField{{key: podOfMetric, day: utcDay(noon) + 2}}, over, "a day with no push in the last hour of the day before has the row with its first push")
+}
+
+// Without an attribute that is out of the id, a resource can have the id of
+// a resource that the metric has from an earlier push. The row of the day
+// must not wait for a resource that is new for the metric.
+func TestResourceAttributeOutOfTheIDHasTheRowOfTheDayForAResourceThatTheMetricHas(t *testing.T) {
+	e, w := newTestWriter(t, Settings{Signal: pipeline.SignalMetrics})
+	e.fields.limit = 2
+	noon := time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)
+	now := noon
+	e.now = func() time.Time { return now }
+	uidOfMetric := fieldKey{ctx: contextResource, dataType: typeString, name: "k8s.pod.uid", metric: "jobs.active"}
+	push := func(uids ...string) (rows []string, over []overField) {
+		for _, uid := range uids {
+			attrs := map[string]any{"service.name": "checkout"}
+			if uid != "" {
+				attrs["k8s.pod.uid"] = uid
+			}
+			e.WriteMetrics(context.Background(), gaugeOf(t, attrs, "jobs.active", map[string]any{}))
+		}
+		for _, r := range w.rows {
+			if r.key.metricName() == "jobs.active" && r.key.name == "k8s.pod.uid" {
+				rows = append(rows, r.str)
+			}
+		}
+		w.rows = nil
+		for _, f := range w.overLimitOf(e) {
+			if f.key.metric != "" {
+				over = append(over, f)
+			}
+		}
+		return rows, over
+	}
+
+	// The first resource has no uid. With the uid out of the id, each pod
+	// has the id of that resource.
+	rows, over := push("", "u1", "u2", "u3", "u4")
+	assert.Equal(t, []string{"u1", "u2"}, rows)
+	assert.Equal(t, []overField{{key: uidOfMetric, day: utcDay(noon)}}, over)
+
+	now = noon.Add(24 * time.Hour)
+	rows, over = push("", "u5", "u6")
+	assert.Empty(t, rows)
+	assert.Equal(t, []overField{{key: uidOfMetric, day: utcDay(noon) + 1}}, over)
 }
 
 // A row of a resource attribute with a metric name in field_days_over_limit

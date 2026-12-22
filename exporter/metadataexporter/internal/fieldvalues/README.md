@@ -591,7 +591,10 @@ SETTINGS distributed_product_mode = 'local'
   it has the `resource_hash` of the first resource that had the quantile.
   The writer reads the quantiles of the first point of a resource for the
   metric in a day, at the moment of the row of `__name__`. A quantile that
-  only a later point has is written with the next resource or day.
+  only a later point has is written with the next resource or day. A read
+  with a filter on `quantile` must not use the `resource_hash` of these
+  rows: it is of one resource, and each series of the metric has each
+  quantile.
 - **`le` of a `.bucket` series has no key and no value.** A reader of
   buckets uses all of them, and the rows would need a walk of the bounds of
   each point. A reader that needs the key has it from the name of the
@@ -624,8 +627,13 @@ SETTINGS distributed_product_mode = 'local'
   id of a resource, and it has no rows with the name of a metric: a new
   value of it makes no new resource, and only a new resource of a metric
   writes these rows. The collector then writes a row in
-  `field_days_over_limit` for each metric and each day on which it writes a
-  resource for the metric. `service.name` has no limit. The rows need no
+  `field_days_over_limit` for each metric and each day on which a resource
+  with the attribute has the metric. It makes the check at each push, and
+  not only for a resource that is new for the metric: without the
+  attribute, a resource can have the id of one that the metric has already.
+  In the last hour of a day it also writes the row of the next day, so
+  that day has the row before its first push.
+  `service.name` has no limit. The rows need no
   count for a metric: an attribute that the collector does not count stays
   in the id, so each of its values has its row.
 - **A label has two limits, for one metric in a UTC day on one collector.**
@@ -668,7 +676,11 @@ SETTINGS distributed_product_mode = 'local'
   resource attribute for that metric miss the values that only this
   resource has. No row says so. The signs are the warning of the collector,
   and the ids in memory (`otelcol.timebucketedset.id.count`) near the bound.
-  The fix is a larger `metrics_id_set_bytes`. The ids of resources have no
+  A metric that is new then also has no row of the day in
+  `field_days_over_limit` for an attribute that is out of the id.
+  The fix is a larger `metrics_id_set_bytes`: an attribute with a value for
+  each pod takes one id for each pod and metric, so a collector with many
+  pods needs more than the default. The ids of resources have no
   bound: when they fill the set, it drops its oldest ids, and those rows
   are written again.
 - **The memory of the set grows with its ids:** about 50 bytes for each id,
@@ -719,7 +731,7 @@ Three collectors A, B and C, and `user.id` with a limit of 1,024 values:
   writes for it in the day: a record field or a label has more sample
   values than its limit, or a resource attribute has more new values than
   its limit. A resource attribute that is out of the id has, for each
-  metric, the row of each day on which the collector writes a resource for
+  metric, the row of each day on which a resource with the attribute has
   the metric. The insert is not
   on the path of a push: it is with the next read of the rows, at most 5
   minutes later, and at the stop of the collector. After a failed insert

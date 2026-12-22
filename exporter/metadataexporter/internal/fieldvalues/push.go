@@ -96,7 +96,10 @@ type push struct {
 	labels             []label
 	resourceNames      []string
 	resourceNameHashes []uint64
-	seriesKeys         [1 << 12]uint64
+	// outOfID has the places in resourceNames of the attributes that are
+	// out of the id of the resource.
+	outOfID    []int
+	seriesKeys [1 << 12]uint64
 }
 
 var pushPool = sync.Pool{New: func() any { return &push{written: make(map[uint64]int64)} }}
@@ -113,7 +116,7 @@ func (p *push) release() {
 	clear(p.written)
 	clear(p.labels[:cap(p.labels)])
 	clear(p.resourceNames[:cap(p.resourceNames)])
-	*p = push{pairs: p.pairs[:0], keys: p.keys[:0], rows: p.rows[:0], written: p.written, newSets: p.newSets[:0], samples: p.samples[:0], labels: p.labels[:0], resourceNames: p.resourceNames[:0], resourceNameHashes: p.resourceNameHashes[:0]}
+	*p = push{pairs: p.pairs[:0], keys: p.keys[:0], rows: p.rows[:0], written: p.written, newSets: p.newSets[:0], samples: p.samples[:0], labels: p.labels[:0], resourceNames: p.resourceNames[:0], resourceNameHashes: p.resourceNameHashes[:0], outOfID: p.outOfID[:0]}
 	pushPool.Put(p)
 }
 

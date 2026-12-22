@@ -100,9 +100,11 @@ type Writer struct {
 	idsIn  map[int64]int
 
 	// passed holds the fields that passed their limit by the count of this
-	// collector, until their rows are in field_days_over_limit.
+	// collector, until their rows are in field_days_over_limit. A push
+	// whose insert fails gives the row of a resource attribute of a metric
+	// again at its next try, so a field and a day are here one time.
 	passedMu sync.Mutex
-	passed   []overField
+	passed   map[overField]struct{}
 
 	keysNow  chan struct{}
 	stop     chan struct{}
@@ -263,7 +265,10 @@ func (w *Writer) overLimitLoop(ctx context.Context) {
 
 func (w *Writer) fieldPassed(f overField) {
 	w.passedMu.Lock()
-	w.passed = append(w.passed, f)
+	if w.passed == nil {
+		w.passed = make(map[overField]struct{})
+	}
+	w.passed[f] = struct{}{}
 	w.passedMu.Unlock()
 }
 
@@ -271,7 +276,10 @@ func (w *Writer) fieldPassed(f overField) {
 // here. After a failed insert they wait for the next interval.
 func (w *Writer) writeOverLimit(ctx context.Context, timeout time.Duration) {
 	w.passedMu.Lock()
-	fields := w.passed
+	fields := make([]overField, 0, len(w.passed))
+	for f := range w.passed {
+		fields = append(fields, f)
+	}
 	w.passed = nil
 	w.passedMu.Unlock()
 	if len(fields) == 0 {
@@ -281,9 +289,9 @@ func (w *Writer) writeOverLimit(ctx context.Context, timeout time.Duration) {
 	defer cancel()
 	if err := w.rows.writeOverLimit(ctx, fields); err != nil {
 		w.warn("failed to insert the fields over their limit", zap.Int("fields", len(fields)), zap.Error(err))
-		w.passedMu.Lock()
-		w.passed = append(fields, w.passed...)
-		w.passedMu.Unlock()
+		for _, f := range fields {
+			w.fieldPassed(f)
+		}
 	}
 }
 
