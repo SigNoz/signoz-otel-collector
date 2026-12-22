@@ -86,10 +86,6 @@ type Writer struct {
 	// the fields of the records and the hash of a set.
 	fields  *resourceFields
 	records *recordFields
-	// metricResources counts the values of each resource attribute of each
-	// metric, for the rows of addResourceValuesOfMetric. It has its own
-	// room, so that the attributes of resources take no count from a label.
-	metricResources *recordFields
 	// sets counts the new sets of each resource in the day, up to maxSets.
 	sets    atomic.Pointer[setCounts]
 	maxSets uint32
@@ -165,7 +161,6 @@ func newWriter(cfg Config, set Settings, rows rowWriter) (*Writer, error) {
 	if set.Signal == pipeline.SignalMetrics {
 		w.maxIDs, w.idsIn = setBytes/idBytes*4/5, make(map[int64]int)
 		w.records = newRecordFields(maxMetricLabelSetValues, maxMetricLabelSetValues, maxMetricLabelValues, maxCountedMetricLabels, metricValueRegisters, w.fieldPassed)
-		w.metricResources = newRecordFields(maxMetricResourceValues, maxMetricResourceValues, 0, maxCountedMetricResourceFields, metricValueRegisters, w.fieldPassed)
 	} else {
 		w.records = newRecordFields(maxRecordFieldValues, maxTopLevelFieldValues, 0, maxCountedRecordFields, recordValueRegisters, w.fieldPassed)
 	}
@@ -303,11 +298,12 @@ func (w *Writer) readOverLimit(ctx context.Context, timeout time.Duration) {
 		w.warn("failed to read the fields over their limit", zap.Error(err))
 		return
 	}
-	// A row of a resource attribute with a metric name is of the values of
-	// the attribute for that metric. It does not take the attribute out of
-	// the id of a resource.
+	// A row of a resource attribute with a metric name is for a reader of
+	// the values of the attribute for that metric: see
+	// addResourceValuesOfMetric. It must not take the attribute out of the
+	// id of a resource. The row of the attribute with no metric name does
+	// that, on each collector.
 	var resource []string
-	var metricResources []fieldKey
 	records := fields[:0]
 	for _, k := range fields {
 		switch {
@@ -315,15 +311,10 @@ func (w *Writer) readOverLimit(ctx context.Context, timeout time.Duration) {
 			records = append(records, k)
 		case k.metric == "":
 			resource = append(resource, k.name)
-		default:
-			metricResources = append(metricResources, k)
 		}
 	}
 	w.fields.markOver(resource)
 	w.records.markOut(records)
-	if w.metricResources != nil {
-		w.metricResources.markOut(metricResources)
-	}
 }
 
 func utcDay(t time.Time) uint64 {

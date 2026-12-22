@@ -216,12 +216,6 @@ const (
 	// user groups by, such as a route or a status, and below those of a
 	// label with a value for each pod of a large cluster.
 	maxMetricLabelSetValues = 5000
-	// maxMetricResourceValues is the count of new values of one resource
-	// attribute, for one metric in a UTC day on one collector, above which
-	// the values are not written with the name of the metric. Under it one
-	// read gives all the values; a reader of an attribute with a value for
-	// each pod goes through the resources of the metric.
-	maxMetricResourceValues = maxMetricLabelSetValues
 	// maxMetricLabelValues is the count of new values of a day that are
 	// written for a label that is out of the hash. Such a label often names
 	// what a resource attribute names, such as the pod or the host of a
@@ -231,12 +225,6 @@ const (
 	// label is counted for each metric, so the bound is above that of the
 	// fields of logs. With metricValueRegisters, 131,072 counts are 8 MiB.
 	maxCountedMetricLabels = 1 << 17
-	// maxCountedMetricResourceFields is that bound for the resource
-	// attributes of each metric. A metric has all attributes of its
-	// resources, and often more of them than labels, so the bound is two
-	// times that of the labels. With its name, a counted attribute of a
-	// metric takes about 280 bytes.
-	maxCountedMetricResourceFields = 1 << 18
 	// metricValueRegisters gives an error of about 13% (1.04 / sqrt(64)).
 	metricValueRegisters = 1 << 6
 	// maxSetsPerResource is the count of new sets of one resource, in a UTC
@@ -264,18 +252,8 @@ type recordField struct {
 	// count of the sample values of the day, with those of the inserts that
 	// are not done yet.
 	samples atomic.Uint64
-	// overDay is the last UTC day with a row in field_days_over_limit from
-	// passOn.
-	overDay atomic.Uint64
 	// count is nil after out. The lock of recordFields guards it.
 	count valueCount
-}
-
-// passOn says whether the day needs its row in field_days_over_limit, for a
-// field that is out. It says so one time for a day.
-func (f *recordField) passOn(day uint64) bool {
-	last := f.overDay.Load()
-	return last < day && f.overDay.CompareAndSwap(last, day)
 }
 
 // sampleFull says whether the sample of the day has sample + 1 values. For
@@ -417,7 +395,6 @@ func (f *recordFields) count(day uint64, pairs []pair) (passed bool) {
 			passed = passed || pairs[i].in
 		case field.count.add(pairs[i].value) && field.count.estimate() > field.limit:
 			field.out.Store(true)
-			field.overDay.Store(day)
 			field.count = nil
 			passed = true
 			f.passed(overField{key: field.key, day: day})

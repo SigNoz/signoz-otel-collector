@@ -230,6 +230,32 @@ func (p *push) mark(id uint64, ahead bool) int64 {
 	return seen
 }
 
+// newValueOfMetric says whether the id of a value of a metric, or of a row
+// of a metric in field_days_over_limit, has no row yet and has room in the
+// set of ids. Such an id is looked up at the moment at which a resource is
+// written for the metric, and for the window of that write: with a moment
+// of its own, a value that only this resource has would wait for a moment
+// that no later push asks about.
+func (p *push) newValueOfMetric(id uint64, ahead bool) bool {
+	if _, ok := p.written[id]; ok {
+		return false
+	}
+	window := p.window
+	if ahead {
+		window += valuesWindow.Milliseconds()
+	}
+	var key [8]byte
+	binary.LittleEndian.PutUint64(key[:], id)
+	if p.ids.Has(key[:], window) {
+		return false
+	}
+	if (ahead && p.roomAhead <= 0) || (!ahead && p.room <= 0) {
+		p.noRoom = true
+		return false
+	}
+	return true
+}
+
 func (p *push) flushIfFull() {
 	if len(p.rows) >= valuesInsertRows {
 		p.w.writeRows(p.ctx, p)

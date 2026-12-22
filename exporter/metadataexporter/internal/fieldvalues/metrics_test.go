@@ -147,8 +147,42 @@ func TestSeriesOfAPointHaveTheStoredNames(t *testing.T) {
 					dp.Attributes().PutStr("quantile", bound)
 				}
 			},
-			wantRows: []string{" resource __name__=m", "m attribute route=/cart", "m resource service.name=checkout"},
-			wantKeys: []string{"m attribute route string", "m resource service.name string"},
+			wantRows: []string{
+				" resource __name__=m",
+				"m attribute le=0.5",
+				"m attribute le=10",
+				"m attribute quantile=0.5",
+				"m attribute quantile=10",
+				"m attribute route=/cart",
+				"m attribute route=/cart",
+				"m resource service.name=checkout",
+			},
+			wantKeys: []string{
+				"m attribute le string",
+				"m attribute quantile string",
+				"m attribute route string",
+				"m resource service.name string",
+			},
+		},
+		{
+			name: "Histogram_WithAnAttributeNamedAsTheLabelOfItsBuckets",
+			metric: func(m pmetric.Metric) {
+				dp := m.SetEmptyHistogram().DataPoints().AppendEmpty()
+				dp.Attributes().PutStr("le", "low")
+				dp.ExplicitBounds().FromRaw([]float64{0.5, 10})
+			},
+			wantRows: []string{
+				" resource __name__=m.bucket",
+				" resource __name__=m.count",
+				"m.bucket resource service.name=checkout",
+				"m.count attribute le=low",
+				"m.count resource service.name=checkout",
+			},
+			wantKeys: []string{
+				"m.bucket resource service.name string",
+				"m.count attribute le string",
+				"m.count resource service.name string",
+			},
 		},
 		{
 			name: "Histogram_WithSum",
@@ -230,6 +264,8 @@ func TestSeriesOfAPointHaveTheStoredNames(t *testing.T) {
 				" resource __name__=m.sum",
 				"m.count attribute route=/cart",
 				"m.count resource service.name=checkout",
+				"m.quantile attribute quantile=0.5 (no set)",
+				"m.quantile attribute quantile=0.99 (no set)",
 				"m.quantile attribute route=/cart",
 				"m.quantile resource service.name=checkout",
 				"m.sum attribute route=/cart",
@@ -238,6 +274,7 @@ func TestSeriesOfAPointHaveTheStoredNames(t *testing.T) {
 			wantKeys: []string{
 				"m.count attribute route string",
 				"m.count resource service.name string",
+				"m.quantile attribute quantile string",
 				"m.quantile attribute route string",
 				"m.quantile resource service.name string",
 				"m.sum attribute route string",
@@ -281,6 +318,36 @@ func TestSeriesOfAPointHaveTheStoredNames(t *testing.T) {
 			assert.Empty(t, rows, "each row is written one time in the window")
 		})
 	}
+}
+
+// A quantile is a value of the metric and not of a series: two pods with
+// the same quantiles give one row for each quantile.
+func TestQuantileOfASummaryHasOneRowForItsMetric(t *testing.T) {
+	e, w := newTestWriter(t, Settings{Signal: pipeline.SignalMetrics})
+	for _, pod := range []string{"p1", "p2"} {
+		md := pmetric.NewMetrics()
+		rm := md.ResourceMetrics().AppendEmpty()
+		rm.Resource().Attributes().PutStr("k8s.pod.name", pod)
+		m := rm.ScopeMetrics().AppendEmpty().Metrics().AppendEmpty()
+		m.SetName("rpc.duration")
+		dp := m.SetEmptySummary().DataPoints().AppendEmpty()
+		dp.QuantileValues().AppendEmpty().SetQuantile(0.5)
+		dp.QuantileValues().AppendEmpty().SetQuantile(0.99)
+		e.WriteMetrics(context.Background(), md)
+	}
+	var first uint64
+	var quantiles []string
+	for _, r := range w.rows {
+		if r.key.name == "k8s.pod.name" && r.str == "p1" && r.key.metricName() == "" {
+			first = r.resourceHash
+		}
+		if r.key.name == "quantile" {
+			quantiles = append(quantiles, r.key.metricName()+" "+r.key.ctx.String()+" "+r.str)
+			assert.Equal(t, first, r.resourceHash, "the row has the resource that had the quantile first")
+			assert.False(t, r.inHash)
+		}
+	}
+	assert.Equal(t, []string{"rpc.duration.quantile attribute 0.5", "rpc.duration.quantile attribute 0.99"}, quantiles)
 }
 
 func TestLabelOverItsLimitLeavesTheSetsOfItsMetricOnly(t *testing.T) {
@@ -417,81 +484,92 @@ func TestValueOfAResourceAttributeHasOneRowForEachMetric(t *testing.T) {
 	}, rows, "the two pods of jobs.active have one row of the service for the metric")
 }
 
-func TestResourceAttributeOverItsLimitForAMetricHasNoMoreRowsWithTheMetric(t *testing.T) {
+// overLimitOf inserts the fields that passed their limit and returns them.
+func (w *fakeWriter) overLimitOf(e *Writer) []overField {
+	e.writeOverLimit(context.Background(), keysFlushTimeout)
+	over := w.overLimit
+	w.overLimit = nil
+	return over
+}
+
+// A new value of an attribute that is out of the id of a resource makes no
+// new resource. Only a new resource of a metric writes the rows with the
+// name of the metric, so those rows would not have the value.
+func TestResourceAttributeOutOfTheIDHasNoRowsWithTheMetric(t *testing.T) {
 	e, w := newTestWriter(t, Settings{Signal: pipeline.SignalMetrics})
-	e.metricResources.limit = 2
+	noon := time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)
+	e.now = func() time.Time { return noon }
+	w.inDatabase = []fieldKey{{ctx: contextResource, dataType: typeString, name: "k8s.pod.uid"}}
+	e.readOverLimit(context.Background(), keysFlushTimeout)
+	for _, service := range []string{"checkout", "cart"} {
+		for _, uid := range []string{"u1", "u2", "u3"} {
+			e.WriteMetrics(context.Background(), gaugeOf(t, map[string]any{"service.name": service, "k8s.pod.uid": service + "-" + uid}, "jobs.active", map[string]any{}))
+		}
+	}
+	var rows []string
+	for _, r := range w.rows {
+		if r.key.metricName() == "jobs.active" {
+			rows = append(rows, r.key.name+"="+r.str)
+		}
+	}
+	assert.ElementsMatch(t, []string{"service.name=checkout", "service.name=cart"}, rows)
+	assert.Equal(t, []overField{{key: fieldKey{ctx: contextResource, dataType: typeString, name: "k8s.pod.uid", metric: "jobs.active"}, day: utcDay(noon)}},
+		w.overLimitOf(e), "one row for the day, and not one for each resource")
+}
+
+// For a metric and a resource attribute, a reader must find each value in
+// the rows with the name of the metric, or a row of the day in
+// field_days_over_limit.
+func TestResourceAttributeOverItsLimitHasTheRowOfEachDayForAMetric(t *testing.T) {
+	e, w := newTestWriter(t, Settings{Signal: pipeline.SignalMetrics})
+	e.fields.limit = 2
 	noon := time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)
 	now := noon
 	e.now = func() time.Time { return now }
-	pod := fieldKey{ctx: contextResource, dataType: typeString, name: "k8s.pod.name", metric: "jobs.active"}
-	push := func(metric string, pods ...string) (rows []string, over []overField) {
-		for _, md := range podsOf(t, metric, pods...) {
+	pod := fieldKey{ctx: contextResource, dataType: typeString, name: "k8s.pod.name"}
+	podOfMetric := fieldKey{ctx: contextResource, dataType: typeString, name: "k8s.pod.name", metric: "jobs.active"}
+	push := func(pods ...string) (rows []string, over []overField) {
+		for _, md := range podsOf(t, "jobs.active", pods...) {
 			e.WriteMetrics(context.Background(), md)
 		}
-		rows, _ = w.takeMetricRows()
-		e.writeOverLimit(context.Background(), keysFlushTimeout)
-		over, w.overLimit = w.overLimit, nil
-		return rows, over
+		for _, r := range w.rows {
+			if r.key.metricName() == "jobs.active" {
+				rows = append(rows, r.key.name+"="+r.str)
+			}
+		}
+		w.rows = nil
+		return rows, w.overLimitOf(e)
 	}
 
-	rows, over := push("jobs.active", "p1", "p2", "p3", "p4")
-	assert.Equal(t, []string{
-		" resource __name__=jobs.active",
-		" resource __name__=jobs.active",
-		" resource __name__=jobs.active",
-		" resource __name__=jobs.active",
-		" resource k8s.pod.name=p1",
-		" resource k8s.pod.name=p2",
-		" resource k8s.pod.name=p3",
-		" resource k8s.pod.name=p4",
-		" resource service.name=checkout",
-		" resource service.name=checkout",
-		" resource service.name=checkout",
-		" resource service.name=checkout",
-		"jobs.active resource k8s.pod.name=p1",
-		"jobs.active resource k8s.pod.name=p2",
-		"jobs.active resource k8s.pod.name=p3",
-		"jobs.active resource service.name=checkout",
-	}, rows, "the third pod is over the limit of 2 for jobs.active; each pod still has the rows of its resource")
-	assert.Equal(t, []overField{{key: pod, day: utcDay(noon)}}, over)
-
-	rows, over = push("jobs.done", "p4")
-	assert.Equal(t, []string{
-		" resource __name__=jobs.done",
-		"jobs.done resource k8s.pod.name=p4",
-		"jobs.done resource service.name=checkout",
-	}, rows, "the attribute has its own count for jobs.done")
+	rows, over := push("p1", "p2")
+	assert.Equal(t, []string{"service.name=checkout", "k8s.pod.name=p1", "k8s.pod.name=p2"}, rows, "each value has its row")
 	assert.Empty(t, over)
+
+	rows, over = push("p3", "p4")
+	assert.Empty(t, rows, "the third pod takes the attribute out of the id; the pods are then one resource, so the fourth one would not be seen")
+	assert.ElementsMatch(t, []overField{{key: pod, day: utcDay(noon)}, {key: podOfMetric, day: utcDay(noon)}}, over,
+		"the row with no metric name takes the attribute out of the id; the row with the metric name is for the reader")
 
 	// At the end of the day each id of the day is written ahead.
 	now = noon.Add(12*time.Hour - time.Millisecond)
-	rows, over = push("jobs.active", "p1")
-	assert.Equal(t, []string{
-		" resource __name__=jobs.active",
-		" resource k8s.pod.name=p1",
-		" resource service.name=checkout",
-		"jobs.active resource service.name=checkout",
-	}, rows)
-	assert.Equal(t, []overField{{key: pod, day: utcDay(noon) + 1}}, over, "the rows that are written ahead are of the next day, so that day has the row of the attribute")
+	rows, over = push("p4")
+	assert.Equal(t, []string{"service.name=checkout"}, rows)
+	assert.Equal(t, []overField{{key: podOfMetric, day: utcDay(noon) + 1}}, over, "the rows that are written ahead are of the next day, so that day has the row of the attribute")
 
 	now = noon.Add(24 * time.Hour)
-	rows, over = push("jobs.active", "p5")
-	assert.Equal(t, []string{
-		" resource __name__=jobs.active",
-		" resource k8s.pod.name=p5",
-		" resource service.name=checkout",
-	}, rows, "the service has its row of the day for the metric; the pod has none")
+	rows, over = push("p5")
+	assert.Empty(t, rows)
 	assert.Empty(t, over, "the day has its row")
 }
 
 // A row of a resource attribute with a metric name in field_days_over_limit
-// is of the values of the attribute for that metric. The attribute must
-// stay in the id of a resource.
-func TestResourceAttributeWithARowForAMetricIsOutForThatMetricOnly(t *testing.T) {
+// is for a reader of the values of the attribute for that metric. It must
+// not take the attribute out of the id of a resource.
+func TestRowOfAResourceAttributeForAMetricKeepsTheAttributeInTheIDOfAResource(t *testing.T) {
 	e, w := newTestWriter(t, Settings{Signal: pipeline.SignalMetrics})
 	w.inDatabase = []fieldKey{{ctx: contextResource, dataType: typeString, name: "k8s.pod.name", metric: "jobs.active"}}
 	e.readOverLimit(context.Background(), keysFlushTimeout)
-	for _, md := range append(podsOf(t, "jobs.active", "p1", "p2"), podsOf(t, "jobs.done", "p1")...) {
+	for _, md := range podsOf(t, "jobs.active", "p1", "p2") {
 		e.WriteMetrics(context.Background(), md)
 	}
 	resources := make(map[uint64]struct{})
@@ -506,14 +584,13 @@ func TestResourceAttributeWithARowForAMetricIsOutForThatMetricOnly(t *testing.T)
 	assert.Equal(t, []string{
 		" resource __name__=jobs.active",
 		" resource __name__=jobs.active",
-		" resource __name__=jobs.done",
 		" resource k8s.pod.name=p1",
 		" resource k8s.pod.name=p2",
 		" resource service.name=checkout",
 		" resource service.name=checkout",
+		"jobs.active resource k8s.pod.name=p1",
+		"jobs.active resource k8s.pod.name=p2",
 		"jobs.active resource service.name=checkout",
-		"jobs.done resource k8s.pod.name=p1",
-		"jobs.done resource service.name=checkout",
 	}, rows)
 }
 
@@ -676,7 +753,7 @@ func TestRowsOfASeriesAreTheLabelsThatTheMetricsExporterStores(t *testing.T) {
 	m := sm.Metrics().AppendEmpty()
 	m.SetName("m")
 	dp := m.SetEmptyGauge().DataPoints().AppendEmpty()
-	require.NoError(t, dp.Attributes().FromRaw(in("point", "in.all", "in.resource.and.point", "in.scope.and.point", "__name__", bucketLabel, quantileLabel)))
+	require.NoError(t, dp.Attributes().FromRaw(in("point", "in.all", "in.resource.and.point", "in.scope.and.point", "__name__", "le", "quantile")))
 
 	resource := seriesfingerprint.NewFingerprint(seriesfingerprint.ResourceFingerprintType, seriesfingerprint.InitialOffset, rm.Resource().Attributes(), map[string]string{})
 	scope := seriesfingerprint.NewFingerprint(seriesfingerprint.ScopeFingerprintType, resource.Hash(), sm.Scope().Attributes(), map[string]string{
@@ -692,15 +769,12 @@ func TestRowsOfASeriesAreTheLabelsThatTheMetricsExporterStores(t *testing.T) {
 	want := make(map[string]string)
 	for name, value := range stored {
 		// The names that the exporter adds start with two underscores. An
-		// empty or a long value is not stored here, and no value of the
-		// labels of buckets and quantiles.
-		if !strings.HasPrefix(name, "__") && name != bucketLabel && name != quantileLabel && value != "" && len(value) <= maxValueBytes {
+		// empty or a long value is not stored here.
+		if !strings.HasPrefix(name, "__") && value != "" && len(value) <= maxValueBytes {
 			want[name] = value
 		}
 	}
-	require.Contains(t, stored, bucketLabel)
-	require.Contains(t, stored, quantileLabel)
-	require.Len(t, want, 3*8+3, "eight values for each part, and the three names that the parts share")
+	require.Len(t, want, 3*8+3+2, "eight values for each part, the three names that the parts share, and le and quantile, which are labels of a gauge")
 
 	e, w := newTestWriter(t, Settings{Signal: pipeline.SignalMetrics})
 	e.WriteMetrics(context.Background(), md)
@@ -726,11 +800,11 @@ func TestRowsOfASeriesAreTheLabelsThatTheMetricsExporterStores(t *testing.T) {
 		keys[strings.Fields(k)[2]]++
 	}
 	for name := range stored {
-		if !strings.HasPrefix(name, "__") && name != bucketLabel && name != quantileLabel {
+		if !strings.HasPrefix(name, "__") {
 			assert.Equal(t, 1, keys[name], "the key %s has one context", name)
 		}
 	}
-	assert.Len(t, keys, 3*10+3)
+	assert.Len(t, keys, 3*10+3+2)
 }
 
 func TestPointThatTheMetricsExporterDoesNotStoreHasNoRows(t *testing.T) {
