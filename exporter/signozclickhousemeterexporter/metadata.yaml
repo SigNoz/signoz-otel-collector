@@ -1,6 +1,6 @@
 type: signozclickhousemeter
 display_name: SigNoz ClickHouse Meter Exporter
-description: Writes usage metrics to the `signoz_meter` ClickHouse database.
+description: Writes meter metrics to the `signoz_meter` ClickHouse database.
 github_project: SigNoz/signoz-otel-collector
 
 sending_queue:
