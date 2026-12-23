@@ -1,4 +1,4 @@
-package signozclickhousemeter
+package signozclickhousemeterexporter
 
 import (
 	"testing"

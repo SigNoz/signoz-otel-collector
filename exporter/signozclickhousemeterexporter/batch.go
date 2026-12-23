@@ -1,4 +1,4 @@
-package signozclickhousemeter
+package signozclickhousemeterexporter
 
 type batch struct {
 	samples []*sample
