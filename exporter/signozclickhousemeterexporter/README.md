@@ -19,8 +19,6 @@ The exporter writes one row per data point, with its labels, to `signoz_meter.di
 
 NaN values are dropped with a warning. Data points flagged as having no recorded value are written as `0`.
 
-A retry sends the whole batch again. If ClickHouse stored the first attempt, its data points can be counted twice.
-
 ## Scope
 
 In scope:
