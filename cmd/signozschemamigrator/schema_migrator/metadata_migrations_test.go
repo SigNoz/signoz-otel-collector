@@ -19,6 +19,8 @@ func TestMetadataMigrationsExactNature(t *testing.T) {
 			MetadataMigrations[1],
 			MetadataMigrations[2],
 			MetadataMigrations[3],
+			MetadataMigrations[4],
+			MetadataMigrations[5],
 		},
 		[]SchemaMigrationRecord{},
 	)

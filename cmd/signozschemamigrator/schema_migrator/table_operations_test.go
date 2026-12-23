@@ -3,6 +3,7 @@ package schemamigrator
 import (
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -255,6 +256,42 @@ func TestCreateMaterializedView(t *testing.T) {
 	}
 }
 
+func TestCreateView(t *testing.T) {
+	testCases := []struct {
+		name string
+		op   Operation
+		want string
+	}{
+		{
+			name: "WithParameter",
+			op: CreateViewOperation{
+				Database: "db",
+				ViewName: "view",
+				Query:    "SELECT id FROM db.table WHERE ts >= {start:Int64}",
+			},
+			want: "CREATE VIEW IF NOT EXISTS db.view AS SELECT id FROM db.table WHERE ts >= {start:Int64}",
+		},
+		{
+			name: "OnCluster",
+			op: CreateViewOperation{
+				Database: "db",
+				ViewName: "view",
+				Query:    "SELECT id FROM db.table",
+			}.OnCluster("cluster"),
+			want: "CREATE VIEW IF NOT EXISTS db.view ON CLUSTER cluster AS SELECT id FROM db.table",
+		},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			assert.Equal(t, testCase.want, testCase.op.ToSQL())
+			assert.False(t, testCase.op.IsMutation())
+			assert.True(t, testCase.op.IsIdempotent())
+			assert.True(t, testCase.op.IsLightweight())
+		})
+	}
+}
+
 func TestModifyQueryMaterializedView(t *testing.T) {
 	testCases := []struct {
 		name string
@@ -441,7 +478,8 @@ func TestCreateRefreshableMaterializedView(t *testing.T) {
 						Type: ColumnTypeInt16,
 					},
 				},
-				RefreshEvery: "1 MINUTE",
+				RefreshEvery: "1 HOUR",
+				Offset:       "5 MINUTE",
 				RandomizeFor: "10 SECOND",
 				Append:       true,
 				Empty:        true,
@@ -449,7 +487,7 @@ func TestCreateRefreshableMaterializedView(t *testing.T) {
 				SQLSecurity:  "DEFINER",
 				Query:        "SELECT id FROM db.table",
 			}.OnCluster("cluster"),
-			want: "CREATE MATERIALIZED VIEW IF NOT EXISTS db.view ON CLUSTER cluster REFRESH EVERY 1 MINUTE RANDOMIZE FOR 10 SECOND APPEND TO db.dest (id Int16) EMPTY DEFINER = admin SQL SECURITY DEFINER AS SELECT id FROM db.table",
+			want: "CREATE MATERIALIZED VIEW IF NOT EXISTS db.view ON CLUSTER cluster REFRESH EVERY 1 HOUR OFFSET 5 MINUTE RANDOMIZE FOR 10 SECOND APPEND TO db.dest (id Int16) EMPTY DEFINER = admin SQL SECURITY DEFINER AS SELECT id FROM db.table",
 		},
 	}
 

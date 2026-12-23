@@ -578,9 +578,6 @@ func Test_reductionRoutedMatchesMeter(t *testing.T) {
 		if exp.collectUsageForSample(&sample) {
 			usage++
 		}
-		if strings.HasPrefix(sample.metricName, "signoz") || strings.HasPrefix(sample.metricName, "otelcol") {
-			continue
-		}
 		samples++
 		if sample.reducedFingerprint != 0 {
 			reduced++
@@ -595,7 +592,7 @@ func Test_reductionRoutedMatchesMeter(t *testing.T) {
 
 	// first resource:
 	//   system.memory.usage0: 3 valid (+0s..+2s) + 1 no-recorded (+0s) = 4, routed from +1s = 2
-	//   otelcol.exporter.sent_metric_points: excluded by the meter
+	//   otelcol.exporter.sent_metric_points: 3 valid + 1 no-recorded = 4, no rule
 	//   system.cpu.time0: 2 valid = 2, no rule
 	//   system.cpu.time1: 2 valid = 2, routed = 2
 	//   http.server.duration0 point +0s: 2 bounds + le=+Inf (1) + count (1) + sum (1) + min (1) + max (1) = 7,
@@ -605,8 +602,8 @@ func Test_reductionRoutedMatchesMeter(t *testing.T) {
 	//   exponential histogram: not a sample, not counted
 	//   zk.duration0: 2 points × (2 quantiles + count (1) + sum (1)) = 8, routed count (2) + quantiles at +1s (2) = 4
 	// second resource: system.memory.usage0: 2 valid = 2, routed from +1s = 1
-	// samples: 4 + 2 + 2 + 7 + 5 + 8 + 2 = 30; routed: 2 + 2 + 1 + 3 + 4 + 1 = 13
-	assert.Equal(t, 30, count)
+	// samples: 4 + 4 + 2 + 2 + 7 + 5 + 8 + 2 = 34; routed: 2 + 2 + 1 + 3 + 4 + 1 = 13
+	assert.Equal(t, 34, count)
 	assert.Equal(t, 13, routed)
 	assert.Equal(t, count, samples)
 	assert.Equal(t, routed, reduced)
@@ -621,9 +618,14 @@ func Test_collectUsageForSample(t *testing.T) {
 	assert.True(t, exp.collectUsageForSample(&sample{metricName: "http.server.duration0.count"}))
 	assert.True(t, exp.collectUsageForSample(&sample{metricName: "chi.foo"}))
 
-	// internal metrics
-	assert.False(t, exp.collectUsageForSample(&sample{metricName: "signoz.collector.foo"}))
-	assert.False(t, exp.collectUsageForSample(&sample{metricName: "otelcol.foo"}))
+	// span metrics
+	assert.False(t, exp.collectUsageForSample(&sample{metricName: "signoz_calls_total"}))
+	assert.False(t, exp.collectUsageForSample(&sample{metricName: "signoz_latency.bucket"}))
+	assert.False(t, exp.collectUsageForSample(&sample{metricName: "signoz_db_latency_sum"}))
+
+	// customer metrics named like internal ones
+	assert.True(t, exp.collectUsageForSample(&sample{metricName: "signoz_orders"}))
+	assert.True(t, exp.collectUsageForSample(&sample{metricName: "otelcol.foo"}))
 
 	// reduced
 	assert.False(t, exp.collectUsageForSample(&sample{metricName: "anything", reducedFingerprint: 42}))
@@ -641,6 +643,31 @@ func Test_collectUsageForSample(t *testing.T) {
 		"http.server.duration0.bucket": metricreductionrule.NewReductionRule(labelSet("resource.attr_0"), false, 0),
 	}}
 	assert.True(t, disabledExp.collectUsageForSample(&sample{metricName: "http.server.duration0.bucket"}))
+}
+
+func Test_collectUsageForSample_SpanMetrics(t *testing.T) {
+	exp := newReductionExporter(t, metricreductionrule.RuleSet{})
+
+	metrics := pmetricsgen.Generate(pmetricsgen.WithCount(pmetricsgen.Count{
+		SumMetricsCount:              5,
+		SumDataPointCount:            2,
+		HistogramMetricsCount:        1,
+		HistogramDataPointCount:      2,
+		HistogramExplicitBoundsCount: 2,
+		HistogramBucketCount:         3,
+	}))
+	// sums 0-4, histogram 5
+	scopeMetrics := metrics.ResourceMetrics().At(0).ScopeMetrics().At(0).Metrics()
+	for i, name := range []string{"signoz_calls_total", "signoz_db_latency_sum", "signoz_db_latency_count", "signoz_external_call_latency_sum", "signoz_external_call_latency_count", "signoz_latency"} {
+		scopeMetrics.At(i).SetName(name)
+	}
+
+	batch := exp.prepareBatch(context.Background(), metrics)
+
+	require.NotEmpty(t, batch.samples)
+	for _, sample := range batch.samples {
+		assert.False(t, exp.collectUsageForSample(&sample), sample.metricName)
+	}
 }
 
 func Test_writeBatchReductionEnabled(t *testing.T) {

@@ -3,6 +3,7 @@ package metadataexporter
 import (
 	"context"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -46,8 +47,8 @@ type metadataExporter struct {
 	conn     driver.Conn
 	keyCache kash.KeyCache
 
-	// fieldKeys writes the field keys of logs and traces. It is nil unless
-	// field_values.enabled is set.
+	// fieldKeys writes the field keys and the field values of the signal.
+	// It is nil unless field_values.enabled is set.
 	fieldKeys *fieldvalues.Writer
 
 	tracesTracker  *ValueTracker
@@ -238,8 +239,8 @@ func newMetadataExporter(ctx context.Context, cfg Config, set exporter.Settings,
 		e.logsMetadataWriters = append(e.logsMetadataWriters, jsonProc)
 	}
 
-	if cfg.Enabled && cfg.FieldValues.Enabled && signal != pipeline.SignalMetrics {
-		settings := fieldvalues.Settings{Signal: signal, Conn: conn, Logger: set.Logger}
+	if cfg.Enabled && cfg.FieldValues.Enabled {
+		settings := fieldvalues.Settings{Signal: signal, Conn: conn, Logger: set.Logger, Telemetry: set.TelemetrySettings, ExporterID: set.ID.String()}
 		// Body keys follow the JSON config, so they are written only where
 		// the JSON writer runs.
 		if signal == pipeline.SignalLogs && cfg.JSON.Enabled {
@@ -249,7 +250,11 @@ func newMetadataExporter(ctx context.Context, cfg Config, set exporter.Settings,
 				MaxKeysAtLevel:          *cfg.JSON.MaxKeysAtLevel,
 			}
 		}
-		e.fieldKeys = fieldvalues.New(cfg.FieldValues, settings)
+		fieldKeys, err := fieldvalues.New(cfg.FieldValues, settings)
+		if err != nil {
+			return nil, errors.Wrap(err, "failed to create field values writer")
+		}
+		e.fieldKeys = fieldKeys
 	}
 
 	return e, nil
@@ -715,7 +720,9 @@ func (e *metadataExporter) PushTraces(ctx context.Context, td ptrace.Traces) err
 		return nil
 	}
 	if e.fieldKeys != nil {
-		e.fieldKeys.WriteTraces(td)
+		var fieldValues sync.WaitGroup
+		fieldValues.Go(func() { e.fieldKeys.WriteTraces(ctx, td) })
+		defer fieldValues.Wait()
 	}
 	stmt, err := e.conn.PrepareBatch(ctx, insertStmtQuery, driver.WithReleaseConnection())
 	if err != nil {
@@ -788,6 +795,11 @@ func (e *metadataExporter) PushTraces(ctx context.Context, td ptrace.Traces) err
 func (e *metadataExporter) PushMetrics(ctx context.Context, md pmetric.Metrics) error {
 	if !e.cfg.Enabled {
 		return nil
+	}
+	if e.fieldKeys != nil {
+		var fieldValues sync.WaitGroup
+		fieldValues.Go(func() { e.fieldKeys.WriteMetrics(ctx, md) })
+		defer fieldValues.Wait()
 	}
 	stmt, err := e.conn.PrepareBatch(ctx, insertStmtQuery, driver.WithReleaseConnection())
 	if err != nil {
@@ -887,10 +899,15 @@ func (e *metadataExporter) PushLogs(ctx context.Context, ld plog.Logs) error {
 	if !e.cfg.Enabled {
 		return nil
 	}
-	if e.fieldKeys != nil {
-		e.fieldKeys.WriteLogs(ld)
-	}
 	g, gCtx := errgroup.WithContext(ctx)
+	if e.fieldKeys != nil {
+		// The context of the push: an error of another writer must not stop
+		// the insert of the field values.
+		g.Go(func() error {
+			e.fieldKeys.WriteLogs(ctx, ld)
+			return nil
+		})
+	}
 	for _, proc := range e.logsMetadataWriters {
 		g.Go(func() error { return proc.Process(gCtx, ld) })
 	}

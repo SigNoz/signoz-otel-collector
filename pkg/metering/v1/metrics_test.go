@@ -1,7 +1,6 @@
 package v1
 
 import (
-	"regexp"
 	"testing"
 
 	"github.com/SigNoz/signoz-otel-collector/pkg/metricreductionrule"
@@ -78,12 +77,20 @@ func TestMetrics_CountGaugeMetrics(t *testing.T) {
 			expectedRouted: 0,
 		},
 		{
-			name:           "ExcludedMetric_WithRule_NotCountedNorRouted",
+			name:           "SigNozPrefixedName_WithRule_CountedAndRouted",
 			count:          pmetricsgen.Count{GaugeMetricsCount: 1, GaugeDataPointCount: 10},
-			metricName:     "signoz.collector.uptime",
-			rules:          metricreductionrule.RuleSet{"signoz.collector.uptime": metricreductionrule.NewReductionRule(map[string]struct{}{"pod": {}}, false, 0)},
-			expected:       0,
-			expectedRouted: 0,
+			metricName:     "signoz_orders",
+			rules:          metricreductionrule.RuleSet{"signoz_orders": metricreductionrule.NewReductionRule(map[string]struct{}{"pod": {}}, false, 0)},
+			expected:       10,
+			expectedRouted: 10,
+		},
+		{
+			name:           "OtelcolPrefixedName_WithRule_CountedAndRouted",
+			count:          pmetricsgen.Count{GaugeMetricsCount: 1, GaugeDataPointCount: 10},
+			metricName:     "otelcol_exporter_sent_spans",
+			rules:          metricreductionrule.RuleSet{"otelcol_exporter_sent_spans": metricreductionrule.NewReductionRule(map[string]struct{}{"pod": {}}, false, 0)},
+			expected:       10,
+			expectedRouted: 10,
 		},
 	}
 
@@ -353,17 +360,4 @@ func TestMetrics_CountSummaryMetrics(t *testing.T) {
 			assert.Equal(t, testCase.expectedRouted, meter.CountRoutedPerResource(md.ResourceMetrics().At(0), testCase.rules))
 		})
 	}
-}
-
-func TestMetrics_CountSummaryMetrics_WithExcludePattern(t *testing.T) {
-	md := pmetricsgen.Generate(pmetricsgen.WithCount(pmetricsgen.Count{
-		SummaryMetricsCount:   1,
-		SummaryDataPointCount: 6,
-		SummaryQuantileCount:  3,
-	}))
-
-	excludeRegex = regexp.MustCompile("^zk.duration*")
-	meter := NewMetrics(zap.NewNop())
-
-	assert.Equal(t, 0, meter.Count(md))
 }

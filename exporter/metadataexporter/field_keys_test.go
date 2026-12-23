@@ -112,7 +112,7 @@ func TestBodyKeysMatchTheJSONWriter(t *testing.T) {
 	}
 }
 
-func TestFieldKeysWriterIsCreatedForLogsAndTracesWhenEnabled(t *testing.T) {
+func TestFieldKeysWriterIsCreatedWhenEnabled(t *testing.T) {
 	testCases := []struct {
 		name    string
 		enabled bool
@@ -121,9 +121,10 @@ func TestFieldKeysWriterIsCreatedForLogsAndTracesWhenEnabled(t *testing.T) {
 	}{
 		{name: "Logs_Enabled", enabled: true, signal: pipeline.SignalLogs, want: true},
 		{name: "Traces_Enabled", enabled: true, signal: pipeline.SignalTraces, want: true},
-		{name: "Metrics_Enabled", enabled: true, signal: pipeline.SignalMetrics, want: false},
+		{name: "Metrics_Enabled", enabled: true, signal: pipeline.SignalMetrics, want: true},
 		{name: "Logs_Default", enabled: false, signal: pipeline.SignalLogs, want: false},
 		{name: "Traces_Default", enabled: false, signal: pipeline.SignalTraces, want: false},
+		{name: "Metrics_Default", enabled: false, signal: pipeline.SignalMetrics, want: false},
 	}
 	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {
