@@ -28,6 +28,7 @@ func createDefaultConfig() *Config {
 	return &Config{
 		Depth:            4,
 		SimThreshold:     0.4,
+		MaxClusters:      10000,
 		TimeoutConfig:    exporterhelper.NewDefaultTimeoutConfig(),
 		BackOffConfig:    configretry.NewDefaultBackOffConfig(),
 		QueueBatchConfig: configoptional.Some(exporterhelper.NewDefaultQueueConfig()),
