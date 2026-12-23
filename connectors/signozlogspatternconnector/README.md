@@ -12,7 +12,7 @@ Ends a logs pipeline and starts a `logs/patterns` one. Each batch goes into an e
 - **Resource fingerprint:** computed as the logs exporter computes `resource_fingerprint`.
 - **Pattern ID:** 64-bit FNV-1a hash of the template. It changes when a pattern widens; the change row links the old ID to the new one.
 - **Each collector mines on its own.** Collectors don't share patterns and a restart starts from an empty tree.
-- **At most `max_clusters` patterns (default 10,000):** the least recently used is dropped; if its logs come back, the pattern is learned again from scratch under a new ID, with no change row linking the two.
+- **At most `max_tracked_patterns` patterns in memory (default 10,000):** the least recently used is dropped; if its logs come back, the pattern is learned again from scratch under a new ID, with no change row linking the two.
 
 ## Pipeline
 
@@ -21,7 +21,7 @@ connectors:
   signozlogspatternconnector:
     depth: 4
     sim_threshold: 0.4
-    max_clusters: 10000   # least recently used patterns dropped beyond this; 0 keeps every pattern
+    max_tracked_patterns: 10000   # least recently used patterns dropped beyond this; 0 keeps every pattern
     # sending_queue, timeout, retry_on_failure: exporter defaults
 processors:
   signozidgenerator: {}

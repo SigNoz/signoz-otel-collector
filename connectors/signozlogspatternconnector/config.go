@@ -12,9 +12,9 @@ import (
 // Config has the miner's settings and an exporter's sending settings and
 // defaults; "sending" mines a batch and hands its rows to the next pipeline.
 type Config struct {
-	Depth        int     `mapstructure:"depth"`
-	SimThreshold float64 `mapstructure:"sim_threshold"`
-	MaxClusters  int     `mapstructure:"max_clusters"`
+	Depth              int     `mapstructure:"depth"`
+	SimThreshold       float64 `mapstructure:"sim_threshold"`
+	MaxTrackedPatterns int     `mapstructure:"max_tracked_patterns"`
 
 	exporterhelper.TimeoutConfig `mapstructure:",squash"`
 	configretry.BackOffConfig    `mapstructure:"retry_on_failure"`
@@ -26,12 +26,12 @@ type Config struct {
 
 func createDefaultConfig() *Config {
 	return &Config{
-		Depth:            4,
-		SimThreshold:     0.4,
-		MaxClusters:      10000,
-		TimeoutConfig:    exporterhelper.NewDefaultTimeoutConfig(),
-		BackOffConfig:    configretry.NewDefaultBackOffConfig(),
-		QueueBatchConfig: configoptional.Some(exporterhelper.NewDefaultQueueConfig()),
+		Depth:              4,
+		SimThreshold:       0.4,
+		MaxTrackedPatterns: 10000,
+		TimeoutConfig:      exporterhelper.NewDefaultTimeoutConfig(),
+		BackOffConfig:      configretry.NewDefaultBackOffConfig(),
+		QueueBatchConfig:   configoptional.Some(exporterhelper.NewDefaultQueueConfig()),
 	}
 }
 
@@ -47,6 +47,6 @@ func (c *Config) minerConfig() drain3miner.Config {
 	mc := drain3miner.DefaultConfig()
 	mc.Drain.Depth = c.Depth
 	mc.Drain.SimThreshold = c.SimThreshold
-	mc.Drain.MaxClusters = c.MaxClusters
+	mc.Drain.MaxClusters = c.MaxTrackedPatterns
 	return mc
 }
