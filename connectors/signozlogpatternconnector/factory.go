@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"go.opentelemetry.io/collector/component"
+	"go.opentelemetry.io/collector/config/configoptional"
 	"go.opentelemetry.io/collector/connector"
 	"go.opentelemetry.io/collector/consumer"
 	"go.opentelemetry.io/collector/exporter"
@@ -38,9 +39,9 @@ func createLogsToLogs(ctx context.Context, set connector.Settings, cfg component
 		exporter.Settings{ID: set.ID, TelemetrySettings: set.TelemetrySettings, BuildInfo: set.BuildInfo},
 		c, m.ConsumeLogs,
 		exporterhelper.WithCapabilities(m.Capabilities()),
-		exporterhelper.WithTimeout(c.TimeoutConfig),
-		exporterhelper.WithRetry(c.BackOffConfig),
-		exporterhelper.WithQueue(c.QueueBatchConfig),
+		// The default timeout would cap the next pipeline's own.
+		exporterhelper.WithTimeout(exporterhelper.TimeoutConfig{Timeout: 0}),
+		exporterhelper.WithQueue(configoptional.Some(c.QueueBatchConfig)),
 		exporterhelper.WithShutdown(m.Shutdown),
 	)
 	if err != nil {

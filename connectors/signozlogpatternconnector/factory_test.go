@@ -2,7 +2,9 @@ package signozlogpatternconnector
 
 import (
 	"context"
+	"errors"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -57,8 +59,7 @@ func TestConsumeLogs_Queue(t *testing.T) {
 			ctx := context.Background()
 			sink := &blockingSink{entered: make(chan struct{}, len(testCase.batches)), release: make(chan struct{})}
 			cfg := createDefaultConfig()
-			q := cfg.QueueBatchConfig.Get()
-			q.QueueSize = testCase.queueSize
+			cfg.QueueBatchConfig.QueueSize = testCase.queueSize
 			c, err := createLogsToLogs(ctx, connectortest.NewNopSettings(NewFactory().Type()), cfg, sink)
 			require.NoError(t, err)
 			require.NoError(t, c.Start(ctx, componenttest.NewNopHost()))
@@ -86,4 +87,23 @@ func TestConsumeLogs_Queue(t *testing.T) {
 			assert.Eventually(t, func() bool { return len(sink.AllLogs()) == testCase.wantBatches }, 5*time.Second, 10*time.Millisecond)
 		})
 	}
+}
+
+func TestConsumeLogs_NextConsumerFails_DroppedWithoutError(t *testing.T) {
+	ctx := context.Background()
+	var calls atomic.Int64
+	next, err := consumer.NewLogs(func(context.Context, plog.Logs) error {
+		calls.Add(1)
+
+		return errors.New("next pipeline failed")
+	})
+	require.NoError(t, err)
+	c, err := createLogsToLogs(ctx, connectortest.NewNopSettings(NewFactory().Type()), createDefaultConfig(), next)
+	require.NoError(t, err)
+	require.NoError(t, c.Start(ctx, componenttest.NewNopHost()))
+
+	assert.NoError(t, c.ConsumeLogs(ctx, logs("order 9 shipped")))
+	require.NoError(t, c.Shutdown(ctx))
+
+	assert.Equal(t, int64(1), calls.Load())
 }

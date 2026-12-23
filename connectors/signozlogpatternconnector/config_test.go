@@ -3,27 +3,23 @@ package signozlogpatternconnector
 import (
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/collector/component"
-	"go.opentelemetry.io/collector/config/configoptional"
+	"go.opentelemetry.io/collector/confmap"
 	"go.opentelemetry.io/collector/confmap/confmaptest"
-	"go.opentelemetry.io/collector/exporter/exporterhelper"
 
 	"github.com/SigNoz/signoz-otel-collector/connectors/signozlogpatternconnector/internal/metadata"
 )
 
 func TestLoadConfig(t *testing.T) {
 	custom := createDefaultConfig()
-	custom.Depth = 5
-	custom.SimThreshold = 0.5
-	custom.MaxTrackedPatterns = 2000
-	custom.Timeout = 10 * time.Second
-	q := custom.QueueBatchConfig.Get()
-	q.QueueSize = 500
-	q.NumConsumers = 4
+	custom.Drain.Depth = 5
+	custom.Drain.SimThreshold = 0.5
+	custom.Drain.MaxTrackedPatterns = 2000
+	custom.QueueBatchConfig.QueueSize = 500
+	custom.QueueBatchConfig.NumConsumers = 4
 
 	testCases := []struct {
 		name   string
@@ -47,15 +43,22 @@ func TestLoadConfig(t *testing.T) {
 	}
 }
 
+func TestLoadConfig_DisableQueue_Error(t *testing.T) {
+	cm := confmap.NewFromStringMap(map[string]any{"sending_queue": map[string]any{"enabled": false}})
+
+	assert.ErrorContains(t, cm.Unmarshal(NewFactory().CreateDefaultConfig()), "enabled")
+}
+
 func TestConfigValidate(t *testing.T) {
 	testCases := []struct {
 		name    string
 		edit    func(*Config)
 		wantErr string
 	}{
-		{name: "QueueDisabled_Error", edit: func(c *Config) { c.QueueBatchConfig = configoptional.None[exporterhelper.QueueBatchConfig]() }, wantErr: "sending_queue must be enabled"},
-		{name: "NegativeMaxTrackedPatterns_Error", edit: func(c *Config) { c.MaxTrackedPatterns = -1 }, wantErr: "max clusters"},
-		{name: "DepthTooSmall_Error", edit: func(c *Config) { c.Depth = 1 }, wantErr: "depth"},
+		{name: "UnknownAlgorithm_Error", edit: func(c *Config) { c.Algorithm = "spell" }, wantErr: `algorithm "spell" is invalid`},
+		{name: "EmptyAlgorithm_Error", edit: func(c *Config) { c.Algorithm = "" }, wantErr: `algorithm "" is invalid`},
+		{name: "NegativeMaxTrackedPatterns_Error", edit: func(c *Config) { c.Drain.MaxTrackedPatterns = -1 }, wantErr: "max clusters"},
+		{name: "DepthTooSmall_Error", edit: func(c *Config) { c.Drain.Depth = 1 }, wantErr: "depth"},
 	}
 	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {
