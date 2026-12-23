@@ -1,9 +1,10 @@
 signozlogpattern/DefaultConfig:
 signozlogpattern/Custom:
-  depth: 5
-  sim_threshold: 0.5
-  max_tracked_patterns: 2000
-  timeout: 10s
+  algorithm: drain
+  drain:
+    depth: 5
+    sim_threshold: 0.5
+    max_tracked_patterns: 2000
   sending_queue:
     queue_size: 500
     num_consumers: 4

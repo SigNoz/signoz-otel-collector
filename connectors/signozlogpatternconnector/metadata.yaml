@@ -1,10 +1,14 @@
 type: signozlogpattern
+display_name: SigNoz Log Pattern Connector
+description: Groups logs into patterns and emits each log's pattern.
 github_project: SigNoz/signoz-otel-collector
 
 status:
   class: connector
   stability:
     development: [logs_to_logs]
+  distributions: [signoz]
+  disable_codecov_badge: true
 
 attributes:
   change_kind:
@@ -14,7 +18,7 @@ attributes:
     enum: [new, widened]
 
 tests:
-  skip_lifecycle: true
+  config:
 
 telemetry:
   metrics:
