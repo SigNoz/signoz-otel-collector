@@ -239,8 +239,11 @@ func NewInstrumentationScope(scope pcommon.InstrumentationScope) Instrumentation
 }
 
 func (s InstrumentationScope) GetSpanAttributes() []SpanAttribute {
-	scopeFields := map[string]string{"scope.name": s.Name, "scope.version": s.Version}
+	scopeFields := make(map[string]string, len(s.Attributes)+2)
 	maps.Copy(scopeFields, s.Attributes)
+	// A read of scope.name or scope.version gives the field of the scope,
+	// and not a scope attribute with that name.
+	scopeFields["scope.name"], scopeFields["scope.version"] = s.Name, s.Version
 
 	spanAttrs := make([]SpanAttribute, 0, len(s.Attributes)+len(scopeFields))
 	for k, v := range scopeFields {
