@@ -11,12 +11,6 @@ import (
 	"go.opentelemetry.io/collector/confmap/confmaptest"
 )
 
-func withDefaults(mutate func(*Config)) Config {
-	cfg := createDefaultConfig().(*Config)
-	mutate(cfg)
-	return *cfg
-}
-
 func TestLoadConfig(t *testing.T) {
 	cm, err := confmaptest.LoadConf(filepath.Join("testdata", "config.yaml"))
 	require.NoError(t, err)
@@ -28,15 +22,7 @@ func TestLoadConfig(t *testing.T) {
 		expected  Config
 		expectErr bool
 	}{
-		{name: "Default", id: component.NewID(factory.Type()), expected: withDefaults(func(*Config) {})},
-		{
-			name: "CustomAttribute",
-			id:   component.NewIDWithName(factory.Type(), "custom_attribute"),
-			expected: withDefaults(func(c *Config) {
-				c.Logs = LogsConfig{Attribute: "log.record.uid"}
-			}),
-		},
-		{name: "EmptyAttribute_Rejected", id: component.NewIDWithName(factory.Type(), "empty_attribute"), expectErr: true},
+		{name: "Default", id: component.NewID(factory.Type()), expected: Config{}},
 		{name: "UnknownKey_Rejected", id: component.NewIDWithName(factory.Type(), "unknown"), expectErr: true},
 	}
 	for _, testCase := range testCases {

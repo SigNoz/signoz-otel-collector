@@ -10,6 +10,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/collector/pdata/pcommon"
 	"go.opentelemetry.io/collector/pdata/plog"
+
+	"github.com/SigNoz/signoz-otel-collector/constants"
 )
 
 func parseIDTime(t *testing.T, attrs pcommon.Map, key string) time.Time {
@@ -52,16 +54,15 @@ func TestProcessLogs(t *testing.T) {
 				lr.SetObservedTimestamp(pcommon.NewTimestampFromTime(testCase.ots))
 			}
 			if testCase.existing != nil {
-				require.NoError(t, lr.Attributes().PutEmpty("log.uid").FromRaw(testCase.existing))
+				require.NoError(t, lr.Attributes().PutEmpty(constants.LogIDAttributeKey).FromRaw(testCase.existing))
 			}
 
-			p := newLogsProcessor(LogsConfig{Attribute: "log.uid"})
-			_, err := p.processLogs(context.Background(), ld)
+			_, err := processLogs(context.Background(), ld)
 			require.NoError(t, err)
 
-			assert.Equal(t, testCase.expectedTime, parseIDTime(t, lr.Attributes(), "log.uid").UTC())
+			assert.Equal(t, testCase.expectedTime, parseIDTime(t, lr.Attributes(), constants.LogIDAttributeKey).UTC())
 
-			v, _ := lr.Attributes().Get("log.uid")
+			v, _ := lr.Attributes().Get(constants.LogIDAttributeKey)
 			assert.NotEqual(t, testCase.existing, v.Str())
 		})
 	}
@@ -72,10 +73,10 @@ func TestProcessLogsNoTimestamps_UsesNow(t *testing.T) {
 	lr := ld.ResourceLogs().AppendEmpty().ScopeLogs().AppendEmpty().LogRecords().AppendEmpty()
 	before := time.Now().Truncate(time.Second)
 
-	_, err := newLogsProcessor(LogsConfig{Attribute: "id"}).processLogs(context.Background(), ld)
+	_, err := processLogs(context.Background(), ld)
 	require.NoError(t, err)
 
-	assert.False(t, parseIDTime(t, lr.Attributes(), "id").Before(before))
+	assert.False(t, parseIDTime(t, lr.Attributes(), constants.LogIDAttributeKey).Before(before))
 }
 
 func TestProcessLogsUniqueIDs(t *testing.T) {
@@ -86,12 +87,12 @@ func TestProcessLogsUniqueIDs(t *testing.T) {
 		lrs.AppendEmpty().SetTimestamp(ts)
 	}
 
-	_, err := newLogsProcessor(LogsConfig{Attribute: "id"}).processLogs(context.Background(), ld)
+	_, err := processLogs(context.Background(), ld)
 	require.NoError(t, err)
 
 	seen := map[string]struct{}{}
 	for i := 0; i < lrs.Len(); i++ {
-		v, ok := lrs.At(i).Attributes().Get("id")
+		v, ok := lrs.At(i).Attributes().Get(constants.LogIDAttributeKey)
 		require.True(t, ok)
 		seen[v.Str()] = struct{}{}
 	}

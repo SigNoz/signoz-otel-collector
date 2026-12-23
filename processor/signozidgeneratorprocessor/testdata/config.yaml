@@ -1,10 +1,4 @@
 signozidgenerator:
-signozidgenerator/custom_attribute:
-  logs:
-    attribute: log.record.uid
-signozidgenerator/empty_attribute:
-  logs:
-    attribute: ""
 signozidgenerator/unknown:
   logs:
     unknown_key: true
