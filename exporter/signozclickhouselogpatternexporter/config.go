@@ -1,4 +1,4 @@
-package signozlogpatternexporter
+package signozclickhouselogpatternexporter
 
 import (
 	"errors"
@@ -7,7 +7,7 @@ import (
 	"go.opentelemetry.io/collector/config/configretry"
 	"go.opentelemetry.io/collector/exporter/exporterhelper"
 
-	"github.com/SigNoz/signoz-otel-collector/exporter/signozlogpatternexporter/internal/metadata"
+	"github.com/SigNoz/signoz-otel-collector/exporter/signozclickhouselogpatternexporter/internal/metadata"
 )
 
 type Config struct {

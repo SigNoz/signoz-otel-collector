@@ -16,14 +16,14 @@ import (
 
 func NewSettings(tt *componenttest.Telemetry) exporter.Settings {
 	set := exportertest.NewNopSettings(exportertest.NopType)
-	set.ID = component.NewID(component.MustNewType("signozlogpatternexporter"))
+	set.ID = component.NewID(component.MustNewType("signozclickhouselogpattern"))
 	set.TelemetrySettings = tt.NewTelemetrySettings()
 	return set
 }
 
-func AssertEqualSignozlogpatternexporterFlushDuration(t *testing.T, tt *componenttest.Telemetry, dps []metricdata.HistogramDataPoint[float64], opts ...metricdatatest.Option) {
+func AssertEqualSignozclickhouselogpatternFlushDuration(t *testing.T, tt *componenttest.Telemetry, dps []metricdata.HistogramDataPoint[float64], opts ...metricdatatest.Option) {
 	want := metricdata.Metrics{
-		Name:        "otelcol.signozlogpatternexporter.flush.duration",
+		Name:        "otelcol.signozclickhouselogpattern.flush.duration",
 		Description: "Time to write one batch's rows to ClickHouse. [Alpha]",
 		Unit:        "s",
 		Data: metricdata.Histogram[float64]{
@@ -31,14 +31,14 @@ func AssertEqualSignozlogpatternexporterFlushDuration(t *testing.T, tt *componen
 			DataPoints:  dps,
 		},
 	}
-	got, err := tt.GetMetric("otelcol.signozlogpatternexporter.flush.duration")
+	got, err := tt.GetMetric("otelcol.signozclickhouselogpattern.flush.duration")
 	require.NoError(t, err)
 	metricdatatest.AssertEqual(t, want, got, opts...)
 }
 
-func AssertEqualSignozlogpatternexporterRows(t *testing.T, tt *componenttest.Telemetry, dps []metricdata.DataPoint[int64], opts ...metricdatatest.Option) {
+func AssertEqualSignozclickhouselogpatternRows(t *testing.T, tt *componenttest.Telemetry, dps []metricdata.DataPoint[int64], opts ...metricdatatest.Option) {
 	want := metricdata.Metrics{
-		Name:        "otelcol.signozlogpatternexporter.rows",
+		Name:        "otelcol.signozclickhouselogpattern.rows",
 		Description: "Rows given to an insert, by outcome. A retried batch counts again. [Alpha]",
 		Unit:        "{row}",
 		Data: metricdata.Sum[int64]{
@@ -47,7 +47,7 @@ func AssertEqualSignozlogpatternexporterRows(t *testing.T, tt *componenttest.Tel
 			DataPoints:  dps,
 		},
 	}
-	got, err := tt.GetMetric("otelcol.signozlogpatternexporter.rows")
+	got, err := tt.GetMetric("otelcol.signozclickhouselogpattern.rows")
 	require.NoError(t, err)
 	metricdatatest.AssertEqual(t, want, got, opts...)
 }

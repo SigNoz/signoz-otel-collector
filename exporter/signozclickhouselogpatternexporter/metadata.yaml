@@ -1,4 +1,4 @@
-type: signozlogpatternexporter
+type: signozclickhouselogpattern
 display_name: SigNoz Log Pattern Exporter
 description: Writes log pattern mappings, templates and evolutions to the `signoz_logs` ClickHouse database.
 github_project: SigNoz/signoz-otel-collector
@@ -30,7 +30,7 @@ attributes:
 
 telemetry:
   metrics:
-    signozlogpatternexporter.flush.duration:
+    signozclickhouselogpattern.flush.duration:
       enabled: true
       stability: alpha
       prefix: otelcol.
@@ -40,7 +40,7 @@ telemetry:
         value_type: double
         bucket_boundaries: [0.01, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30]
 
-    signozlogpatternexporter.rows:
+    signozclickhouselogpattern.rows:
       enabled: true
       stability: alpha
       prefix: otelcol.

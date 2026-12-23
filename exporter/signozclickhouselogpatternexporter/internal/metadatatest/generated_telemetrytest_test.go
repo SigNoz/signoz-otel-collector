@@ -11,7 +11,7 @@ import (
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata/metricdatatest"
 
-	"github.com/SigNoz/signoz-otel-collector/exporter/signozlogpatternexporter/internal/metadata"
+	"github.com/SigNoz/signoz-otel-collector/exporter/signozclickhouselogpatternexporter/internal/metadata"
 	"go.opentelemetry.io/collector/component/componenttest"
 )
 
@@ -20,15 +20,15 @@ func TestSetupTelemetry(t *testing.T) {
 	tb, err := metadata.NewTelemetryBuilder(testTel.NewTelemetrySettings())
 	require.NoError(t, err)
 	defer tb.Shutdown()
-	require.NoError(t, tb.RegisterSignozlogpatternexporterRowsCallback(func(_ context.Context, observer metric.Int64Observer) error {
+	require.NoError(t, tb.RegisterSignozclickhouselogpatternRowsCallback(func(_ context.Context, observer metric.Int64Observer) error {
 		observer.Observe(1)
 		return nil
 	}))
-	tb.SignozlogpatternexporterFlushDuration.Record(context.Background(), 1)
-	AssertEqualSignozlogpatternexporterFlushDuration(t, testTel,
+	tb.SignozclickhouselogpatternFlushDuration.Record(context.Background(), 1)
+	AssertEqualSignozclickhouselogpatternFlushDuration(t, testTel,
 		[]metricdata.HistogramDataPoint[float64]{{}}, metricdatatest.IgnoreValue(),
 		metricdatatest.IgnoreTimestamp())
-	AssertEqualSignozlogpatternexporterRows(t, testTel,
+	AssertEqualSignozclickhouselogpatternRows(t, testTel,
 		[]metricdata.DataPoint[int64]{{Value: 1}},
 		metricdatatest.IgnoreTimestamp())
 

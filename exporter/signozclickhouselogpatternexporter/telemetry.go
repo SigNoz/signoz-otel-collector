@@ -1,4 +1,4 @@
-package signozlogpatternexporter
+package signozclickhouselogpatternexporter
 
 import (
 	"context"
@@ -9,7 +9,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 
-	"github.com/SigNoz/signoz-otel-collector/exporter/signozlogpatternexporter/internal/metadata"
+	"github.com/SigNoz/signoz-otel-collector/exporter/signozclickhouselogpatternexporter/internal/metadata"
 )
 
 const (
@@ -46,7 +46,7 @@ func newTelemetry(settings component.TelemetrySettings, e *logsExporter) (*metad
 	}
 
 	err = errors.Join(
-		builder.RegisterSignozlogpatternexporterRowsCallback(func(_ context.Context, o metric.Int64Observer) error {
+		builder.RegisterSignozclickhouselogpatternRowsCallback(func(_ context.Context, o metric.Int64Observer) error {
 			for k := range kindCount {
 				for r := range resultCount {
 					o.Observe(e.rows[k][r].Load(), rowAttrs[k][r])

@@ -1,4 +1,4 @@
-package signozlogpatternexporter
+package signozclickhouselogpatternexporter
 
 import (
 	"bytes"
@@ -9,7 +9,7 @@ import (
 	"github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 
-	"github.com/SigNoz/signoz-otel-collector/exporter/signozlogpatternexporter/internal/sqltemplates"
+	"github.com/SigNoz/signoz-otel-collector/exporter/signozclickhouselogpatternexporter/internal/sqltemplates"
 )
 
 type mappingRow struct {

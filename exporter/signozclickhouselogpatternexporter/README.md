@@ -9,7 +9,7 @@ Writes log pattern mappings, templates and evolutions to the `signoz_logs` Click
 | ------------- |-----------|
 | Stability     | [development]: logs   |
 | Distributions | [signoz] |
-| Issues        | [![Open issues](https://img.shields.io/github/issues-search/SigNoz/signoz-otel-collector?query=is%3Aissue%20is%3Aopen%20label%3Aexporter%2Fsignozlogpattern%20&label=open&color=orange&logo=opentelemetry)](https://github.com/SigNoz/signoz-otel-collector/issues?q=is%3Aopen+is%3Aissue+label%3Aexporter%2Fsignozlogpattern) [![Closed issues](https://img.shields.io/github/issues-search/SigNoz/signoz-otel-collector?query=is%3Aissue%20is%3Aclosed%20label%3Aexporter%2Fsignozlogpattern%20&label=closed&color=blue&logo=opentelemetry)](https://github.com/SigNoz/signoz-otel-collector/issues?q=is%3Aclosed+is%3Aissue+label%3Aexporter%2Fsignozlogpattern) |
+| Issues        | [![Open issues](https://img.shields.io/github/issues-search/SigNoz/signoz-otel-collector?query=is%3Aissue%20is%3Aopen%20label%3Aexporter%2Fsignozclickhouselogpattern%20&label=open&color=orange&logo=opentelemetry)](https://github.com/SigNoz/signoz-otel-collector/issues?q=is%3Aopen+is%3Aissue+label%3Aexporter%2Fsignozclickhouselogpattern) [![Closed issues](https://img.shields.io/github/issues-search/SigNoz/signoz-otel-collector?query=is%3Aissue%20is%3Aclosed%20label%3Aexporter%2Fsignozclickhouselogpattern%20&label=closed&color=blue&logo=opentelemetry)](https://github.com/SigNoz/signoz-otel-collector/issues?q=is%3Aclosed+is%3Aissue+label%3Aexporter%2Fsignozclickhouselogpattern) |
 
 [development]: https://github.com/open-telemetry/opentelemetry-collector/blob/main/docs/component-stability.md#development
 [signoz]: 
@@ -56,7 +56,7 @@ connectors:
   signozlogpattern: {}
 
 exporters:
-  signozlogpatternexporter:
+  signozclickhouselogpattern:
     dsn: tcp://clickhouse:9000?async_insert=1&wait_for_async_insert=1
 
 service:
@@ -68,7 +68,7 @@ service:
     logs/patterns:
       receivers: [signozlogpattern]
       processors: [batch]
-      exporters: [signozlogpatternexporter]
+      exporters: [signozclickhouselogpattern]
 ```
 
 ## Telemetry

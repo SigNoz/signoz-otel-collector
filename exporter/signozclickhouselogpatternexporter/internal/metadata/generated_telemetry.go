@@ -15,21 +15,21 @@ import (
 )
 
 func Meter(settings component.TelemetrySettings) metric.Meter {
-	return settings.MeterProvider.Meter("github.com/SigNoz/signoz-otel-collector/exporter/signozlogpatternexporter")
+	return settings.MeterProvider.Meter("github.com/SigNoz/signoz-otel-collector/exporter/signozclickhouselogpatternexporter")
 }
 
 func Tracer(settings component.TelemetrySettings) trace.Tracer {
-	return settings.TracerProvider.Tracer("github.com/SigNoz/signoz-otel-collector/exporter/signozlogpatternexporter")
+	return settings.TracerProvider.Tracer("github.com/SigNoz/signoz-otel-collector/exporter/signozclickhouselogpatternexporter")
 }
 
 // TelemetryBuilder provides an interface for components to report telemetry
 // as defined in metadata and user config.
 type TelemetryBuilder struct {
-	meter                                 metric.Meter
-	mu                                    sync.Mutex
-	registrations                         []metric.Registration
-	SignozlogpatternexporterFlushDuration metric.Float64Histogram
-	SignozlogpatternexporterRows          metric.Int64ObservableCounter
+	meter                                   metric.Meter
+	mu                                      sync.Mutex
+	registrations                           []metric.Registration
+	SignozclickhouselogpatternFlushDuration metric.Float64Histogram
+	SignozclickhouselogpatternRows          metric.Int64ObservableCounter
 }
 
 // TelemetryBuilderOption applies changes to default builder.
@@ -43,12 +43,12 @@ func (tbof telemetryBuilderOptionFunc) apply(mb *TelemetryBuilder) {
 	tbof(mb)
 }
 
-// RegisterSignozlogpatternexporterRowsCallback sets callback for observable SignozlogpatternexporterRows metric.
-func (builder *TelemetryBuilder) RegisterSignozlogpatternexporterRowsCallback(cb metric.Int64Callback) error {
+// RegisterSignozclickhouselogpatternRowsCallback sets callback for observable SignozclickhouselogpatternRows metric.
+func (builder *TelemetryBuilder) RegisterSignozclickhouselogpatternRowsCallback(cb metric.Int64Callback) error {
 	reg, err := builder.meter.RegisterCallback(func(ctx context.Context, o metric.Observer) error {
-		cb(ctx, &observerInt64{inst: builder.SignozlogpatternexporterRows, obs: o})
+		cb(ctx, &observerInt64{inst: builder.SignozclickhouselogpatternRows, obs: o})
 		return nil
-	}, builder.SignozlogpatternexporterRows)
+	}, builder.SignozclickhouselogpatternRows)
 	if err != nil {
 		return err
 	}
@@ -86,15 +86,15 @@ func NewTelemetryBuilder(settings component.TelemetrySettings, options ...Teleme
 	}
 	builder.meter = Meter(settings)
 	var err, errs error
-	builder.SignozlogpatternexporterFlushDuration, err = builder.meter.Float64Histogram(
-		"otelcol.signozlogpatternexporter.flush.duration",
+	builder.SignozclickhouselogpatternFlushDuration, err = builder.meter.Float64Histogram(
+		"otelcol.signozclickhouselogpattern.flush.duration",
 		metric.WithDescription("Time to write one batch's rows to ClickHouse. [Alpha]"),
 		metric.WithUnit("s"),
 		metric.WithExplicitBucketBoundaries([]float64{0.01, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30}...),
 	)
 	errs = errors.Join(errs, err)
-	builder.SignozlogpatternexporterRows, err = builder.meter.Int64ObservableCounter(
-		"otelcol.signozlogpatternexporter.rows",
+	builder.SignozclickhouselogpatternRows, err = builder.meter.Int64ObservableCounter(
+		"otelcol.signozclickhouselogpattern.rows",
 		metric.WithDescription("Rows given to an insert, by outcome. A retried batch counts again. [Alpha]"),
 		metric.WithUnit("{row}"),
 	)

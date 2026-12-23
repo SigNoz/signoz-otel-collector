@@ -1,4 +1,4 @@
-package signozlogpatternexporter
+package signozclickhouselogpatternexporter
 
 import (
 	"context"
@@ -15,8 +15,8 @@ import (
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata/metricdatatest"
 
-	"github.com/SigNoz/signoz-otel-collector/exporter/signozlogpatternexporter/internal/metadata"
-	"github.com/SigNoz/signoz-otel-collector/exporter/signozlogpatternexporter/internal/metadatatest"
+	"github.com/SigNoz/signoz-otel-collector/exporter/signozclickhouselogpatternexporter/internal/metadata"
+	"github.com/SigNoz/signoz-otel-collector/exporter/signozclickhouselogpatternexporter/internal/metadatatest"
 	lp "github.com/SigNoz/signoz-otel-collector/pkg/logpattern"
 )
 
@@ -147,7 +147,7 @@ func TestPush(t *testing.T) {
 				require.Len(t, st.mappings, 2)
 				assert.Equal(t, mappingRow{bucket: 1797539400, patternID: 7, fingerprint: "fp-up-1", ts: 1797539401_000000000, logID: "up-1"}, st.mappings[0])
 			}
-			metadatatest.AssertEqualSignozlogpatternexporterRows(t, tt, rowPoints(testCase.wantWritten, testCase.wantFailed), metricdatatest.IgnoreTimestamp())
+			metadatatest.AssertEqualSignozclickhouselogpatternRows(t, tt, rowPoints(testCase.wantWritten, testCase.wantFailed), metricdatatest.IgnoreTimestamp())
 		})
 	}
 }

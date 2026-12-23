@@ -1,4 +1,4 @@
-package signozlogpatternexporter
+package signozclickhouselogpatternexporter
 
 import (
 	"context"
@@ -11,7 +11,7 @@ import (
 	"go.opentelemetry.io/collector/pdata/plog"
 	"go.opentelemetry.io/otel/attribute"
 
-	"github.com/SigNoz/signoz-otel-collector/exporter/signozlogpatternexporter/internal/metadata"
+	"github.com/SigNoz/signoz-otel-collector/exporter/signozclickhouselogpatternexporter/internal/metadata"
 	lp "github.com/SigNoz/signoz-otel-collector/pkg/logpattern"
 	"github.com/SigNoz/signoz-otel-collector/pkg/timebucketedset"
 )
@@ -97,7 +97,7 @@ func (e *logsExporter) push(ctx context.Context, ld plog.Logs) error {
 		e.markWritten(b.templates)
 	}
 
-	e.telemetry.SignozlogpatternexporterFlushDuration.Record(ctx, time.Since(start).Seconds())
+	e.telemetry.SignozclickhouselogpatternFlushDuration.Record(ctx, time.Since(start).Seconds())
 	e.count(kindMapping, len(b.mappings), mErr)
 	e.count(kindTemplate, len(b.templates), tErr)
 	e.count(kindEvolution, len(b.evolutions), eErr)
