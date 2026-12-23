@@ -884,6 +884,8 @@ github.com/google/go-tpm-tools v0.4.7/go.mod h1:gSyXTZHe3fgbzb6WEGd90QucmsnT1SRd
 github.com/google/gofuzz v1.0.0/go.mod h1:dBl0BpW6vV/+mYPU4Po3pmUjxk6FQPldtuIdl/M65Eg=
 github.com/google/gofuzz v1.2.0 h1:xRy4A+RhZaiKjJ1bPfwQ8sedCA+YS2YcCHW6ec7JMi0=
 github.com/google/gofuzz v1.2.0/go.mod h1:dBl0BpW6vV/+mYPU4Po3pmUjxk6FQPldtuIdl/M65Eg=
+github.com/google/jsonschema-go v0.4.3 h1:/DBOLZTfDow7pe2GmaJNhltueGTtDKICi8V8p+DQPd0=
+github.com/google/jsonschema-go v0.4.3/go.mod h1:r5quNTdLOYEz95Ru18zA0ydNbBuYoo9tgaYcxEYhJVE=
 github.com/google/martian/v3 v3.3.3 h1:DIhPTQrbPkgs2yJYdXU/eNACCG5DVQjySNRNlflZ9Fc=
 github.com/google/martian/v3 v3.3.3/go.mod h1:iEPrYcgCF7jA9OtScMFQyAlZZ4YXTKEtJ1E6RWzmBA0=
 github.com/google/pprof v0.0.0-20240227163752-401108e1b7e7/go.mod h1:czg5+yv1E0ZGTi6S6vVK1mke0fV+FaUhNGcd6VRS9Ik=
@@ -1949,6 +1951,8 @@ github.com/sagikazarmark/locafero v0.4.0 h1:HApY1R9zGo4DBgr7dqsTH/JJxLTTsOt7u6ke
 github.com/sagikazarmark/locafero v0.4.0/go.mod h1:Pe1W6UlPYUk/+wc/6KFhbORCfqzgYEpgQ3O5fPuL3H4=
 github.com/sagikazarmark/slog-shim v0.1.0 h1:diDBnUNK9N/354PgrxMywXnAwEr1QZcOr6gto+ugjYE=
 github.com/sagikazarmark/slog-shim v0.1.0/go.mod h1:SrcSrq8aKtyuqEI1uvTDTK1arOWRIczQRv+GVI1AkeQ=
+github.com/santhosh-tekuri/jsonschema/v6 v6.0.3 h1:1EYB5IzjZawrrnELUi78f9fPu57HuXjmddZPjrls/28=
+github.com/santhosh-tekuri/jsonschema/v6 v6.0.3/go.mod h1:JXeL+ps8p7/KNMjDQk3TCwPpBy0wYklyWTfbkIzdIFU=
 github.com/scaleway/scaleway-sdk-go v1.39.0 h1:HCoThqjNYqx+tFcI+JadoqdRN5UBHmC4Ee9lgqEqglw=
 github.com/scaleway/scaleway-sdk-go v1.39.0/go.mod h1:ly2TNjJyW0SouDBZcQb2aNgqJYqI5t3BZF/UzBKFZ8o=
 github.com/sean-/seed v0.0.0-20170313163322-e2103e2c3529 h1:nn5Wsu0esKSJiIVhscUtVbo7ada43DJhG55ua/hjS5I=
@@ -2159,6 +2163,8 @@ go.opentelemetry.io/auto/sdk v1.2.1/go.mod h1:KRTj+aOaElaLi+wW1kO/DZRXwkF4C5xPbE
 go.opentelemetry.io/collector v0.119.0 h1:n8ltRLteaUKjyY3E+3JbiaPG4gwL2pjNIcUvXmRA0Ko=
 go.opentelemetry.io/collector/client v1.72.0 h1:ianVYtVysrVmZw+BNl0w1H5RUCzAzifH7VyknImXDkM=
 go.opentelemetry.io/collector/client v1.72.0/go.mod h1:FjB0zJMTdzAExlyPQSrV4Us5jnSsizZi9tbl0fV/PrY=
+go.opentelemetry.io/collector/cmd/mdatagen v0.166.0 h1:IiKYJG1Cy1G3Ow/xl9M3uVBEpqGZV6FFUElZYReYG2A=
+go.opentelemetry.io/collector/cmd/mdatagen v0.166.0/go.mod h1:EJGUwztjxdT/3ahfMB0eB4rwYF9Wg96rBGn50xv/gTE=
 go.opentelemetry.io/collector/component v1.72.0 h1:bAD/qOQK0JVnk+RRJWznM3LPlD+WPSw0/YzFfCLtu8I=
 go.opentelemetry.io/collector/component v1.72.0/go.mod h1:YxS2wDBHMzI+I4NiPydER7phHkYk7eyiUt8yI+Ih8PE=
 go.opentelemetry.io/collector/component/componentstatus v0.166.0 h1:F3agfZS6XjTKWQbxgKxwexhtKjlNlqk1s1TLeKr04xk=
@@ -2265,6 +2271,8 @@ go.opentelemetry.io/collector/internal/fanoutconsumer v0.166.0 h1:cQpsFFBH/yinS4
 go.opentelemetry.io/collector/internal/fanoutconsumer v0.166.0/go.mod h1:+ZNkvf57gsNMnNvhL0/wBVvo6o71JdWlMI9lYeU8fs8=
 go.opentelemetry.io/collector/internal/memorylimiter v0.166.0 h1:Ya2iEQ5x1EQxzRN9nNPi80Imbup3VEfsaU0e57l3Enc=
 go.opentelemetry.io/collector/internal/memorylimiter v0.166.0/go.mod h1:rYWquE329GumYSuCCKPI5Whm/DJHJqPOTOlXEM8+bIc=
+go.opentelemetry.io/collector/internal/schemagen v0.166.0 h1:65EA7kRYg1Ga6xLD7wM5T5CgeMDBxMlcaina7dfPQuw=
+go.opentelemetry.io/collector/internal/schemagen v0.166.0/go.mod h1:JK7gZTPJ9VfydDs+T8b13wu35yQwu1rtFGuNVetV2YQ=
 go.opentelemetry.io/collector/internal/sharedcomponent v0.166.0 h1:0GcYuyMZwfeAJKaQbPA660uWgGPtKdmn2yqwvWV41WQ=
 go.opentelemetry.io/collector/internal/sharedcomponent v0.166.0/go.mod h1:X1J+Wtdu7IK6PDuBO+916rrkFh5zCeC5OjAtKhBtzz0=
 go.opentelemetry.io/collector/internal/statusutil v0.166.0 h1:NIhKDtFhCnQg821YzFT0PZuHuLRk31nCKBtQRD1fLug=
@@ -2686,8 +2694,8 @@ golang.org/x/tools v0.1.12/go.mod h1:hNGJHUnrk76NpqgfD5Aqm5Crs+Hm0VOH/i9J2+nxYbc
 golang.org/x/tools v0.6.0/go.mod h1:Xwgl3UAJ/d3gWutnCtw505GrjyAbvKui8lOU390QaIU=
 golang.org/x/tools v0.13.0/go.mod h1:HvlwmtVNQAhOuCjW7xxvovg8wbNq7LwfXh/k7wXUl58=
 golang.org/x/tools v0.21.1-0.20240508182429-e35e4ccd0d2d/go.mod h1:aiJjzUbINMkxbQROHiO6hDPo2LHcIPhhQsa9DLh0yGk=
-golang.org/x/tools v0.52.0 h1:ryxg4U63oaUYk7uOLTF37n43f4qgtGvqV4Ioit1BaEs=
-golang.org/x/tools v0.52.0/go.mod h1:ItcP5UNaVGG+Yc4eIYmaFLNJ4soEopkx5Y2d4lcEurs=
+golang.org/x/tools v0.53.0 h1:T3bIVp3zjHG9/aEiFk6BXxFh5/Vcbk7JA5hRq1cG8IU=
+golang.org/x/tools v0.53.0/go.mod h1:vg+Vrb7y5mTTtxZLTdbTK8G745wcaLcsCtgCWgQONCI=
 golang.org/x/tools/godoc v0.1.0-deprecated h1:o+aZ1BOj6Hsx/GBdJO/s815sqftjSnrZZwyYTHODvtk=
 golang.org/x/tools/godoc v0.1.0-deprecated/go.mod h1:qM63CriJ961IHWmnWa9CjZnBndniPt4a3CK0PVB9bIg=
 golang.org/x/xerrors v0.0.0-20190717185122-a985d3407aa7/go.mod h1:I/5z698sn9Ka8TeJc9MKroUUfqBBauWjQqLJ2OPfmY0=

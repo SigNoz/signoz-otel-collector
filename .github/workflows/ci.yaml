@@ -38,3 +38,26 @@ jobs:
       PRIMUS_REF: main
       GO_VERSION: 1.27
       GO_LINT_TIMEOUT: 30m0s
+  generate:
+    if: |
+      (github.event_name == 'pull_request' && ! github.event.pull_request.head.repo.fork && github.event.pull_request.user.login != 'dependabot[bot]' && ! contains(github.event.pull_request.labels.*.name, 'safe-to-test')) ||
+      (github.event_name == 'pull_request_target' && contains(github.event.pull_request.labels.*.name, 'safe-to-test'))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: self-checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          repository: ${{ github.event.pull_request.head.repo.full_name }}
+          persist-credentials: false
+      - name: go-install
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: "1.27"
+      - name: generate
+        run: |
+          make generate
+          git add --intent-to-add .
+          git diff --compact-summary --exit-code || (echo; echo "Generated files are out of date. Run 'make generate' and commit the changes."; exit 1)

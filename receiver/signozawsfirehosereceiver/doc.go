@@ -11,6 +11,6 @@
 // More details can be found at:
 // https://docs.aws.amazon.com/firehose/latest/dev/httpdeliveryrequestresponse.html
 
-//go:generate mdatagen metadata.yaml
+//go:generate go tool mdatagen metadata.yaml
 
 package signozawsfirehosereceiver // import "github.com/SigNoz/signoz-otel-collector/receiver/signozawsfirehosereceiver"
