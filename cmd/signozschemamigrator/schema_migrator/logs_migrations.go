@@ -739,5 +739,108 @@ ORDER BY name ASC`,
 			},
 		},
 	},
-	// Next migration id will be 2009
+	{
+		MigrationID: 2009,
+		UpItems: []Operation{
+			CreateTableOperation{
+				Database: "signoz_logs",
+				Table:    "log_pattern_mappings",
+				Columns:  logPatternMappingsColumns,
+				Engine: MergeTree{
+					PartitionBy: "toDate(timestamp / 1000000000)",
+					OrderBy:     "(ts_bucket_start, pattern_id, resource_fingerprint, timestamp, log_id)",
+					TTL:         "toDateTime(timestamp / 1000000000) + toIntervalDay(15)",
+					Settings:    TableSettings{{Name: "ttl_only_drop_parts", Value: "1"}},
+				},
+			},
+			CreateTableOperation{
+				Database: "signoz_logs",
+				Table:    "distributed_log_pattern_mappings",
+				Columns:  logPatternMappingsColumns,
+				Engine: Distributed{
+					Database:    "signoz_logs",
+					Table:       "log_pattern_mappings",
+					ShardingKey: "cityHash64(log_id)",
+				},
+			},
+			CreateTableOperation{
+				Database: "signoz_logs",
+				Table:    "log_pattern_templates",
+				Columns:  logPatternTemplatesColumns,
+				Engine: ReplacingMergeTree{
+					MergeTree: MergeTree{
+						PartitionBy: "toDate(ts_bucket_start)",
+						OrderBy:     "(ts_bucket_start, pattern_id)",
+						TTL:         "toDateTime(ts_bucket_start) + toIntervalDay(15)",
+						Settings:    TableSettings{{Name: "ttl_only_drop_parts", Value: "1"}},
+					},
+					Version: "updated_at",
+				},
+			},
+			CreateTableOperation{
+				Database: "signoz_logs",
+				Table:    "distributed_log_pattern_templates",
+				Columns:  logPatternTemplatesColumns,
+				Engine: Distributed{
+					Database:    "signoz_logs",
+					Table:       "log_pattern_templates",
+					ShardingKey: "cityHash64(pattern_id)",
+				},
+			},
+			CreateTableOperation{
+				Database: "signoz_logs",
+				Table:    "log_pattern_evolutions",
+				Columns:  logPatternEvolutionsColumns,
+				Engine: ReplacingMergeTree{
+					MergeTree: MergeTree{
+						PartitionBy: "toDate(timestamp / 1000000000)",
+						OrderBy:     "(from_id, to_id)",
+						TTL:         "toDateTime(timestamp / 1000000000) + toIntervalDay(15)",
+						Settings:    TableSettings{{Name: "ttl_only_drop_parts", Value: "1"}},
+					},
+					Version: "timestamp",
+				},
+			},
+			CreateTableOperation{
+				Database: "signoz_logs",
+				Table:    "distributed_log_pattern_evolutions",
+				Columns:  logPatternEvolutionsColumns,
+				Engine: Distributed{
+					Database:    "signoz_logs",
+					Table:       "log_pattern_evolutions",
+					ShardingKey: "cityHash64(from_id)",
+				},
+			},
+		},
+		DownItems: []Operation{
+			DropTableOperation{Database: "signoz_logs", Table: "distributed_log_pattern_evolutions"},
+			DropTableOperation{Database: "signoz_logs", Table: "log_pattern_evolutions"},
+			DropTableOperation{Database: "signoz_logs", Table: "distributed_log_pattern_templates"},
+			DropTableOperation{Database: "signoz_logs", Table: "log_pattern_templates"},
+			DropTableOperation{Database: "signoz_logs", Table: "distributed_log_pattern_mappings"},
+			DropTableOperation{Database: "signoz_logs", Table: "log_pattern_mappings"},
+		},
+	},
+	// Next migration id will be 2010
+}
+
+var logPatternMappingsColumns = []Column{
+	{Name: "ts_bucket_start", Type: ColumnTypeUInt64, Codec: "DoubleDelta, LZ4"},
+	{Name: "pattern_id", Type: ColumnTypeUInt64},
+	{Name: "resource_fingerprint", Type: LowCardinalityColumnType{ColumnTypeString}},
+	{Name: "timestamp", Type: ColumnTypeUInt64, Codec: "DoubleDelta, LZ4"},
+	{Name: "log_id", Type: ColumnTypeString, Codec: "ZSTD(1)"},
+}
+
+var logPatternTemplatesColumns = []Column{
+	{Name: "ts_bucket_start", Type: ColumnTypeUInt64, Codec: "DoubleDelta, LZ4"},
+	{Name: "pattern_id", Type: ColumnTypeUInt64},
+	{Name: "template", Type: ColumnTypeString, Codec: "ZSTD(1)"},
+	{Name: "updated_at", Type: DateTimeColumnType{}, Default: "now()"},
+}
+
+var logPatternEvolutionsColumns = []Column{
+	{Name: "from_id", Type: ColumnTypeUInt64},
+	{Name: "to_id", Type: ColumnTypeUInt64},
+	{Name: "timestamp", Type: ColumnTypeUInt64},
 }
