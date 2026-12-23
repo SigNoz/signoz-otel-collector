@@ -24,5 +24,5 @@ Builds on [`components`](components.md).
 
 ## README
 
-- The description says where the data is written.
+- The introduction says where the data is written.
 - **Configuration** links to `exporterhelper` for its settings.
