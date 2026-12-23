@@ -19,6 +19,7 @@ const (
 	testDataSetDefault testDataSet = iota
 	testDataSetAll
 	testDataSetNone
+	testDataSetReag
 )
 
 func TestMetricsBuilder(t *testing.T) {
@@ -35,6 +36,11 @@ func TestMetricsBuilder(t *testing.T) {
 			name:        "all_set",
 			metricsSet:  testDataSetAll,
 			resAttrsSet: testDataSetAll,
+		},
+		{
+			name:        "reaggregate_set",
+			metricsSet:  testDataSetReag,
+			resAttrsSet: testDataSetReag,
 		},
 		{
 			name:        "none_set",
@@ -60,148 +66,338 @@ func TestMetricsBuilder(t *testing.T) {
 			settings := receivertest.NewNopSettings(receivertest.NopType)
 			settings.Logger = zap.New(observedZapCore)
 			mb := NewMetricsBuilder(loadMetricsBuilderConfig(t, tt.name), settings, WithStartTime(start))
+			aggMap := make(map[string]string) // contains the aggregation strategies for each metric name
+			aggMap["clickhouse.view_refresh.exception"] = mb.metricClickhouseViewRefreshException.config.AggregationStrategy
+			aggMap["clickhouse.view_refresh.last_duration"] = mb.metricClickhouseViewRefreshLastDuration.config.AggregationStrategy
+			aggMap["clickhouse.view_refresh.last_success_age"] = mb.metricClickhouseViewRefreshLastSuccessAge.config.AggregationStrategy
+			aggMap["clickhouse.view_refresh.progress"] = mb.metricClickhouseViewRefreshProgress.config.AggregationStrategy
+			aggMap["clickhouse.view_refresh.retry"] = mb.metricClickhouseViewRefreshRetry.config.AggregationStrategy
 
 			expectedWarnings := 0
-
-			assert.Equal(t, expectedWarnings, observedLogs.Len())
+			if tt.metricsSet != testDataSetReag {
+				assert.Equal(t, expectedWarnings, observedLogs.Len())
+			}
 
 			defaultMetricsCount := 0
 			allMetricsCount := 0
-
 			defaultMetricsCount++
 			allMetricsCount++
 			mb.RecordClickhouseViewRefreshExceptionDataPoint(ts, 1, "database-val", "view-val")
-
+			if tt.name == "reaggregate_set" {
+				mb.RecordClickhouseViewRefreshExceptionDataPoint(ts, 3, "database-val-2", "view-val-2")
+				// a different timestamp is a different key: must not merge with the above.
+				mb.RecordClickhouseViewRefreshExceptionDataPoint(ts+1, 3, "database-val-2", "view-val-2")
+				assert.Equal(t, 2, mb.metricClickhouseViewRefreshException.data.Gauge().DataPoints().Len())
+			}
 			defaultMetricsCount++
 			allMetricsCount++
 			mb.RecordClickhouseViewRefreshLastDurationDataPoint(ts, 1, "database-val", "view-val")
-
+			if tt.name == "reaggregate_set" {
+				mb.RecordClickhouseViewRefreshLastDurationDataPoint(ts, 3, "database-val-2", "view-val-2")
+				// a different timestamp is a different key: must not merge with the above.
+				mb.RecordClickhouseViewRefreshLastDurationDataPoint(ts+1, 3, "database-val-2", "view-val-2")
+				assert.Equal(t, 2, mb.metricClickhouseViewRefreshLastDuration.data.Gauge().DataPoints().Len())
+			}
 			defaultMetricsCount++
 			allMetricsCount++
 			mb.RecordClickhouseViewRefreshLastSuccessAgeDataPoint(ts, 1, "database-val", "view-val")
-
+			if tt.name == "reaggregate_set" {
+				mb.RecordClickhouseViewRefreshLastSuccessAgeDataPoint(ts, 3, "database-val-2", "view-val-2")
+				// a different timestamp is a different key: must not merge with the above.
+				mb.RecordClickhouseViewRefreshLastSuccessAgeDataPoint(ts+1, 3, "database-val-2", "view-val-2")
+				assert.Equal(t, 2, mb.metricClickhouseViewRefreshLastSuccessAge.data.Gauge().DataPoints().Len())
+			}
 			defaultMetricsCount++
 			allMetricsCount++
 			mb.RecordClickhouseViewRefreshProgressDataPoint(ts, 1, "database-val", "view-val")
-
+			if tt.name == "reaggregate_set" {
+				mb.RecordClickhouseViewRefreshProgressDataPoint(ts, 3, "database-val-2", "view-val-2")
+				// a different timestamp is a different key: must not merge with the above.
+				mb.RecordClickhouseViewRefreshProgressDataPoint(ts+1, 3, "database-val-2", "view-val-2")
+				assert.Equal(t, 2, mb.metricClickhouseViewRefreshProgress.data.Gauge().DataPoints().Len())
+			}
 			defaultMetricsCount++
 			allMetricsCount++
 			mb.RecordClickhouseViewRefreshRetryDataPoint(ts, 1, "database-val", "view-val")
+			if tt.name == "reaggregate_set" {
+				mb.RecordClickhouseViewRefreshRetryDataPoint(ts, 3, "database-val-2", "view-val-2")
+				// a different timestamp is a different key: must not merge with the above.
+				mb.RecordClickhouseViewRefreshRetryDataPoint(ts+1, 3, "database-val-2", "view-val-2")
+				assert.Equal(t, 2, mb.metricClickhouseViewRefreshRetry.data.Gauge().DataPoints().Len())
+			}
 
 			rb := mb.NewResourceBuilder()
 			rb.SetClickhouseHostname("clickhouse.hostname-val")
 			res := rb.Emit()
 			metrics := mb.Emit(WithResource(res))
+			if tt.name == "reaggregate_set" {
+				assert.Empty(t, mb.metricClickhouseViewRefreshException.aggDataPoints)
+				assert.Empty(t, mb.metricClickhouseViewRefreshLastDuration.aggDataPoints)
+				assert.Empty(t, mb.metricClickhouseViewRefreshLastSuccessAge.aggDataPoints)
+				assert.Empty(t, mb.metricClickhouseViewRefreshProgress.aggDataPoints)
+				assert.Empty(t, mb.metricClickhouseViewRefreshRetry.aggDataPoints)
+			}
 
 			if tt.expectEmpty {
 				assert.Equal(t, 0, metrics.ResourceMetrics().Len())
 				return
 			}
 
-			assert.Equal(t, 1, metrics.ResourceMetrics().Len())
-			rm := metrics.ResourceMetrics().At(0)
-			assert.Equal(t, res, rm.Resource())
-			assert.Equal(t, 1, rm.ScopeMetrics().Len())
-			ms := rm.ScopeMetrics().At(0).Metrics()
+			var allMetricsList []pmetric.Metric
+			totalMetricsCount := 0
+			for ri := 0; ri < metrics.ResourceMetrics().Len(); ri++ {
+				rm := metrics.ResourceMetrics().At(ri)
+				assert.Equal(t, 1, rm.ScopeMetrics().Len())
+				ms := rm.ScopeMetrics().At(0).Metrics()
+				totalMetricsCount += ms.Len()
+				for mi := 0; mi < ms.Len(); mi++ {
+					allMetricsList = append(allMetricsList, ms.At(mi))
+				}
+			}
 			if tt.metricsSet == testDataSetDefault {
-				assert.Equal(t, defaultMetricsCount, ms.Len())
+				assert.Equal(t, defaultMetricsCount, totalMetricsCount)
 			}
 			if tt.metricsSet == testDataSetAll {
-				assert.Equal(t, allMetricsCount, ms.Len())
+				assert.Equal(t, allMetricsCount, totalMetricsCount)
 			}
 			validatedMetrics := make(map[string]bool)
-			for i := 0; i < ms.Len(); i++ {
-				switch ms.At(i).Name() {
+			for _, mi := range allMetricsList {
+				switch mi.Name() {
 				case "clickhouse.view_refresh.exception":
-					assert.False(t, validatedMetrics["clickhouse.view_refresh.exception"], "Found a duplicate in the metrics slice: clickhouse.view_refresh.exception")
-					validatedMetrics["clickhouse.view_refresh.exception"] = true
-					assert.Equal(t, pmetric.MetricTypeGauge, ms.At(i).Type())
-					assert.Equal(t, 1, ms.At(i).Gauge().DataPoints().Len())
-					assert.Equal(t, "1 if the view's last refresh ended in an exception, 0 otherwise.", ms.At(i).Description())
-					assert.Equal(t, "1", ms.At(i).Unit())
-					dp := ms.At(i).Gauge().DataPoints().At(0)
-					assert.Equal(t, start, dp.StartTimestamp())
-					assert.Equal(t, ts, dp.Timestamp())
-					assert.Equal(t, pmetric.NumberDataPointValueTypeInt, dp.ValueType())
-					assert.Equal(t, int64(1), dp.IntValue())
-					attrVal, ok := dp.Attributes().Get("database")
-					assert.True(t, ok)
-					assert.Equal(t, "database-val", attrVal.Str())
-					attrVal, ok = dp.Attributes().Get("view")
-					assert.True(t, ok)
-					assert.Equal(t, "view-val", attrVal.Str())
+					if tt.name != "reaggregate_set" {
+						assert.False(t, validatedMetrics["clickhouse.view_refresh.exception"], "Found a duplicate in the metrics slice: clickhouse.view_refresh.exception")
+						validatedMetrics["clickhouse.view_refresh.exception"] = true
+						assert.Equal(t, pmetric.MetricTypeGauge, mi.Type())
+						assert.Equal(t, 1, mi.Gauge().DataPoints().Len())
+						assert.Equal(t, "1 if the view's last refresh ended in an exception, 0 otherwise.", mi.Description())
+						assert.Equal(t, "1", mi.Unit())
+						dp := mi.Gauge().DataPoints().At(0)
+						assert.Equal(t, start, dp.StartTimestamp())
+						assert.Equal(t, ts, dp.Timestamp())
+						assert.Equal(t, pmetric.NumberDataPointValueTypeInt, dp.ValueType())
+						assert.Equal(t, int64(1), dp.IntValue())
+						databaseAttrVal, ok := dp.Attributes().Get("database")
+						assert.True(t, ok)
+						assert.Equal(t, "database-val", databaseAttrVal.Str())
+						viewAttrVal, ok := dp.Attributes().Get("view")
+						assert.True(t, ok)
+						assert.Equal(t, "view-val", viewAttrVal.Str())
+					} else {
+						assert.False(t, validatedMetrics["clickhouse.view_refresh.exception"], "Found a duplicate in the metrics slice: clickhouse.view_refresh.exception")
+						validatedMetrics["clickhouse.view_refresh.exception"] = true
+						assert.Equal(t, pmetric.MetricTypeGauge, mi.Type())
+						// 2 points: the merged one above, plus one with a different timestamp that must not have merged with it.
+						assert.Equal(t, 2, mi.Gauge().DataPoints().Len())
+						assert.Equal(t, ts+1, mi.Gauge().DataPoints().At(1).Timestamp())
+						assert.Equal(t, "1 if the view's last refresh ended in an exception, 0 otherwise.", mi.Description())
+						assert.Equal(t, "1", mi.Unit())
+						dp := mi.Gauge().DataPoints().At(0)
+						assert.Equal(t, start, dp.StartTimestamp())
+						assert.Equal(t, ts, dp.Timestamp())
+						assert.Equal(t, pmetric.NumberDataPointValueTypeInt, dp.ValueType())
+						switch aggMap["clickhouse.view_refresh.exception"] {
+						case "sum":
+							assert.Equal(t, int64(4), dp.IntValue())
+						case "avg":
+							assert.Equal(t, int64(2), dp.IntValue())
+						case "min":
+							assert.Equal(t, int64(1), dp.IntValue())
+						case "max":
+							assert.Equal(t, int64(3), dp.IntValue())
+						}
+						_, ok := dp.Attributes().Get("database")
+						assert.False(t, ok)
+						_, ok = dp.Attributes().Get("view")
+						assert.False(t, ok)
+					}
 				case "clickhouse.view_refresh.last_duration":
-					assert.False(t, validatedMetrics["clickhouse.view_refresh.last_duration"], "Found a duplicate in the metrics slice: clickhouse.view_refresh.last_duration")
-					validatedMetrics["clickhouse.view_refresh.last_duration"] = true
-					assert.Equal(t, pmetric.MetricTypeGauge, ms.At(i).Type())
-					assert.Equal(t, 1, ms.At(i).Gauge().DataPoints().Len())
-					assert.Equal(t, "Duration of the most recent refresh of the view. Compared against the refresh cadence to detect overrun.", ms.At(i).Description())
-					assert.Equal(t, "s", ms.At(i).Unit())
-					dp := ms.At(i).Gauge().DataPoints().At(0)
-					assert.Equal(t, start, dp.StartTimestamp())
-					assert.Equal(t, ts, dp.Timestamp())
-					assert.Equal(t, pmetric.NumberDataPointValueTypeDouble, dp.ValueType())
-					assert.InDelta(t, float64(1), dp.DoubleValue(), 0.01)
-					attrVal, ok := dp.Attributes().Get("database")
-					assert.True(t, ok)
-					assert.Equal(t, "database-val", attrVal.Str())
-					attrVal, ok = dp.Attributes().Get("view")
-					assert.True(t, ok)
-					assert.Equal(t, "view-val", attrVal.Str())
+					if tt.name != "reaggregate_set" {
+						assert.False(t, validatedMetrics["clickhouse.view_refresh.last_duration"], "Found a duplicate in the metrics slice: clickhouse.view_refresh.last_duration")
+						validatedMetrics["clickhouse.view_refresh.last_duration"] = true
+						assert.Equal(t, pmetric.MetricTypeGauge, mi.Type())
+						assert.Equal(t, 1, mi.Gauge().DataPoints().Len())
+						assert.Equal(t, "Duration of the most recent refresh of the view. Compared against the refresh cadence to detect overrun.", mi.Description())
+						assert.Equal(t, "s", mi.Unit())
+						dp := mi.Gauge().DataPoints().At(0)
+						assert.Equal(t, start, dp.StartTimestamp())
+						assert.Equal(t, ts, dp.Timestamp())
+						assert.Equal(t, pmetric.NumberDataPointValueTypeDouble, dp.ValueType())
+						assert.InDelta(t, float64(1), dp.DoubleValue(), 0.01)
+						databaseAttrVal, ok := dp.Attributes().Get("database")
+						assert.True(t, ok)
+						assert.Equal(t, "database-val", databaseAttrVal.Str())
+						viewAttrVal, ok := dp.Attributes().Get("view")
+						assert.True(t, ok)
+						assert.Equal(t, "view-val", viewAttrVal.Str())
+					} else {
+						assert.False(t, validatedMetrics["clickhouse.view_refresh.last_duration"], "Found a duplicate in the metrics slice: clickhouse.view_refresh.last_duration")
+						validatedMetrics["clickhouse.view_refresh.last_duration"] = true
+						assert.Equal(t, pmetric.MetricTypeGauge, mi.Type())
+						// 2 points: the merged one above, plus one with a different timestamp that must not have merged with it.
+						assert.Equal(t, 2, mi.Gauge().DataPoints().Len())
+						assert.Equal(t, ts+1, mi.Gauge().DataPoints().At(1).Timestamp())
+						assert.Equal(t, "Duration of the most recent refresh of the view. Compared against the refresh cadence to detect overrun.", mi.Description())
+						assert.Equal(t, "s", mi.Unit())
+						dp := mi.Gauge().DataPoints().At(0)
+						assert.Equal(t, start, dp.StartTimestamp())
+						assert.Equal(t, ts, dp.Timestamp())
+						assert.Equal(t, pmetric.NumberDataPointValueTypeDouble, dp.ValueType())
+						switch aggMap["clickhouse.view_refresh.last_duration"] {
+						case "sum":
+							assert.InDelta(t, float64(4), dp.DoubleValue(), 0.01)
+						case "avg":
+							assert.InDelta(t, float64(2), dp.DoubleValue(), 0.01)
+						case "min":
+							assert.InDelta(t, float64(1), dp.DoubleValue(), 0.01)
+						case "max":
+							assert.InDelta(t, float64(3), dp.DoubleValue(), 0.01)
+						}
+						_, ok := dp.Attributes().Get("database")
+						assert.False(t, ok)
+						_, ok = dp.Attributes().Get("view")
+						assert.False(t, ok)
+					}
 				case "clickhouse.view_refresh.last_success_age":
-					assert.False(t, validatedMetrics["clickhouse.view_refresh.last_success_age"], "Found a duplicate in the metrics slice: clickhouse.view_refresh.last_success_age")
-					validatedMetrics["clickhouse.view_refresh.last_success_age"] = true
-					assert.Equal(t, pmetric.MetricTypeGauge, ms.At(i).Type())
-					assert.Equal(t, 1, ms.At(i).Gauge().DataPoints().Len())
-					assert.Equal(t, "Seconds since the last successful refresh of the view (now() - last_success_time). Primary staleness signal for refreshable materialized views.", ms.At(i).Description())
-					assert.Equal(t, "s", ms.At(i).Unit())
-					dp := ms.At(i).Gauge().DataPoints().At(0)
-					assert.Equal(t, start, dp.StartTimestamp())
-					assert.Equal(t, ts, dp.Timestamp())
-					assert.Equal(t, pmetric.NumberDataPointValueTypeInt, dp.ValueType())
-					assert.Equal(t, int64(1), dp.IntValue())
-					attrVal, ok := dp.Attributes().Get("database")
-					assert.True(t, ok)
-					assert.Equal(t, "database-val", attrVal.Str())
-					attrVal, ok = dp.Attributes().Get("view")
-					assert.True(t, ok)
-					assert.Equal(t, "view-val", attrVal.Str())
+					if tt.name != "reaggregate_set" {
+						assert.False(t, validatedMetrics["clickhouse.view_refresh.last_success_age"], "Found a duplicate in the metrics slice: clickhouse.view_refresh.last_success_age")
+						validatedMetrics["clickhouse.view_refresh.last_success_age"] = true
+						assert.Equal(t, pmetric.MetricTypeGauge, mi.Type())
+						assert.Equal(t, 1, mi.Gauge().DataPoints().Len())
+						assert.Equal(t, "Seconds since the last successful refresh of the view (now() - last_success_time). Primary staleness signal for refreshable materialized views.", mi.Description())
+						assert.Equal(t, "s", mi.Unit())
+						dp := mi.Gauge().DataPoints().At(0)
+						assert.Equal(t, start, dp.StartTimestamp())
+						assert.Equal(t, ts, dp.Timestamp())
+						assert.Equal(t, pmetric.NumberDataPointValueTypeInt, dp.ValueType())
+						assert.Equal(t, int64(1), dp.IntValue())
+						databaseAttrVal, ok := dp.Attributes().Get("database")
+						assert.True(t, ok)
+						assert.Equal(t, "database-val", databaseAttrVal.Str())
+						viewAttrVal, ok := dp.Attributes().Get("view")
+						assert.True(t, ok)
+						assert.Equal(t, "view-val", viewAttrVal.Str())
+					} else {
+						assert.False(t, validatedMetrics["clickhouse.view_refresh.last_success_age"], "Found a duplicate in the metrics slice: clickhouse.view_refresh.last_success_age")
+						validatedMetrics["clickhouse.view_refresh.last_success_age"] = true
+						assert.Equal(t, pmetric.MetricTypeGauge, mi.Type())
+						// 2 points: the merged one above, plus one with a different timestamp that must not have merged with it.
+						assert.Equal(t, 2, mi.Gauge().DataPoints().Len())
+						assert.Equal(t, ts+1, mi.Gauge().DataPoints().At(1).Timestamp())
+						assert.Equal(t, "Seconds since the last successful refresh of the view (now() - last_success_time). Primary staleness signal for refreshable materialized views.", mi.Description())
+						assert.Equal(t, "s", mi.Unit())
+						dp := mi.Gauge().DataPoints().At(0)
+						assert.Equal(t, start, dp.StartTimestamp())
+						assert.Equal(t, ts, dp.Timestamp())
+						assert.Equal(t, pmetric.NumberDataPointValueTypeInt, dp.ValueType())
+						switch aggMap["clickhouse.view_refresh.last_success_age"] {
+						case "sum":
+							assert.Equal(t, int64(4), dp.IntValue())
+						case "avg":
+							assert.Equal(t, int64(2), dp.IntValue())
+						case "min":
+							assert.Equal(t, int64(1), dp.IntValue())
+						case "max":
+							assert.Equal(t, int64(3), dp.IntValue())
+						}
+						_, ok := dp.Attributes().Get("database")
+						assert.False(t, ok)
+						_, ok = dp.Attributes().Get("view")
+						assert.False(t, ok)
+					}
 				case "clickhouse.view_refresh.progress":
-					assert.False(t, validatedMetrics["clickhouse.view_refresh.progress"], "Found a duplicate in the metrics slice: clickhouse.view_refresh.progress")
-					validatedMetrics["clickhouse.view_refresh.progress"] = true
-					assert.Equal(t, pmetric.MetricTypeGauge, ms.At(i).Type())
-					assert.Equal(t, 1, ms.At(i).Gauge().DataPoints().Len())
-					assert.Equal(t, "Progress of an in-flight refresh, between 0 and 1.", ms.At(i).Description())
-					assert.Equal(t, "1", ms.At(i).Unit())
-					dp := ms.At(i).Gauge().DataPoints().At(0)
-					assert.Equal(t, start, dp.StartTimestamp())
-					assert.Equal(t, ts, dp.Timestamp())
-					assert.Equal(t, pmetric.NumberDataPointValueTypeDouble, dp.ValueType())
-					assert.InDelta(t, float64(1), dp.DoubleValue(), 0.01)
-					attrVal, ok := dp.Attributes().Get("database")
-					assert.True(t, ok)
-					assert.Equal(t, "database-val", attrVal.Str())
-					attrVal, ok = dp.Attributes().Get("view")
-					assert.True(t, ok)
-					assert.Equal(t, "view-val", attrVal.Str())
+					if tt.name != "reaggregate_set" {
+						assert.False(t, validatedMetrics["clickhouse.view_refresh.progress"], "Found a duplicate in the metrics slice: clickhouse.view_refresh.progress")
+						validatedMetrics["clickhouse.view_refresh.progress"] = true
+						assert.Equal(t, pmetric.MetricTypeGauge, mi.Type())
+						assert.Equal(t, 1, mi.Gauge().DataPoints().Len())
+						assert.Equal(t, "Progress of an in-flight refresh, between 0 and 1.", mi.Description())
+						assert.Equal(t, "1", mi.Unit())
+						dp := mi.Gauge().DataPoints().At(0)
+						assert.Equal(t, start, dp.StartTimestamp())
+						assert.Equal(t, ts, dp.Timestamp())
+						assert.Equal(t, pmetric.NumberDataPointValueTypeDouble, dp.ValueType())
+						assert.InDelta(t, float64(1), dp.DoubleValue(), 0.01)
+						databaseAttrVal, ok := dp.Attributes().Get("database")
+						assert.True(t, ok)
+						assert.Equal(t, "database-val", databaseAttrVal.Str())
+						viewAttrVal, ok := dp.Attributes().Get("view")
+						assert.True(t, ok)
+						assert.Equal(t, "view-val", viewAttrVal.Str())
+					} else {
+						assert.False(t, validatedMetrics["clickhouse.view_refresh.progress"], "Found a duplicate in the metrics slice: clickhouse.view_refresh.progress")
+						validatedMetrics["clickhouse.view_refresh.progress"] = true
+						assert.Equal(t, pmetric.MetricTypeGauge, mi.Type())
+						// 2 points: the merged one above, plus one with a different timestamp that must not have merged with it.
+						assert.Equal(t, 2, mi.Gauge().DataPoints().Len())
+						assert.Equal(t, ts+1, mi.Gauge().DataPoints().At(1).Timestamp())
+						assert.Equal(t, "Progress of an in-flight refresh, between 0 and 1.", mi.Description())
+						assert.Equal(t, "1", mi.Unit())
+						dp := mi.Gauge().DataPoints().At(0)
+						assert.Equal(t, start, dp.StartTimestamp())
+						assert.Equal(t, ts, dp.Timestamp())
+						assert.Equal(t, pmetric.NumberDataPointValueTypeDouble, dp.ValueType())
+						switch aggMap["clickhouse.view_refresh.progress"] {
+						case "sum":
+							assert.InDelta(t, float64(4), dp.DoubleValue(), 0.01)
+						case "avg":
+							assert.InDelta(t, float64(2), dp.DoubleValue(), 0.01)
+						case "min":
+							assert.InDelta(t, float64(1), dp.DoubleValue(), 0.01)
+						case "max":
+							assert.InDelta(t, float64(3), dp.DoubleValue(), 0.01)
+						}
+						_, ok := dp.Attributes().Get("database")
+						assert.False(t, ok)
+						_, ok = dp.Attributes().Get("view")
+						assert.False(t, ok)
+					}
 				case "clickhouse.view_refresh.retry":
-					assert.False(t, validatedMetrics["clickhouse.view_refresh.retry"], "Found a duplicate in the metrics slice: clickhouse.view_refresh.retry")
-					validatedMetrics["clickhouse.view_refresh.retry"] = true
-					assert.Equal(t, pmetric.MetricTypeGauge, ms.At(i).Type())
-					assert.Equal(t, 1, ms.At(i).Gauge().DataPoints().Len())
-					assert.Equal(t, "Current retry count for the view's refresh.", ms.At(i).Description())
-					assert.Equal(t, "{retries}", ms.At(i).Unit())
-					dp := ms.At(i).Gauge().DataPoints().At(0)
-					assert.Equal(t, start, dp.StartTimestamp())
-					assert.Equal(t, ts, dp.Timestamp())
-					assert.Equal(t, pmetric.NumberDataPointValueTypeInt, dp.ValueType())
-					assert.Equal(t, int64(1), dp.IntValue())
-					attrVal, ok := dp.Attributes().Get("database")
-					assert.True(t, ok)
-					assert.Equal(t, "database-val", attrVal.Str())
-					attrVal, ok = dp.Attributes().Get("view")
-					assert.True(t, ok)
-					assert.Equal(t, "view-val", attrVal.Str())
+					if tt.name != "reaggregate_set" {
+						assert.False(t, validatedMetrics["clickhouse.view_refresh.retry"], "Found a duplicate in the metrics slice: clickhouse.view_refresh.retry")
+						validatedMetrics["clickhouse.view_refresh.retry"] = true
+						assert.Equal(t, pmetric.MetricTypeGauge, mi.Type())
+						assert.Equal(t, 1, mi.Gauge().DataPoints().Len())
+						assert.Equal(t, "Current retry count for the view's refresh.", mi.Description())
+						assert.Equal(t, "{retries}", mi.Unit())
+						dp := mi.Gauge().DataPoints().At(0)
+						assert.Equal(t, start, dp.StartTimestamp())
+						assert.Equal(t, ts, dp.Timestamp())
+						assert.Equal(t, pmetric.NumberDataPointValueTypeInt, dp.ValueType())
+						assert.Equal(t, int64(1), dp.IntValue())
+						databaseAttrVal, ok := dp.Attributes().Get("database")
+						assert.True(t, ok)
+						assert.Equal(t, "database-val", databaseAttrVal.Str())
+						viewAttrVal, ok := dp.Attributes().Get("view")
+						assert.True(t, ok)
+						assert.Equal(t, "view-val", viewAttrVal.Str())
+					} else {
+						assert.False(t, validatedMetrics["clickhouse.view_refresh.retry"], "Found a duplicate in the metrics slice: clickhouse.view_refresh.retry")
+						validatedMetrics["clickhouse.view_refresh.retry"] = true
+						assert.Equal(t, pmetric.MetricTypeGauge, mi.Type())
+						// 2 points: the merged one above, plus one with a different timestamp that must not have merged with it.
+						assert.Equal(t, 2, mi.Gauge().DataPoints().Len())
+						assert.Equal(t, ts+1, mi.Gauge().DataPoints().At(1).Timestamp())
+						assert.Equal(t, "Current retry count for the view's refresh.", mi.Description())
+						assert.Equal(t, "{retries}", mi.Unit())
+						dp := mi.Gauge().DataPoints().At(0)
+						assert.Equal(t, start, dp.StartTimestamp())
+						assert.Equal(t, ts, dp.Timestamp())
+						assert.Equal(t, pmetric.NumberDataPointValueTypeInt, dp.ValueType())
+						switch aggMap["clickhouse.view_refresh.retry"] {
+						case "sum":
+							assert.Equal(t, int64(4), dp.IntValue())
+						case "avg":
+							assert.Equal(t, int64(2), dp.IntValue())
+						case "min":
+							assert.Equal(t, int64(1), dp.IntValue())
+						case "max":
+							assert.Equal(t, int64(3), dp.IntValue())
+						}
+						_, ok := dp.Attributes().Get("database")
+						assert.False(t, ok)
+						_, ok = dp.Attributes().Get("view")
+						assert.False(t, ok)
+					}
 				}
 			}
 		})

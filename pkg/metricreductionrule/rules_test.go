@@ -46,6 +46,7 @@ func TestReductionRule_Drop(t *testing.T) {
 		{name: "Keep_UnlistedName", keep: true, labels: nil, key: "__name__", expected: false},
 		{name: "Keep_UnlistedTemporality", keep: true, labels: nil, key: "__temporality__", expected: false},
 		{name: "Keep_UnlistedDeploymentEnvironment", keep: true, labels: nil, key: "deployment.environment", expected: false},
+		{name: "Keep_UnlistedDeploymentEnvironmentName", keep: true, labels: []string{"service.name"}, key: "deployment.environment.name", expected: false},
 	}
 
 	for _, testCase := range testCases {
@@ -73,12 +74,17 @@ type source struct {
 	component.ShutdownFunc
 }
 
+func (source) Enabled() bool {
+	return true
+}
+
 func (source) Current() RuleSet {
 	return nil
 }
 
 func TestFromHost(t *testing.T) {
 	id := component.MustNewID("signozmetricreductionrules")
+	cfg := &Config{Extension: id}
 	rulesExtension := source{}
 	notSource := struct {
 		component.StartFunc
@@ -87,18 +93,20 @@ func TestFromHost(t *testing.T) {
 
 	testCases := []struct {
 		name       string
+		cfg        *Config
 		extensions map[component.ID]component.Component
 		expected   Source
 		err        string
 	}{
-		{name: "ExtensionPresent_Found", extensions: map[component.ID]component.Component{id: rulesExtension}, expected: rulesExtension},
-		{name: "ExtensionMissing_Error", extensions: map[component.ID]component.Component{component.MustNewID("file_storage"): rulesExtension}, err: `metric reduction rules extension "signozmetricreductionrules" not found`},
-		{name: "ExtensionNotSource_Error", extensions: map[component.ID]component.Component{id: notSource}, err: `extension "signozmetricreductionrules" is not a metric reduction rules extension`},
+		{name: "NoExtensionNamed_Nil", extensions: map[component.ID]component.Component{id: rulesExtension}},
+		{name: "ExtensionNamed_Found", cfg: cfg, extensions: map[component.ID]component.Component{id: rulesExtension}, expected: rulesExtension},
+		{name: "ExtensionNamedButMissing_Error", cfg: cfg, extensions: map[component.ID]component.Component{component.MustNewID("file_storage"): rulesExtension}, err: `metric reduction rules extension "signozmetricreductionrules" not found`},
+		{name: "ExtensionNotSource_Error", cfg: cfg, extensions: map[component.ID]component.Component{id: notSource}, err: `extension "signozmetricreductionrules" is not a metric reduction rules extension`},
 	}
 
 	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {
-			got, err := FromHost(host(testCase.extensions), id)
+			got, err := FromHost(host(testCase.extensions), testCase.cfg)
 			if testCase.err != "" {
 				assert.EqualError(t, err, testCase.err)
 				assert.Nil(t, got)
