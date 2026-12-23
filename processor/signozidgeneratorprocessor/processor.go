@@ -7,6 +7,8 @@ import (
 
 	"github.com/segmentio/ksuid"
 	"go.opentelemetry.io/collector/pdata/plog"
+
+	"github.com/SigNoz/signoz-otel-collector/utils"
 )
 
 type logsProcessor struct {
@@ -19,13 +21,15 @@ func newLogsProcessor(cfg LogsConfig) *logsProcessor {
 }
 
 func (p *logsProcessor) processLogs(_ context.Context, ld plog.Logs) (plog.Logs, error) {
+	now := time.Now()
+
 	rls := ld.ResourceLogs()
 	for i := 0; i < rls.Len(); i++ {
 		sls := rls.At(i).ScopeLogs()
 		for j := 0; j < sls.Len(); j++ {
 			lrs := sls.At(j).LogRecords()
 			for k := 0; k < lrs.Len(); k++ {
-				if err := p.setID(lrs.At(k)); err != nil {
+				if err := p.setID(lrs.At(k), now); err != nil {
 					return ld, err
 				}
 			}
@@ -35,8 +39,8 @@ func (p *logsProcessor) processLogs(_ context.Context, ld plog.Logs) (plog.Logs,
 	return ld, nil
 }
 
-func (p *logsProcessor) setID(lr plog.LogRecord) error {
-	id, err := ksuid.NewRandomWithTime(p.recordTime(lr))
+func (p *logsProcessor) setID(lr plog.LogRecord, now time.Time) error {
+	id, err := ksuid.NewRandomWithTime(p.recordTime(lr, now))
 	if err != nil {
 		return fmt.Errorf("generate log id: %w", err)
 	}
@@ -46,15 +50,10 @@ func (p *logsProcessor) setID(lr plog.LogRecord) error {
 	return nil
 }
 
-func (p *logsProcessor) recordTime(lr plog.LogRecord) time.Time {
-	primary, secondary := lr.Timestamp(), lr.ObservedTimestamp()
-	if p.useObserved {
-		primary, secondary = secondary, primary
+func (p *logsProcessor) recordTime(lr plog.LogRecord, now time.Time) time.Time {
+	if ots := lr.ObservedTimestamp(); p.useObserved && ots != 0 {
+		return ots.AsTime()
 	}
 
-	if primary != 0 {
-		return primary.AsTime()
-	}
-
-	return secondary.AsTime()
+	return utils.LogTimestamp(lr, now).AsTime()
 }

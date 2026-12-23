@@ -70,6 +70,17 @@ func TestProcessLogs(t *testing.T) {
 	}
 }
 
+func TestProcessLogsNoTimestamps_UsesNow(t *testing.T) {
+	ld := plog.NewLogs()
+	lr := ld.ResourceLogs().AppendEmpty().ScopeLogs().AppendEmpty().LogRecords().AppendEmpty()
+	before := time.Now().Truncate(time.Second)
+
+	_, err := newLogsProcessor(LogsConfig{Timestamp: timestampField, Attribute: "id"}).processLogs(context.Background(), ld)
+	require.NoError(t, err)
+
+	assert.False(t, parseIDTime(t, lr.Attributes(), "id").Before(before))
+}
+
 func TestProcessLogsUniqueIDs(t *testing.T) {
 	ld := plog.NewLogs()
 	lrs := ld.ResourceLogs().AppendEmpty().ScopeLogs().AppendEmpty().LogRecords()

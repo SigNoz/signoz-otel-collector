@@ -7,9 +7,11 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/goccy/go-json"
 	"go.opentelemetry.io/collector/pdata/pcommon"
+	"go.opentelemetry.io/collector/pdata/plog"
 )
 
 func TraceIDToHexOrEmptyString(traceID pcommon.TraceID) string {
@@ -182,4 +184,18 @@ func ToLookUpMap[T comparable](s []T) map[T]struct{} {
 		lookUp[e] = struct{}{}
 	}
 	return lookUp
+}
+
+// LogTimestamp is the log's time: its timestamp, else its observed timestamp,
+// else fallback.
+func LogTimestamp(lr plog.LogRecord, fallback time.Time) pcommon.Timestamp {
+	if ts := lr.Timestamp(); ts != 0 {
+		return ts
+	}
+
+	if ots := lr.ObservedTimestamp(); ots != 0 {
+		return ots
+	}
+
+	return pcommon.NewTimestampFromTime(fallback)
 }

@@ -3,10 +3,13 @@ package utils
 import (
 	"math"
 	"testing"
+	"time"
 
 	"github.com/goccy/go-json"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/collector/pdata/pcommon"
+	"go.opentelemetry.io/collector/pdata/plog"
 )
 
 func TestToLookUpMap_String(t *testing.T) {
@@ -233,6 +236,37 @@ func TestSanitizeJSONDepthLimits(t *testing.T) {
 			assert.Equal(t, testCase.wantDeepest, deepest, "deepest value")
 			_, err := json.Marshal(got)
 			assert.NoError(t, err)
+		})
+	}
+}
+
+func TestLogTimestamp(t *testing.T) {
+	ts := time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
+	ots := time.Date(2026, 3, 4, 9, 0, 0, 0, time.UTC)
+	fallback := time.Date(2026, 3, 5, 0, 0, 0, 0, time.UTC)
+
+	testCases := []struct {
+		name     string
+		ts       time.Time
+		ots      time.Time
+		expected time.Time
+	}{
+		{name: "Timestamp", ts: ts, ots: ots, expected: ts},
+		{name: "TimestampZero_Observed", ots: ots, expected: ots},
+		{name: "BothZero_Fallback", expected: fallback},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			lr := plog.NewLogRecord()
+			if !testCase.ts.IsZero() {
+				lr.SetTimestamp(pcommon.NewTimestampFromTime(testCase.ts))
+			}
+
+			if !testCase.ots.IsZero() {
+				lr.SetObservedTimestamp(pcommon.NewTimestampFromTime(testCase.ots))
+			}
+
+			assert.Equal(t, pcommon.NewTimestampFromTime(testCase.expected), LogTimestamp(lr, fallback))
 		})
 	}
 }
