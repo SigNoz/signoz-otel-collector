@@ -73,6 +73,10 @@ build-signoz-collector:
 		--no-cache -f cmd/signozotelcollector/Dockerfile --progress plain \
 		--tag $(REPONAME)/$(IMAGE_NAME):$(DOCKER_TAG) .
 
+.PHONY: generate
+generate:
+	go generate ./...
+
 .PHONY: lint
 lint:
 	@echo "Running linters..."
