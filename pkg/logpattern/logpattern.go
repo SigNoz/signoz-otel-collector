@@ -25,7 +25,7 @@ const (
 )
 
 const (
-	// KindMapping: a log's pattern.
+	// KindMapping: a log's pattern, its template as the body.
 	KindMapping = "mapping"
 	// KindChange: a pattern that is new or widens, template as the body,
 	// timestamp when it changed.
