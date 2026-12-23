@@ -21,24 +21,30 @@ func newTelemetry(settings component.TelemetrySettings, p *logsMiner) (*metadata
 	if err != nil {
 		return nil, err
 	}
+
 	err = errors.Join(
 		builder.RegisterSignozlogpatternLinesCallback(func(_ context.Context, o metric.Int64Observer) error {
 			o.Observe(p.lines.Load())
+
 			return nil
 		}),
 		builder.RegisterSignozlogpatternPatternChangesCallback(func(_ context.Context, o metric.Int64Observer) error {
 			o.Observe(p.created.Load(), kindNew)
 			o.Observe(p.widened.Load(), kindWidened)
+
 			return nil
 		}),
 		builder.RegisterSignozlogpatternPatternCountCallback(func(_ context.Context, o metric.Int64Observer) error {
 			o.Observe(int64(len(p.miner.Patterns())))
+
 			return nil
 		}),
 	)
 	if err != nil {
 		builder.Shutdown()
+
 		return nil, err
 	}
+
 	return builder, nil
 }

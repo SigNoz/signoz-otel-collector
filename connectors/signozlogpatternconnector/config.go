@@ -43,7 +43,9 @@ func (c *Config) Validate() error {
 	if !c.QueueBatchConfig.HasValue() {
 		return errors.New("sending_queue must be enabled")
 	}
+
 	_, err := drain3miner.New(c.minerConfig())
+
 	return err
 }
 
@@ -52,5 +54,6 @@ func (c *Config) minerConfig() drain3miner.Config {
 	mc.Drain.Depth = c.Depth
 	mc.Drain.SimThreshold = c.SimThreshold
 	mc.Drain.MaxClusters = c.MaxTrackedPatterns
+
 	return mc
 }

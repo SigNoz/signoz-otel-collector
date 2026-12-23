@@ -1,4 +1,7 @@
 type: signozclickhousemeter
+display_name: SigNoz ClickHouse Meter Exporter
+description: Writes meter metrics to the `signoz_meter` ClickHouse database.
+github_project: SigNoz/signoz-otel-collector
 
 sending_queue:
   support: default
@@ -10,6 +13,7 @@ status:
       - metrics
   distributions:
     - signoz
+  disable_codecov_badge: true
 
 tests:
   config:
