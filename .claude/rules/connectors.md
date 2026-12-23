@@ -35,5 +35,5 @@ A connector is the exporter of one pipeline and the receiver of another. Builds 
 
 ## README
 
-- The description says what the connector emits, and what it keeps in memory.
+- The introduction says what the connector emits, and what it keeps in memory.
 - The **Configuration** example shows both pipelines: the connector under `exporters` in one and under `receivers` in the other.
