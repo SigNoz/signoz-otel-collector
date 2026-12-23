@@ -124,12 +124,12 @@ func TestConsumeLogs(t *testing.T) {
 			}
 			assert.Equal(t, testCase.wantMappings, got)
 			assert.Equal(t, testCase.wantWidenings, widenings)
-			metadatatest.AssertEqualSignozlogspatternconnectorLines(t, tt, []metricdata.DataPoint[int64]{{Value: testCase.wantLines}}, metricdatatest.IgnoreTimestamp())
-			metadatatest.AssertEqualSignozlogspatternconnectorPatternChanges(t, tt, []metricdata.DataPoint[int64]{
+			metadatatest.AssertEqualSignozlogspatternLines(t, tt, []metricdata.DataPoint[int64]{{Value: testCase.wantLines}}, metricdatatest.IgnoreTimestamp())
+			metadatatest.AssertEqualSignozlogspatternPatternChanges(t, tt, []metricdata.DataPoint[int64]{
 				{Attributes: attribute.NewSet(attribute.String("kind", "new")), Value: testCase.wantNew},
 				{Attributes: attribute.NewSet(attribute.String("kind", "widened")), Value: testCase.wantWidened},
 			}, metricdatatest.IgnoreTimestamp())
-			metadatatest.AssertEqualSignozlogspatternconnectorPatternCount(t, tt, []metricdata.DataPoint[int64]{{Value: testCase.wantPatterns}}, metricdatatest.IgnoreTimestamp())
+			metadatatest.AssertEqualSignozlogspatternPatternCount(t, tt, []metricdata.DataPoint[int64]{{Value: testCase.wantPatterns}}, metricdatatest.IgnoreTimestamp())
 		})
 	}
 }

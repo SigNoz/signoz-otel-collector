@@ -22,16 +22,16 @@ func newTelemetry(settings component.TelemetrySettings, p *logsMiner) (*metadata
 		return nil, err
 	}
 	err = errors.Join(
-		builder.RegisterSignozlogspatternconnectorLinesCallback(func(_ context.Context, o metric.Int64Observer) error {
+		builder.RegisterSignozlogspatternLinesCallback(func(_ context.Context, o metric.Int64Observer) error {
 			o.Observe(p.lines.Load())
 			return nil
 		}),
-		builder.RegisterSignozlogspatternconnectorPatternChangesCallback(func(_ context.Context, o metric.Int64Observer) error {
+		builder.RegisterSignozlogspatternPatternChangesCallback(func(_ context.Context, o metric.Int64Observer) error {
 			o.Observe(p.created.Load(), kindNew)
 			o.Observe(p.widened.Load(), kindWidened)
 			return nil
 		}),
-		builder.RegisterSignozlogspatternconnectorPatternCountCallback(func(_ context.Context, o metric.Int64Observer) error {
+		builder.RegisterSignozlogspatternPatternCountCallback(func(_ context.Context, o metric.Int64Observer) error {
 			o.Observe(int64(len(p.miner.Patterns())))
 			return nil
 		}),

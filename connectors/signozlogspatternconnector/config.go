@@ -11,6 +11,7 @@ import (
 
 // Config has the miner's settings and an exporter's sending settings and
 // defaults; "sending" mines a batch and hands its rows to the next pipeline.
+// The timeout is off by default, so it doesn't cap the next pipeline's own.
 type Config struct {
 	Depth              int     `mapstructure:"depth"`
 	SimThreshold       float64 `mapstructure:"sim_threshold"`
@@ -22,6 +23,9 @@ type Config struct {
 	// pipeline has finished with their rows; a batch being handed on still
 	// counts. Batches that don't fit are dropped.
 	QueueBatchConfig configoptional.Optional[exporterhelper.QueueBatchConfig] `mapstructure:"sending_queue"`
+
+	// prevent unkeyed literal initialization
+	_ struct{}
 }
 
 func createDefaultConfig() *Config {
@@ -29,7 +33,7 @@ func createDefaultConfig() *Config {
 		Depth:              4,
 		SimThreshold:       0.4,
 		MaxTrackedPatterns: 10000,
-		TimeoutConfig:      exporterhelper.NewDefaultTimeoutConfig(),
+		TimeoutConfig:      exporterhelper.TimeoutConfig{},
 		BackOffConfig:      configretry.NewDefaultBackOffConfig(),
 		QueueBatchConfig:   configoptional.Some(exporterhelper.NewDefaultQueueConfig()),
 	}

@@ -2,6 +2,7 @@ package signozlogspatternconnector
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"go.opentelemetry.io/collector/component"
@@ -44,7 +45,7 @@ func createLogsToLogs(ctx context.Context, set connector.Settings, cfg component
 		exporterhelper.WithShutdown(m.Shutdown),
 	)
 	if err != nil {
-		return nil, err
+		return nil, errors.Join(err, m.Shutdown(ctx))
 	}
 	return droppingLogs{exp}, nil
 }

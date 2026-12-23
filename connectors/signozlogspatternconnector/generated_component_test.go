@@ -18,7 +18,7 @@ import (
 	"go.opentelemetry.io/collector/pipeline"
 )
 
-var typ = component.MustNewType("signozlogspatternconnector")
+var typ = component.MustNewType("signozlogspattern")
 
 func TestComponentFactoryType(t *testing.T) {
 	require.Equal(t, typ, NewFactory().Type())
