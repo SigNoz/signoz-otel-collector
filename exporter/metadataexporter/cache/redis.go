@@ -83,10 +83,6 @@ func NewRedisKeyCache(opts RedisKeyCacheOptions) (*RedisKeyCache, error) {
 		DB:       opts.DB,
 	})
 
-	if err := client.Ping(context.Background()).Err(); err != nil {
-		return nil, err
-	}
-
 	return &RedisKeyCache{
 		redisClient: client,
 		tenantID:    opts.TenantID,
