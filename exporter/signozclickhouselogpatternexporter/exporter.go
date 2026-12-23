@@ -11,7 +11,6 @@ import (
 	"go.opentelemetry.io/collector/pdata/plog"
 	"go.opentelemetry.io/otel/attribute"
 
-	"github.com/SigNoz/signoz-otel-collector/exporter/signozclickhouselogpatternexporter/internal/metadata"
 	lp "github.com/SigNoz/signoz-otel-collector/pkg/logpattern"
 	"github.com/SigNoz/signoz-otel-collector/pkg/timebucketedset"
 )
@@ -20,11 +19,9 @@ const bucketSeconds = 1800
 
 // logsExporter writes the rows signozlogpatternconnector emits to ClickHouse.
 type logsExporter struct {
-	cfg       *Config
-	store     store
-	telemetry *metadata.TelemetryBuilder
-	rows      rowCounts
-	written   *timebucketedset.Set
+	cfg     *Config
+	store   store
+	written *timebucketedset.Set
 }
 
 func newExporter(id component.ID, cfg *Config, settings component.TelemetrySettings, st store) (*logsExporter, error) {
@@ -33,18 +30,7 @@ func newExporter(id component.ID, cfg *Config, settings component.TelemetrySetti
 		return nil, err
 	}
 
-	e := &logsExporter{cfg: cfg, store: st, written: written}
-
-	telemetry, err := newTelemetry(settings, e)
-	if err != nil {
-		written.Shutdown()
-
-		return nil, err
-	}
-
-	e.telemetry = telemetry
-
-	return e, nil
+	return &logsExporter{cfg: cfg, store: st, written: written}, nil
 }
 
 func (e *logsExporter) start(context.Context, component.Host) error {
@@ -63,7 +49,6 @@ func (e *logsExporter) start(context.Context, component.Host) error {
 }
 
 func (e *logsExporter) shutdown(context.Context) error {
-	e.telemetry.Shutdown()
 	e.written.Shutdown()
 
 	if e.store == nil {
@@ -84,7 +69,6 @@ type batchRows struct {
 // together; any failure fails the batch.
 func (e *logsExporter) push(ctx context.Context, ld plog.Logs) error {
 	b := e.collect(ld)
-	start := time.Now()
 
 	var mErr, tErr, eErr error
 	var wg sync.WaitGroup
@@ -97,21 +81,7 @@ func (e *logsExporter) push(ctx context.Context, ld plog.Logs) error {
 		e.markWritten(b.templates)
 	}
 
-	e.telemetry.SignozclickhouselogpatternPushDuration.Record(ctx, time.Since(start).Seconds())
-	e.count(kindMapping, len(b.mappings), mErr)
-	e.count(kindTemplate, len(b.templates), tErr)
-	e.count(kindEvolution, len(b.evolutions), eErr)
-
 	return errors.Join(mErr, tErr, eErr)
-}
-
-func (e *logsExporter) count(kind, n int, err error) {
-	result := resultWritten
-	if err != nil {
-		result = resultFailed
-	}
-
-	e.rows[kind][result].Add(int64(n))
 }
 
 func (e *logsExporter) collect(ld plog.Logs) batchRows {

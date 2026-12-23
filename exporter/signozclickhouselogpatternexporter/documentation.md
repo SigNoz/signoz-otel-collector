@@ -24,30 +24,3 @@ sending_queue:
         partition:
             metadata_keys: []  # default
 ```
-
-## Internal Telemetry
-
-The following telemetry is emitted by this component.
-
-### otelcol.signozclickhouselogpattern.push.duration
-
-Time to write one batch's rows to ClickHouse.
-
-| Unit | Metric Type | Value Type | Stability |
-| ---- | ----------- | ---------- | --------- |
-| s | Histogram | Double | Alpha |
-
-### otelcol.signozclickhouselogpattern.rows
-
-Rows given to an insert, by outcome. A retried batch counts again.
-
-| Unit | Metric Type | Value Type | Monotonic | Stability |
-| ---- | ----------- | ---------- | --------- | --------- |
-| {row} | Sum | Int | true | Alpha |
-
-#### Attributes
-
-| Name | Description | Values | Semantic Convention |
-| ---- | ----------- | ------ | ------------------- |
-| kind | Table the row goes to. | Str: ``mapping``, ``template``, ``evolution`` | - |
-| result | written: inserted. failed: insert failed, and the batch is retried. | Str: ``written``, ``failed`` | - |

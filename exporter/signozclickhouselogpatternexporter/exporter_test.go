@@ -11,12 +11,8 @@ import (
 	"go.opentelemetry.io/collector/component/componenttest"
 	"go.opentelemetry.io/collector/pdata/pcommon"
 	"go.opentelemetry.io/collector/pdata/plog"
-	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/sdk/metric/metricdata"
-	"go.opentelemetry.io/otel/sdk/metric/metricdata/metricdatatest"
 
 	"github.com/SigNoz/signoz-otel-collector/exporter/signozclickhouselogpatternexporter/internal/metadata"
-	"github.com/SigNoz/signoz-otel-collector/exporter/signozclickhouselogpatternexporter/internal/metadatatest"
 	lp "github.com/SigNoz/signoz-otel-collector/pkg/logpattern"
 )
 
@@ -98,19 +94,6 @@ func rows() plog.Logs {
 	)
 }
 
-func rowPoints(written, failed [kindCount]int64) []metricdata.DataPoint[int64] {
-	var out []metricdata.DataPoint[int64]
-	for k := range kindCount {
-		for r, v := range [resultCount]int64{written[k], failed[k]} {
-			out = append(out, metricdata.DataPoint[int64]{
-				Attributes: attribute.NewSet(attribute.String("kind", kindNames[k]), attribute.String("result", resultNames[r])),
-				Value:      v,
-			})
-		}
-	}
-	return out
-}
-
 func TestPush(t *testing.T) {
 	testCases := []struct {
 		name          string
@@ -118,20 +101,16 @@ func TestPush(t *testing.T) {
 		failTemplates int
 		wantErr       bool
 		wantTemplates []templateRow
-		wantWritten   [kindCount]int64
-		wantFailed    [kindCount]int64
 	}{
-		{name: "AllWritten", wantTemplates: []templateRow{{bucket: 1797539400, id: 7, template: "queue <*> drained"}}, wantWritten: [kindCount]int64{2, 1, 1}},
-		{name: "MappingInsertFails_Error", failMappings: true, wantErr: true, wantTemplates: []templateRow{{bucket: 1797539400, id: 7, template: "queue <*> drained"}}, wantWritten: [kindCount]int64{0, 1, 1}, wantFailed: [kindCount]int64{2, 0, 0}},
-		{name: "TemplateInsertFails_Error", failTemplates: 1, wantErr: true, wantWritten: [kindCount]int64{2, 0, 1}, wantFailed: [kindCount]int64{0, 1, 0}},
+		{name: "AllWritten", wantTemplates: []templateRow{{bucket: 1797539400, id: 7, template: "queue <*> drained"}}},
+		{name: "MappingInsertFails_Error", failMappings: true, wantErr: true, wantTemplates: []templateRow{{bucket: 1797539400, id: 7, template: "queue <*> drained"}}},
+		{name: "TemplateInsertFails_Error", failTemplates: 1, wantErr: true},
 	}
 	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {
 			ctx := context.Background()
 			st := &fakeStore{failMappings: testCase.failMappings, failTemplates: testCase.failTemplates}
-			tt := componenttest.NewTelemetry()
-			t.Cleanup(func() { require.NoError(t, tt.Shutdown(ctx)) })
-			e, err := newExporter(component.NewID(metadata.Type), createDefaultConfig(), metadatatest.NewSettings(tt).TelemetrySettings, st)
+			e, err := newExporter(component.NewID(metadata.Type), createDefaultConfig(), componenttest.NewNopTelemetrySettings(), st)
 			require.NoError(t, err)
 
 			err = e.push(ctx, rows())
@@ -147,7 +126,6 @@ func TestPush(t *testing.T) {
 				require.Len(t, st.mappings, 2)
 				assert.Equal(t, mappingRow{bucket: 1797539400, patternID: 7, fingerprint: "fp-up-1", ts: 1797539401_000000000, logID: "up-1"}, st.mappings[0])
 			}
-			metadatatest.AssertEqualSignozclickhouselogpatternRows(t, tt, rowPoints(testCase.wantWritten, testCase.wantFailed), metricdatatest.IgnoreTimestamp())
 		})
 	}
 }

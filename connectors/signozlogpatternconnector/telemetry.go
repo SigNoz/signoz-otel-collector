@@ -12,8 +12,8 @@ import (
 )
 
 var (
-	kindNew     = metric.WithAttributeSet(attribute.NewSet(attribute.String("kind", "new")))
-	kindWidened = metric.WithAttributeSet(attribute.NewSet(attribute.String("kind", "widened")))
+	resultCreated = metric.WithAttributeSet(attribute.NewSet(attribute.String("result", "created")))
+	resultWidened = metric.WithAttributeSet(attribute.NewSet(attribute.String("result", "widened")))
 )
 
 func newTelemetry(settings component.TelemetrySettings, p *logsMiner) (*metadata.TelemetryBuilder, error) {
@@ -23,14 +23,9 @@ func newTelemetry(settings component.TelemetrySettings, p *logsMiner) (*metadata
 	}
 
 	err = errors.Join(
-		builder.RegisterSignozlogpatternLinesCallback(func(_ context.Context, o metric.Int64Observer) error {
-			o.Observe(p.lines.Load())
-
-			return nil
-		}),
 		builder.RegisterSignozlogpatternPatternChangesCallback(func(_ context.Context, o metric.Int64Observer) error {
-			o.Observe(p.created.Load(), kindNew)
-			o.Observe(p.widened.Load(), kindWidened)
+			o.Observe(p.created.Load(), resultCreated)
+			o.Observe(p.widened.Load(), resultWidened)
 
 			return nil
 		}),

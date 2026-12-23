@@ -6,14 +6,6 @@
 
 The following telemetry is emitted by this component.
 
-### otelcol.signozlogpattern.lines
-
-Lines mined.
-
-| Unit | Metric Type | Value Type | Monotonic | Stability |
-| ---- | ----------- | ---------- | --------- | --------- |
-| {line} | Sum | Int | true | Alpha |
-
 ### otelcol.signozlogpattern.pattern.changes
 
 Patterns created or widened.
@@ -26,7 +18,7 @@ Patterns created or widened.
 
 | Name | Description | Values | Semantic Convention |
 | ---- | ----------- | ------ | ------------------- |
-| kind | new: a pattern was created. widened: a pattern's template gained a wildcard and its ID changed. | Str: ``new``, ``widened`` | - |
+| result | created: a pattern was created. widened: a pattern's template gained a wildcard and its ID changed. | Str: ``created``, ``widened`` | - |
 
 ### otelcol.signozlogpattern.pattern.count
 

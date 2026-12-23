@@ -64,8 +64,7 @@ func TestConsumeLogs(t *testing.T) {
 		batches       []plog.Logs
 		wantMappings  map[string]string
 		wantWidenings int
-		wantLines     int64
-		wantNew       int64
+		wantCreated   int64
 		wantWidened   int64
 		wantPatterns  int64
 	}{
@@ -73,8 +72,7 @@ func TestConsumeLogs(t *testing.T) {
 			name:         "NewPattern_MappingAndChange",
 			batches:      []plog.Logs{batch(line{logID: "a1", text: "disk sda full"})},
 			wantMappings: map[string]string{"a1": "disk sda full"},
-			wantLines:    1,
-			wantNew:      1,
+			wantCreated:  1,
 			wantPatterns: 1,
 		},
 		{
@@ -85,8 +83,7 @@ func TestConsumeLogs(t *testing.T) {
 			},
 			wantMappings:  map[string]string{"b1": "user 42 logged in", "b2": "user <*> logged in"},
 			wantWidenings: 1,
-			wantLines:     2,
-			wantNew:       1,
+			wantCreated:   1,
 			wantWidened:   1,
 			wantPatterns:  1,
 		},
@@ -94,8 +91,7 @@ func TestConsumeLogs(t *testing.T) {
 			name:         "NoLogID_NoMapping",
 			batches:      []plog.Logs{batch(line{text: "cache warmup done"}, line{logID: "c2", text: "cache warmup done"})},
 			wantMappings: map[string]string{"c2": "cache warmup done"},
-			wantLines:    2,
-			wantNew:      1,
+			wantCreated:  1,
 			wantPatterns: 1,
 		},
 	}
@@ -125,10 +121,9 @@ func TestConsumeLogs(t *testing.T) {
 			}
 			assert.Equal(t, testCase.wantMappings, got)
 			assert.Equal(t, testCase.wantWidenings, widenings)
-			metadatatest.AssertEqualSignozlogpatternLines(t, tt, []metricdata.DataPoint[int64]{{Value: testCase.wantLines}}, metricdatatest.IgnoreTimestamp())
 			metadatatest.AssertEqualSignozlogpatternPatternChanges(t, tt, []metricdata.DataPoint[int64]{
-				{Attributes: attribute.NewSet(attribute.String("kind", "new")), Value: testCase.wantNew},
-				{Attributes: attribute.NewSet(attribute.String("kind", "widened")), Value: testCase.wantWidened},
+				{Attributes: attribute.NewSet(attribute.String("result", "created")), Value: testCase.wantCreated},
+				{Attributes: attribute.NewSet(attribute.String("result", "widened")), Value: testCase.wantWidened},
 			}, metricdatatest.IgnoreTimestamp())
 			metadatatest.AssertEqualSignozlogpatternPatternCount(t, tt, []metricdata.DataPoint[int64]{{Value: testCase.wantPatterns}}, metricdatatest.IgnoreTimestamp())
 		})

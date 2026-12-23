@@ -25,7 +25,6 @@ type logsMiner struct {
 	miner     drain3miner.Miner
 	telemetry *metadata.TelemetryBuilder
 
-	lines   atomic.Int64
 	created atomic.Int64
 	widened atomic.Int64
 }
@@ -79,7 +78,6 @@ func (p *logsMiner) ConsumeLogs(ctx context.Context, ld plog.Logs) error {
 
 func (p *logsMiner) consume(lr plog.LogRecord, fp string, rows plog.LogRecordSlice, now time.Time) {
 	pat, ch := p.miner.Process(lp.Message(lr.Body()))
-	p.lines.Add(1)
 
 	if ch != nil {
 		if ch.From == 0 {
