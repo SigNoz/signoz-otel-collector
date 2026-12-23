@@ -128,6 +128,28 @@ func TestApply_MarksEveryYieldedRow(t *testing.T) {
 	}))
 }
 
+func TestHas(t *testing.T) {
+	baseUnixMilliseconds := time.Date(2026, 9, 22, 4, 0, 0, 0, time.UTC).UnixMilli()
+	nextUnixMilliseconds := baseUnixMilliseconds + time.Hour.Milliseconds()
+	set := newSet(t, time.Hour, 2, 0)
+	id := []byte{1}
+
+	assert.False(t, set.Has(id, baseUnixMilliseconds), "no bucket yet")
+	set.Plan(id, baseUnixMilliseconds, baseUnixMilliseconds+1)
+	assert.False(t, set.Has(id, baseUnixMilliseconds), "Plan registers nothing")
+
+	set.Apply(func(yield func([]byte, int64) bool) { yield(id, baseUnixMilliseconds) })
+	assert.True(t, set.Has(id, baseUnixMilliseconds))
+	assert.False(t, set.Has([]byte{2}, baseUnixMilliseconds))
+	assert.False(t, set.Has(id, nextUnixMilliseconds), "Has creates no bucket")
+	require.NoError(t, RunSteps(set, []Step{
+		PlanStep(id, nextUnixMilliseconds, nextUnixMilliseconds+1, ExpectedBool(true), nil),
+	}), "the next bucket did not get the id from Has")
+
+	set.Shutdown()
+	assert.False(t, set.Has(id, baseUnixMilliseconds))
+}
+
 // The exporter builds each key into one scratch buffer per batch; Apply must
 // have finished with an id before the next yield overwrites it.
 func TestApply_KeyBufferReusedAcrossYields(t *testing.T) {

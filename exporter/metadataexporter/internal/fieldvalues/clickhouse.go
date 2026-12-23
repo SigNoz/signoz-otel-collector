@@ -9,20 +9,19 @@ import (
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 )
 
-const keysInsertQuery = "INSERT INTO signoz_metadata.distributed_field_keys_v2 (signal, field_context, field_name, field_data_type, last_seen)"
+// A row of logs or traces has an empty metric name.
+const keysInsertQuery = "INSERT INTO signoz_metadata.distributed_field_keys_v2 (signal, metric_name, field_context, field_name, field_data_type, last_seen)"
 
-// A row of logs or traces has no metric name, which is the default of the
-// table.
-const valuesInsertQuery = "INSERT INTO signoz_metadata.distributed_field_values_sets (signal, field_context, field_name, field_data_type, string_value, number_value, resource_hash, attrs_hash, in_hash, first_seen, last_seen, inserted_at)"
+const valuesInsertQuery = "INSERT INTO signoz_metadata.distributed_field_values_sets (signal, metric_name, field_context, field_name, field_data_type, string_value, number_value, resource_hash, attrs_hash, in_hash, first_seen, last_seen, inserted_at)"
 
-const overLimitInsertQuery = "INSERT INTO signoz_metadata.distributed_field_days_over_limit (signal, field_context, field_name, field_data_type, day)"
+const overLimitInsertQuery = "INSERT INTO signoz_metadata.distributed_field_days_over_limit (signal, metric_name, field_context, field_name, field_data_type, day)"
 
 // A field has a row for each day on which a collector counted it over its
 // limit, and the rows of two collectors for one day are equal.
-const overLimitQuery = `SELECT field_context, field_name, field_data_type
+const overLimitQuery = `SELECT metric_name, field_context, field_name, field_data_type
 FROM signoz_metadata.distributed_field_days_over_limit
-WHERE signal = ? AND source = '' AND metric_name = '' AND day >= ?
-GROUP BY field_context, field_name, field_data_type`
+WHERE signal = ? AND source = '' AND day >= ?
+GROUP BY metric_name, field_context, field_name, field_data_type`
 
 type rowWriter interface {
 	// writeKeys returns only after the server has the keys, or with an error.
@@ -83,7 +82,7 @@ func (w *clickhouseWriter) writeKeys(ctx context.Context, keys []fieldKey, seen 
 	}
 	defer func() { _ = stmt.Close() }()
 	for _, k := range keys {
-		if err := stmt.Append(w.signal, k.ctx.String(), k.name, k.dataType.String(), seen); err != nil {
+		if err := stmt.Append(w.signal, k.metricName(), k.ctx.String(), k.name, k.dataType.String(), seen); err != nil {
 			return err
 		}
 	}
@@ -100,7 +99,7 @@ func (w *clickhouseWriter) writeValues(ctx context.Context, rows []row, inserted
 	defer func() { _ = stmt.Close() }()
 	for _, r := range rows {
 		seen := time.UnixMilli(r.seen)
-		if err := stmt.Append(w.signal, r.key.ctx.String(), r.key.name, r.key.dataType.String(), r.str, r.num, r.resourceHash, r.attrsHash, r.inHash, seen, seen, inserted); err != nil {
+		if err := stmt.Append(w.signal, r.key.metricName(), r.key.ctx.String(), r.key.name, r.key.dataType.String(), r.str, r.num, r.resourceHash, r.attrsHash, r.inHash, seen, seen, inserted); err != nil {
 			return err
 		}
 	}
@@ -114,7 +113,7 @@ func (w *clickhouseWriter) writeOverLimit(ctx context.Context, fields []overFiel
 	}
 	defer func() { _ = stmt.Close() }()
 	for _, f := range fields {
-		if err := stmt.Append(w.signal, f.key.ctx.String(), f.key.name, f.key.dataType.String(), dayString(f.day)); err != nil {
+		if err := stmt.Append(w.signal, f.key.metricName(), f.key.ctx.String(), f.key.name, f.key.dataType.String(), dayString(f.day)); err != nil {
 			return err
 		}
 	}
@@ -129,13 +128,13 @@ func (w *clickhouseWriter) readOverLimit(ctx context.Context, since uint64) ([]f
 	defer func() { _ = rows.Close() }()
 	var fields []fieldKey
 	for rows.Next() {
-		var contextName, name, typeName string
-		if err := rows.Scan(&contextName, &name, &typeName); err != nil {
+		var metric, contextName, name, typeName string
+		if err := rows.Scan(&metric, &contextName, &name, &typeName); err != nil {
 			return nil, err
 		}
 		// A later version of the writer can have a context or a data type
 		// that this version does not know. It has no field with such a key.
-		k := fieldKey{name: name}
+		k := fieldKey{name: name, metric: metric}
 		var okContext, okType bool
 		k.ctx, okContext = parseFieldContext(contextName)
 		k.dataType, okType = parseDataType(typeName)

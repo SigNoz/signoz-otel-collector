@@ -1,6 +1,9 @@
 package fieldvalues
 
-import "github.com/cespare/xxhash/v2"
+import (
+	"github.com/cespare/xxhash/v2"
+	"go.opentelemetry.io/collector/pdata/pcommon"
+)
 
 // fieldContext is the part of a record that holds a field.
 type fieldContext uint8
@@ -101,12 +104,44 @@ type fieldKey struct {
 	ctx      fieldContext
 	dataType dataType
 	name     string
+	// metric and suffix give the name of the metric of a label: the name
+	// of the series as the metrics exporter stores it, such as
+	// http.server.duration and .bucket. They are joined only for an insert.
+	// Both are empty for logs and traces.
+	metric, suffix string
+}
+
+func (k fieldKey) metricName() string {
+	return k.metric + k.suffix
 }
 
 // id gives the hash of the key. It is never 0, which marks an empty place
 // of a table of ids.
 func (k fieldKey) id() uint64 {
-	return mix64(xxhash.Sum64String(k.name)^uint64(k.ctx)<<8^uint64(k.dataType)) | 1<<63
+	return keyID(labelHash(k.ctx, k.dataType, xxhash.Sum64String(k.name)), metricHash(k.metric, k.suffix))
+}
+
+// labelHash is the part of the id of a key without its metric. name is the
+// hash of the name of the key.
+func labelHash(ctx fieldContext, dataType dataType, name uint64) uint64 {
+	return name ^ uint64(ctx)<<8 ^ uint64(dataType)
+}
+
+// metricHash is the hash of the name of a metric, and 0 for no metric. It
+// does not join the two parts of the name.
+func metricHash(metric, suffix string) uint64 {
+	if metric == "" {
+		return 0
+	}
+	var d xxhash.Digest
+	d.Reset()
+	_, _ = d.WriteString(metric)
+	_, _ = d.WriteString(suffix)
+	return mix64(d.Sum64()) | 1
+}
+
+func keyID(label, metric uint64) uint64 {
+	return mix64(label^metric) | 1<<63
 }
 
 // mix64 is the splitmix64 finalizer. It spreads the bits of its input, so
@@ -128,6 +163,9 @@ type pair struct {
 	// number field.
 	str string
 	num float64
+	// number is the value of a label of a metric that is a number. The
+	// metrics exporter stores it as a string.
+	number pcommon.Value
 	// value is the hash of the value, and hash that of the key and the
 	// value.
 	value, hash uint64

@@ -84,6 +84,7 @@ func TestLoadConfig(t *testing.T) {
 				FieldValues: fieldvalues.Config{
 					Enabled:                true,
 					AsyncInsertBusyTimeout: 2 * time.Second,
+					MetricsIDSetBytes:      512 << 20,
 				},
 			},
 		},
@@ -108,4 +109,8 @@ func TestFieldValuesConfigValidate(t *testing.T) {
 	cfg := createDefaultConfig().(*Config)
 	cfg.FieldValues.AsyncInsertBusyTimeout = -time.Second
 	assert.ErrorContains(t, confmap.Validate(cfg), "async_insert_busy_timeout must be at least 0")
+
+	cfg = createDefaultConfig().(*Config)
+	cfg.FieldValues.MetricsIDSetBytes = 1 << 20
+	assert.ErrorContains(t, confmap.Validate(cfg), "metrics_id_set_bytes must be at least 33554432")
 }

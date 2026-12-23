@@ -2,17 +2,12 @@ package v1
 
 import (
 	"math"
-	"regexp"
 
 	"github.com/SigNoz/signoz-otel-collector/pkg/metering"
 	"github.com/SigNoz/signoz-otel-collector/pkg/metricreductionrule"
 
 	"go.opentelemetry.io/collector/pdata/pmetric"
 	"go.uber.org/zap"
-)
-
-var (
-	excludeRegex = regexp.MustCompile("^(signoz|otelcol).*")
 )
 
 type metrics struct {
@@ -66,11 +61,6 @@ func (meter *metrics) CountPerResource(rmd pmetric.ResourceMetrics) int {
 
 		for k := 0; k < scopeMetrics.Metrics().Len(); k++ {
 			metric := scopeMetrics.Metrics().At(k)
-			// if the metric satisfies the excluded regex then skip the metric
-			if excludeRegex.MatchString(metric.Name()) {
-				continue
-			}
-
 			switch metric.Type() {
 			case pmetric.MetricTypeGauge:
 				count += meter.countNumberSamples(metric.Gauge().DataPoints())
@@ -163,10 +153,6 @@ func (meter *metrics) CountRoutedPerResource(rmd pmetric.ResourceMetrics, rules 
 
 		for k := 0; k < scopeMetrics.Metrics().Len(); k++ {
 			metric := scopeMetrics.Metrics().At(k)
-			if excludeRegex.MatchString(metric.Name()) {
-				continue
-			}
-
 			switch metric.Type() {
 			case pmetric.MetricTypeGauge:
 				routed += meter.routedNumberSamples(metric.Gauge().DataPoints(), rules[metric.Name()])

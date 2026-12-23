@@ -1,5 +1,7 @@
 package fieldvalues
 
+import "go.opentelemetry.io/collector/pdata/pcommon"
+
 const (
 	// overflowSet is the id of the set that holds the fields of a resource
 	// at its limit of sets. 0 is the id of the rows of a resource.
@@ -45,7 +47,10 @@ func setOf(pairs []pair) (id uint64, outside bool) {
 //   - a field over its limit of values, as a sample of its values;
 //   - each field of a resource at its limit of sets. These rows have the
 //     overflow set of the resource.
-func (p *push) addRecord(resource uint64, fields, events []pair) {
+//
+// counted picks the count of new sets: the resource for logs and traces,
+// and the resource with the metric for a series.
+func (p *push) addRecord(resource, counted uint64, fields, events []pair) {
 	var set, id uint64
 	var outside, write, ahead, overflowed bool
 	var overflow *uint64
@@ -56,14 +61,14 @@ func (p *push) addRecord(resource uint64, fields, events []pair) {
 		if overflowed = *overflow == id; overflowed {
 			break
 		}
-		write, ahead = p.plan(id)
+		write, ahead = p.planValue(id)
 		// The values are counted only for a set that is new. A field that
 		// passes its limit with them leaves the hash of this set also.
 		if !write || !p.w.records.count(p.day, fields) {
 			break
 		}
 	}
-	count := p.sets.of(resource)
+	count := p.sets.of(counted)
 	switch {
 	case overflowed:
 		set = overflowSet
@@ -111,21 +116,22 @@ func (p *push) addOutside(resource, set uint64, pairs []pair, i int) {
 		return
 	}
 	id := mix64(mix64(resource^outsideSeed) ^ pr.hash)
-	write, ahead := p.plan(id)
+	write, ahead := p.planValue(id)
 	// A sample is of the values of one day, so it is not written ahead.
 	if !write && (!ahead || over) {
 		return
 	}
 	switch {
 	case over:
-		if !pr.field.reserveSample(p.day) {
+		n := pr.field.reserveSample(p.day)
+		if n == 0 {
 			return
 		}
 		p.samples = append(p.samples, sample{id: id, field: pr.field})
-		// A full sample says that the field still has more new values in
-		// the day than its limit. The row of the day keeps the field out
-		// on a collector that starts.
-		if pr.field.sampleFull(p.day) {
+		// The field still has more new values in the day than its limit.
+		// The row of the day keeps the field out on a collector that
+		// starts.
+		if n == pr.field.limit+1 {
 			p.w.fieldPassed(overField{key: pr.field.key, day: p.day})
 		}
 	case write && !pr.in:
@@ -137,5 +143,9 @@ func (p *push) addOutside(resource, set uint64, pairs []pair, i int) {
 }
 
 func (pr *pair) row(resource, set uint64, inHash bool, seen int64) row {
-	return row{key: pr.key, str: pr.str, num: pr.num, resourceHash: resource, attrsHash: set, inHash: inHash, seen: seen}
+	str := pr.str
+	if pr.number != (pcommon.Value{}) {
+		str = pr.number.AsString()
+	}
+	return row{key: pr.key, str: str, num: pr.num, resourceHash: resource, attrsHash: set, inHash: inHash, seen: seen}
 }

@@ -18,6 +18,7 @@ const (
 var tracesScopeNames = []string{"scope.name", "scope.version"}
 
 func (p *push) addSpans(rs ptrace.ResourceSpans) {
+	p.seeResourceKeys(rs.Resource().Attributes(), true)
 	resource := p.addResource(rs.Resource().Attributes(), true)
 	sss := rs.ScopeSpans()
 	for j := 0; j < sss.Len(); j++ {
@@ -42,7 +43,7 @@ func (p *push) addSpans(rs ptrace.ResourceSpans) {
 				p.addAttrs(contextEvent, events.At(e).Attributes(), false, false)
 			}
 			if p.values {
-				p.addRecord(resource, p.pairs[:fields], p.pairs[fields:])
+				p.addRecord(resource, resource, p.pairs[:fields], p.pairs[fields:])
 				p.flushIfFull()
 			}
 		}

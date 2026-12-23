@@ -1,12 +1,12 @@
 # Field keys and field values
 
-This package writes the field keys of logs and traces to
+This package writes the field keys of logs, traces and metrics to
 `signoz_metadata.field_keys_v2`. A field key is a field that a user can filter
 or group by: its field context, its name and its data type.
 
-It also writes the values of the fields of logs and traces to
-`signoz_metadata.field_values_sets`: see "Resource values" and "Record
-values" below. The values of the labels of metrics are not written yet.
+It also writes the values of the fields to
+`signoz_metadata.field_values_sets`: see "Resource values", "Record values"
+and "Metrics" below.
 
 A field with too many values has a row in
 `signoz_metadata.field_days_over_limit`, which all collectors read: see
@@ -36,11 +36,11 @@ ORDER BY (signal, source, metric_name, field_context, field_name, field_data_typ
 TTL last_seen + toIntervalDay(90)
 ```
 
-- `signal` is `logs` or `traces`.
+- `signal` is `logs`, `traces` or `metrics`.
 - `source` is a space inside the signal, such as the audit logs. This package
   writes the default space only, so it is empty.
-- `metric_name` is empty. It is in the sort key for the keys of metrics, which
-  this package does not write yet.
+- `metric_name` is empty for logs and traces. A key of a metric has the name
+  of the series: see "Metrics".
 - `last_seen` is the time of the insert. A key is written once per UTC day,
   so a key that is no longer seen expires after 90 days.
 - The table has no partition. ReplacingMergeTree keeps one row for a key only
@@ -70,6 +70,9 @@ exporters:
       # The server joins the inserts of this time into one part per shard.
       # 0 sends sync inserts.
       async_insert_busy_timeout: 1s
+      # The size of the set of the ids of one UTC day, for metrics. The
+      # smallest is 33554432 (32 MiB). See "Metrics".
+      metrics_id_set_bytes: 268435456
 ```
 
 The section is named `field_values` because the same writer writes the keys
@@ -447,7 +450,7 @@ SETTINGS distributed_product_mode = 'local'
   of the pairs that are not in a set. When it is full it drops its oldest
   ids (the metric `otelcol.timebucketedset.bucket.evictions`). A set with a
   dropped id is written one more time, and it takes one more place of the
-  limit of its resource.
+  limit of its resource. For metrics, see "Metrics".
 - **The limits are not measured on the data of a tenant.** They are
   constants of this package.
 - **The insert is the insert of the resources.** A push inserts its new
@@ -457,6 +460,241 @@ SETTINGS distributed_product_mode = 'local'
   rows inserts them in parts, so that it does not hold all of them at one
   time. In the 15 seconds after a failed insert, a push records its keys
   only.
+
+## Metrics
+
+A gauge `http.server.active_requests` of the resource
+`service.name = checkout`, with one series that has the label
+`http.method = GET`, gives these rows:
+
+| `metric_name` | `field_context` | `field_name` | `string_value` | `attrs_hash` | `in_hash` |
+|---|---|---|---|---|---|
+| empty | `resource` | `service.name` | `checkout` | 0 | true |
+| empty | `resource` | `__name__` | `http.server.active_requests` | 0 | false |
+| `http.server.active_requests` | `resource` | `service.name` | `checkout` | 0 | false |
+| `http.server.active_requests` | `attribute` | `http.method` | `GET` | the id of the series | true |
+
+The rows of the resource are those of "Resource values", with the signal
+`metrics`. The second row says that the resource has the metric. The third
+says that the metric has the value `checkout` of `service.name`. The fourth
+is a row of the series: a series is a set as in "Record values", and its
+fields are its labels.
+
+The keys of the metric, in `field_keys_v2`:
+
+```sql
+SELECT field_context, field_name
+FROM signoz_metadata.distributed_field_keys_v2
+WHERE signal = 'metrics' AND source = '' AND metric_name = 'http.server.active_requests'
+GROUP BY field_context, field_name
+```
+
+The values of a label of the metric, for the series that have
+`http.status_code = 500`:
+
+```sql
+SELECT string_value
+FROM signoz_metadata.distributed_field_values_sets
+WHERE signal = 'metrics' AND source = ''
+  AND field_name = 'http.method' AND metric_name = 'http.server.active_requests'
+  AND field_context = 'attribute'
+  AND (resource_hash, attrs_hash) IN
+  (
+      SELECT resource_hash, attrs_hash FROM signoz_metadata.distributed_field_values_sets
+      WHERE signal = 'metrics' AND source = ''
+        AND field_name = 'http.status_code' AND metric_name = 'http.server.active_requests'
+        AND field_context = 'attribute' AND string_value = '500'
+  )
+GROUP BY string_value
+SETTINGS distributed_product_mode = 'local'
+```
+
+The values of a resource attribute for one metric are the read of a label,
+with the context `resource`:
+
+```sql
+SELECT string_value
+FROM signoz_metadata.distributed_field_values_sets
+WHERE signal = 'metrics' AND source = ''
+  AND field_name = 'k8s.namespace.name' AND metric_name = 'http.server.active_requests'
+  AND field_context = 'resource'
+GROUP BY string_value
+```
+
+That read is complete only when the attribute has no row for the metric in
+`field_days_over_limit` on a day of the read:
+
+```sql
+SELECT count() > 0
+FROM signoz_metadata.distributed_field_days_over_limit
+WHERE signal = 'metrics' AND source = ''
+  AND field_name = 'k8s.namespace.name' AND metric_name = 'http.server.active_requests'
+  AND field_context = 'resource' AND day >= '2026-11-24'
+```
+
+With such a row the reader goes through the resources that have the metric:
+
+```sql
+SELECT string_value
+FROM signoz_metadata.distributed_field_values_sets
+WHERE signal = 'metrics' AND source = '' AND metric_name = ''
+  AND field_name = 'k8s.namespace.name' AND field_context = 'resource'
+  AND resource_hash IN
+  (
+      SELECT resource_hash FROM signoz_metadata.distributed_field_values_sets
+      WHERE signal = 'metrics' AND source = '' AND metric_name = ''
+        AND field_name = '__name__' AND field_context = 'resource'
+        AND string_value = 'http.server.active_requests'
+  )
+GROUP BY string_value
+SETTINGS distributed_product_mode = 'local'
+```
+
+- **The metric name is the name of the stored series.** The metrics
+  exporter stores a gauge or a sum under the name of the metric. It stores
+  a histogram as the series `.count`, `.sum`, `.min`, `.max` and `.bucket`,
+  an exponential histogram without `.bucket`, and a summary as `.count`,
+  `.sum` and `.quantile`. Each of these names is a metric here, with its
+  own keys, rows and counts, because a reader asks with the stored name.
+  A point with no sum, minimum or maximum has no rows for that part, and a
+  summary point with no quantiles has no rows for `.quantile`.
+- **A label is an attribute of the scope or of the data point.** Its
+  context is `scope` or `attribute`, and its data type is `string`: the
+  metrics exporter stores each label as a string. The name and the version
+  of the scope are not labels here. The metrics exporter stores them under
+  names that start with `__`, which a reader does not list.
+- **A name has one value for a series.** The metrics exporter stores the
+  labels of a series as one map, and a filter reads that map. In it, an
+  attribute of the resource takes the place of an attribute of the scope
+  with its name, and that of the scope the place of one of the point. An
+  attribute whose place is taken has no key and no value here, and is not
+  in the hash of the set. The same holds for an attribute with the name
+  `__name__`, also when it is an attribute of the resource: the metrics
+  exporter stores the name of the metric under that name.
+- **A point that the metrics exporter does not store has no rows:** a
+  point with a value, a sum, a minimum, a maximum or a quantile that is not
+  a number, and an exponential histogram that is not delta. The metrics
+  exporter stores an exponential histogram only when its own setting
+  `enable_exp_hist` is on. This writer does not have that setting, and
+  writes the rows of each delta exponential histogram.
+- **The keys of a metric have the attributes of its resources.** A read of
+  the keys of one metric then needs one table. A key of a metric has no row
+  without the metric name.
+- **`le` and `quantile` are labels where the metrics exporter stores an
+  attribute with that name:** on a gauge, a sum, and the `.count`, `.sum`,
+  `.min` and `.max` series of a histogram. The exporter sets `le` itself on
+  each series of `.bucket` and `quantile` on each series of `.quantile`, in
+  place of such an attribute of the point. There the label is not in the
+  hash of a set, which would be a set for each bound. An attribute of the
+  scope or of the resource with that name takes the place of the label of
+  the exporter, as it does for each attribute of a point, and the rows have
+  its value.
+- **`quantile` of a `.quantile` series has its key and its values, one row
+  for a metric and a quantile.** The row has no set, `in_hash` is false, and
+  it has the `resource_hash` of the first resource that had the quantile.
+  The writer reads the quantiles of the first point of a resource for the
+  metric in a day, at the moment of the row of `__name__`. A quantile that
+  only a later point has is written with the next resource or day. A read
+  with a filter on `quantile` must not use the `resource_hash` of these
+  rows: it is of one resource, and each series of the metric has each
+  quantile.
+- **`le` of a `.bucket` series has no key and no value.** A reader of
+  buckets uses all of them, and the rows would need a walk of the bounds of
+  each point. A reader that needs the key has it from the name of the
+  series.
+- **A series with no labels has no set and no id.** Its metric has the row
+  of `__name__` and the rows of the resource attributes only.
+- **The row of `__name__` has no metric name and no set,** as a row of a
+  resource has, and it is written one time in a UTC day for a metric and a
+  resource. A read finds with it the resources of a metric and the metrics
+  of a resource.
+- **The values of a resource attribute are written with the name of each
+  metric.** When the writer writes the row of `__name__` of a resource, it
+  also writes each value of an attribute of that resource that the metric
+  has no row of in the day. The row has the context `resource`, the name of
+  the metric, no set, and `in_hash` is false. Its `resource_hash` is that
+  of the first resource that had the value, so 3 pods of `checkout` give
+  one row of `service.name` for a metric and 3 rows of `k8s.pod.name`. A
+  read with a filter on a resource must use the rows with no metric name.
+- **A reader finds each value of a resource attribute for a metric in
+  these rows, or a row of the day in `field_days_over_limit`.** With that
+  row the reader uses the read through `__name__`, which is complete at the
+  cost of a join. The reader looks for the row from the day before the
+  start of its range: an attribute that is out of the id stays out until
+  the collector restarts, and the row of a day is written with the first
+  push of a resource with the attribute for the metric, so the first
+  minutes of a day can have values and not yet the row. The rows of the
+  resource itself are not changed by any
+  rule here: the limit of 100,000 of "Resource values" is the only one that
+  takes a value away.
+- **A resource attribute has one limit: 100,000 new values in a UTC day on
+  one collector,** as in "Resource values". A row with the name of a metric
+  costs one row and one id for each metric that has the value, and no set,
+  so this limit is not the limit of a label. Under it, each value of the
+  attribute has its row for each metric. Past it, the attribute leaves the
+  id of a resource, and it has no rows with the name of a metric: a new
+  value of it makes no new resource, and only a new resource of a metric
+  writes these rows. The collector then writes a row in
+  `field_days_over_limit` for each metric and each day on which a resource
+  with the attribute has the metric. It makes the check at each push, and
+  not only for a resource that is new for the metric: without the
+  attribute, a resource can have the id of one that the metric has already.
+  When it writes a resource ahead for the metric, in the last hour of a
+  day, it also writes the row of the next day. `service.name` has no
+  limit. The rows need no
+  count for a metric: an attribute that the collector does not count stays
+  in the id, so each of its values has its row.
+- **A label has two limits, for one metric in a UTC day on one collector.**
+  Past 5,000 new values the label leaves the hash of the sets, as a field
+  of a record does: each value in the hash is a set with a row for each
+  label of the series. Its values are still written, with `in_hash` false,
+  up to 100,000 new pairs of a resource and a value in a day. That is the
+  limit of a resource attribute: a label often names what a resource
+  attribute names, such as the pod or the host of a Prometheus exporter.
+  A value of a label that is out of the hash is not written ahead for the
+  next day, as a sample is of the values of one day. So such a label has
+  all its rows of a day written again from 00:00 UTC, at the first push of
+  each of its series. The count has an error of about 13%, in 64 bytes for
+  each label of a metric, so a label can leave the hash between about 4,350
+  and 5,650 values. The writer counts the first 131,072 of them that it
+  sees after a start. A later label has its key and no values. One day of an internal
+  cluster with 7,144 stored metric names has 1,423 labels and 225,878 keys:
+  most keys of a metric are the attributes of its resources.
+- **The limit of sets is for each metric of a resource:** 16,384 new
+  series in a UTC day. One resource can have all the series of a metric, as
+  a Prometheus exporter does.
+- **A series with five labels gives five rows and one id in a day.** In
+  one hour of nine metrics of that cluster, 374,925 series gave 911,580
+  rows.
+- **An id with no room in the set of ids is left out.** A series comes
+  again at each interval of its metric. If the set dropped its id, its
+  rows would be written again at each push. So the writer counts the ids
+  of a day: one for each resource, one for each metric of a resource, one
+  for each value of a resource attribute of a metric, one for each
+  quantile of a summary, one for each row of a metric in
+  `field_days_over_limit`, and one for each series with labels. The set of metrics has `metrics_id_set_bytes` for a
+  day, 256 MiB by default, which is the size of one bucket of the set of
+  series of the metrics exporter. An id takes 12 bytes of it, so it holds
+  22.3 million ids. Past four fifths of that, which is 17.9 million ids,
+  nothing that is new has rows until the next UTC day, but the resources
+  and the keys. The writer logs a warning.
+- **What a reader sees past that bound.** A series that is new has no label
+  values. A resource that is new for a metric has no row of `__name__` and
+  no rows with the name of the metric, so both reads of the values of a
+  resource attribute for that metric miss the values that only this
+  resource has. No row says so. The signs are the warning of the collector,
+  and the ids in memory (`otelcol.timebucketedset.id.count`) near the bound.
+  A metric that is new then also has no row of the day in
+  `field_days_over_limit` for an attribute that is out of the id.
+  The fix is a larger `metrics_id_set_bytes`: an attribute with a value for
+  each pod takes one id for each pod and metric, so a collector with many
+  pods needs more than the default. The ids of resources have no
+  bound: when they fill the set, it drops its oldest ids, and those rows
+  are written again.
+- **The memory of the set grows with its ids:** about 50 bytes for each id,
+  as in "Resource values". A day at the bound of the default size is about
+  0.8 GiB, and the set holds two days. The memory for all ids of a day is
+  50 bytes times the count of ids above.
 
 ## Fields over their limit
 
@@ -468,7 +706,7 @@ than its limit:
 |---|---|
 | `signal` | `logs` |
 | `source` | empty |
-| `metric_name` | empty |
+| `metric_name` | empty, or the name of the series for a label or a resource attribute of a metric |
 | `field_context` | `attribute` |
 | `field_name` | `user.id` |
 | `field_data_type` | `string` |
@@ -491,10 +729,18 @@ Three collectors A, B and C, and `user.id` with a limit of 1,024 values:
 4. On each later day on which a collector writes a full sample of
    `user.id`, that collector inserts the row of the day.
 
+- **A row of a resource attribute with a metric name is for a reader.** It
+  says that the rows with the name of that metric do not have all values of
+  the attribute for the day: see "Metrics". No collector changes what it
+  writes because of it. Only a row with no metric name takes the attribute
+  out of the id of a resource.
 - **The collector writes a row when its own count passes the limit.** For
   a field that is out already, the count is of the rows that the collector
-  writes for it in the day: the sample of a record field is full, or a
-  resource attribute has more new values than its limit. The insert is not
+  writes for it in the day: a record field or a label has more sample
+  values than its limit, or a resource attribute has more new values than
+  its limit. A resource attribute that is out of the id has, for each
+  metric, the row of each day on which a resource with the attribute has
+  the metric. The insert is not
   on the path of a push: it is with the next read of the rows, at most 5
   minutes later, and at the stop of the collector. After a failed insert
   the row waits for the next interval. A collector that ends with no stop
