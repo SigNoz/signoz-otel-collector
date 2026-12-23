@@ -37,15 +37,13 @@ func (p *logsProcessor) processLogs(_ context.Context, ld plog.Logs) (plog.Logs,
 }
 
 func (p *logsProcessor) setID(lr plog.LogRecord, now time.Time) error {
-	attrs := lr.Attributes()
-	if v, ok := attrs.Get(p.attribute); ok && v.Str() != "" {
-		return nil
-	}
 	id, err := ksuid.NewRandomWithTime(p.recordTime(lr, now))
 	if err != nil {
 		return fmt.Errorf("generate log id: %w", err)
 	}
-	attrs.PutStr(p.attribute, id.String())
+
+	lr.Attributes().PutStr(p.attribute, id.String())
+
 	return nil
 }
 

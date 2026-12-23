@@ -25,6 +25,9 @@ func TestProcessLogs(t *testing.T) {
 	ts := time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
 	ots := time.Date(2026, 3, 4, 9, 0, 0, 0, time.UTC)
 
+	sameTimeID, err := ksuid.NewRandomWithTime(ts)
+	require.NoError(t, err)
+
 	testCases := []struct {
 		name         string
 		timestamp    string
@@ -32,13 +35,12 @@ func TestProcessLogs(t *testing.T) {
 		ots          time.Time
 		existing     any
 		expectedTime time.Time
-		expectedID   string
 	}{
 		{name: "Timestamp", timestamp: timestampField, ts: ts, ots: ots, expectedTime: ts},
 		{name: "TimestampZero_FallsBackToObserved", timestamp: timestampField, ots: ots, expectedTime: ots},
 		{name: "ObservedTimestamp", timestamp: observedTimestampField, ts: ts, ots: ots, expectedTime: ots},
 		{name: "ObservedTimestampZero_FallsBackToTimestamp", timestamp: observedTimestampField, ts: ts, expectedTime: ts},
-		{name: "ExistingID_Kept", timestamp: timestampField, ts: ts, existing: "2hQnVYqTH8n0ixBGRIr8MGbGTDf", expectedID: "2hQnVYqTH8n0ixBGRIr8MGbGTDf"},
+		{name: "ExistingID_Replaced", timestamp: timestampField, ts: ts, existing: sameTimeID.String(), expectedTime: ts},
 		{name: "ExistingEmptyID_Replaced", timestamp: timestampField, ts: ts, existing: "", expectedTime: ts},
 		{name: "ExistingNonStringID_Replaced", timestamp: timestampField, ts: ts, existing: int64(7), expectedTime: ts},
 	}
@@ -60,12 +62,10 @@ func TestProcessLogs(t *testing.T) {
 			_, err := p.processLogs(context.Background(), ld)
 			require.NoError(t, err)
 
-			if testCase.expectedID != "" {
-				v, _ := lr.Attributes().Get("log.uid")
-				assert.Equal(t, testCase.expectedID, v.Str())
-				return
-			}
 			assert.Equal(t, testCase.expectedTime, parseIDTime(t, lr.Attributes(), "log.uid").UTC())
+
+			v, _ := lr.Attributes().Get("log.uid")
+			assert.NotEqual(t, testCase.existing, v.Str())
 		})
 	}
 }
