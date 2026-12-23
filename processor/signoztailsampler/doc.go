@@ -1,4 +1,4 @@
-//go:generate mdatagen metadata.yaml
+//go:generate go tool mdatagen metadata.yaml
 
 // package signoztailsampler contains the logic to execute telemetry transform based
 // on the OpenTelemetry Transformation Language.
