@@ -120,6 +120,7 @@ func TestConsumeLogs(t *testing.T) {
 			got := map[string]string{}
 			for _, lr := range rowsOf(t, sink, lp.KindMapping) {
 				got[lp.Str(lr, lp.AttrLogID)] = templates[lp.Uint(lr, lp.AttrPatternID)]
+				assert.Equal(t, templates[lp.Uint(lr, lp.AttrPatternID)], lr.Body().Str())
 				assert.Equal(t, fingerprintOf(lp.Str(lr, lp.AttrLogID)), lp.Str(lr, lp.AttrFingerprint))
 			}
 			assert.Equal(t, testCase.wantMappings, got)

@@ -34,10 +34,12 @@ func newMiner(cfg *Config, settings component.TelemetrySettings, next consumer.L
 	if err != nil {
 		return nil, err
 	}
+
 	p := &logsMiner{next: next, miner: m}
 	if p.telemetry, err = newTelemetry(settings, p); err != nil {
 		return nil, err
 	}
+
 	return p, nil
 }
 
@@ -53,9 +55,11 @@ func (p *logsMiner) Shutdown(context.Context) error {
 func (p *logsMiner) ConsumeLogs(ctx context.Context, ld plog.Logs) error {
 	out, rows := lp.NewBatch(lp.ScopeOut)
 	now := time.Now()
+
 	rls := ld.ResourceLogs()
 	for i := 0; i < rls.Len(); i++ {
 		fp := fingerprint.CalculateFingerprint(rls.At(i).Resource().Attributes().AsRaw(), fingerprint.ResourceHierarchy())
+
 		sls := rls.At(i).ScopeLogs()
 		for j := 0; j < sls.Len(); j++ {
 			lrs := sls.At(j).LogRecords()
@@ -64,21 +68,25 @@ func (p *logsMiner) ConsumeLogs(ctx context.Context, ld plog.Logs) error {
 			}
 		}
 	}
+
 	if rows.Len() == 0 {
 		return nil
 	}
+
 	return p.next.ConsumeLogs(ctx, out)
 }
 
 func (p *logsMiner) consume(lr plog.LogRecord, fp string, rows plog.LogRecordSlice, now time.Time) {
 	pat, ch := p.miner.Process(lp.Message(lr.Body()))
 	p.lines.Add(1)
+
 	if ch != nil {
 		if ch.From == 0 {
 			p.created.Add(1)
 		} else {
 			p.widened.Add(1)
 		}
+
 		c := rows.AppendEmpty()
 		c.Attributes().PutStr(lp.AttrKind, lp.KindChange)
 		lp.PutUint(c, lp.AttrFromID, ch.From)
@@ -86,14 +94,17 @@ func (p *logsMiner) consume(lr plog.LogRecord, fp string, rows plog.LogRecordSli
 		c.SetTimestamp(pcommon.NewTimestampFromTime(time.Now()))
 		c.Body().SetStr(pat.Template)
 	}
+
 	logID := lp.LogID(lr)
 	if logID == "" {
 		return
 	}
+
 	m := rows.AppendEmpty()
 	m.Attributes().PutStr(lp.AttrKind, lp.KindMapping)
 	m.Attributes().PutStr(lp.AttrLogID, logID)
 	m.Attributes().PutStr(lp.AttrFingerprint, fp)
 	lp.PutUint(m, lp.AttrPatternID, pat.ID)
 	m.SetTimestamp(pcommon.Timestamp(lp.RecordTime(lr, now)))
+	m.Body().SetStr(pat.Template)
 }

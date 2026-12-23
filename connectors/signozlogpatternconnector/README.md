@@ -6,7 +6,7 @@ Ends a logs pipeline and starts a `logs/patterns` one. Each batch goes into an e
 - **Drops when full:** a batch that doesn't fit the queue is dropped. The connector never returns an error to the logs pipeline, so its other exporters' logs aren't redelivered. Queue metrics are the standard exporter ones (`otelcol_exporter_queue_size`, `otelcol_exporter_enqueue_failed_log_records`, …) with `exporter` set to the connector's ID.
 - **Retries re-mine:** when the next pipeline fails, the batch is retried and mined again; patterns it already knows send no change rows.
 - **Rows** (format in `pkg/logpattern`, one scope `signozlogpattern.out`, kind in the `kind` attribute):
-  - `mapping`: one per log with a log ID: `log_id`, `fingerprint`, `pattern_id`, the log's timestamp.
+  - `mapping`: one per log with a log ID: `log_id`, `fingerprint`, `pattern_id`, the pattern's template as the body, the log's timestamp.
   - `change`: one per pattern that is new or widens: `from_id` (0 when new), `pattern_id`, the template as the body, the time of the change as the timestamp.
 - **Log ID:** set by `signozidgenerator` as `signoz.__internal__.log_id`. Logs without it get no mapping.
 - **Resource fingerprint:** computed as the logs exporter computes `resource_fingerprint`.

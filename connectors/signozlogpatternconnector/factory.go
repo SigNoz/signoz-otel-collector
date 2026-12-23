@@ -28,10 +28,12 @@ func createLogsToLogs(ctx context.Context, set connector.Settings, cfg component
 	if !ok {
 		return nil, fmt.Errorf("invalid configuration type %T for %s connector", cfg, metadata.Type)
 	}
+
 	m, err := newMiner(c, set.TelemetrySettings, next)
 	if err != nil {
 		return nil, err
 	}
+
 	exp, err := exporterhelper.NewLogs(ctx,
 		exporter.Settings{ID: set.ID, TelemetrySettings: set.TelemetrySettings, BuildInfo: set.BuildInfo},
 		c, m.ConsumeLogs,
@@ -44,6 +46,7 @@ func createLogsToLogs(ctx context.Context, set connector.Settings, cfg component
 	if err != nil {
 		return nil, errors.Join(err, m.Shutdown(ctx))
 	}
+
 	return droppingLogs{exp}, nil
 }
 
@@ -55,5 +58,6 @@ type droppingLogs struct {
 
 func (c droppingLogs) ConsumeLogs(ctx context.Context, ld plog.Logs) error {
 	_ = c.Logs.ConsumeLogs(ctx, ld)
+
 	return nil
 }
