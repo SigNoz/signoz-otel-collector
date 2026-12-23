@@ -1,4 +1,4 @@
-package signozlogspatternconnector
+package signozlogpatternconnector
 
 import (
 	"context"
@@ -12,7 +12,7 @@ import (
 	"go.opentelemetry.io/collector/exporter/exporterhelper"
 	"go.opentelemetry.io/collector/pdata/plog"
 
-	"github.com/SigNoz/signoz-otel-collector/connectors/signozlogspatternconnector/internal/metadata"
+	"github.com/SigNoz/signoz-otel-collector/connectors/signozlogpatternconnector/internal/metadata"
 )
 
 func NewFactory() connector.Factory {

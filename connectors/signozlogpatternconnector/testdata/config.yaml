@@ -1,5 +1,5 @@
-signozlogspattern/DefaultConfig:
-signozlogspattern/Custom:
+signozlogpattern/DefaultConfig:
+signozlogpattern/Custom:
   depth: 5
   sim_threshold: 0.5
   max_tracked_patterns: 2000
