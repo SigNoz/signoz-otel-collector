@@ -30,13 +30,12 @@ func TestLoadConfig(t *testing.T) {
 	}{
 		{name: "Default", id: component.NewID(factory.Type()), expected: withDefaults(func(*Config) {})},
 		{
-			name: "ObservedTimestamp_CustomAttribute",
-			id:   component.NewIDWithName(factory.Type(), "logs_observed"),
+			name: "CustomAttribute",
+			id:   component.NewIDWithName(factory.Type(), "custom_attribute"),
 			expected: withDefaults(func(c *Config) {
-				c.Logs = LogsConfig{Timestamp: observedTimestampField, Attribute: "log.record.uid"}
+				c.Logs = LogsConfig{Attribute: "log.record.uid"}
 			}),
 		},
-		{name: "InvalidTimestamp_Rejected", id: component.NewIDWithName(factory.Type(), "bad_timestamp"), expectErr: true},
 		{name: "EmptyAttribute_Rejected", id: component.NewIDWithName(factory.Type(), "empty_attribute"), expectErr: true},
 		{name: "UnknownKey_Rejected", id: component.NewIDWithName(factory.Type(), "unknown"), expectErr: true},
 	}

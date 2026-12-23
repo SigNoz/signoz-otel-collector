@@ -246,18 +246,21 @@ func TestLogTimestamp(t *testing.T) {
 	fallback := time.Date(2026, 3, 5, 0, 0, 0, 0, time.UTC)
 
 	testCases := []struct {
-		name     string
-		ts       time.Time
-		ots      time.Time
-		expected time.Time
+		name             string
+		ts               time.Time
+		ots              time.Time
+		expectedTime     time.Time
+		expectedObserved time.Time
 	}{
-		{name: "Timestamp", ts: ts, ots: ots, expected: ts},
-		{name: "TimestampZero_Observed", ots: ots, expected: ots},
-		{name: "BothZero_Fallback", expected: fallback},
+		{name: "BothSet", ts: ts, ots: ots, expectedTime: ts, expectedObserved: ots},
+		{name: "TimestampZero_Observed", ots: ots, expectedTime: ots, expectedObserved: ots},
+		{name: "ObservedZero_Fallback", ts: ts, expectedTime: ts, expectedObserved: fallback},
+		{name: "BothZero_Fallback", expectedTime: fallback, expectedObserved: fallback},
 	}
 	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {
 			lr := plog.NewLogRecord()
+
 			if !testCase.ts.IsZero() {
 				lr.SetTimestamp(pcommon.NewTimestampFromTime(testCase.ts))
 			}
@@ -266,7 +269,9 @@ func TestLogTimestamp(t *testing.T) {
 				lr.SetObservedTimestamp(pcommon.NewTimestampFromTime(testCase.ots))
 			}
 
-			assert.Equal(t, pcommon.NewTimestampFromTime(testCase.expected), LogTimestamp(lr, fallback))
+			gotTime, gotObserved := LogTimestamp(lr, fallback)
+			assert.Equal(t, pcommon.NewTimestampFromTime(testCase.expectedTime), gotTime)
+			assert.Equal(t, pcommon.NewTimestampFromTime(testCase.expectedObserved), gotObserved)
 		})
 	}
 }

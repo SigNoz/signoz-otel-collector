@@ -186,16 +186,18 @@ func ToLookUpMap[T comparable](s []T) map[T]struct{} {
 	return lookUp
 }
 
-// LogTimestamp is the log's time: its timestamp, else its observed timestamp,
-// else fallback.
-func LogTimestamp(lr plog.LogRecord, fallback time.Time) pcommon.Timestamp {
-	if ts := lr.Timestamp(); ts != 0 {
-		return ts
+// LogTimestamp returns the log's time (timestamp, else observed, else
+// fallback) and its observed time (observed, else fallback).
+func LogTimestamp(lr plog.LogRecord, fallback time.Time) (ts, observed pcommon.Timestamp) {
+	observed = lr.ObservedTimestamp()
+	if observed == 0 {
+		observed = pcommon.NewTimestampFromTime(fallback)
 	}
 
-	if ots := lr.ObservedTimestamp(); ots != 0 {
-		return ots
+	ts = lr.Timestamp()
+	if ts == 0 {
+		ts = observed
 	}
 
-	return pcommon.NewTimestampFromTime(fallback)
+	return ts, observed
 }

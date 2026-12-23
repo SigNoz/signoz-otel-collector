@@ -12,12 +12,11 @@ import (
 )
 
 type logsProcessor struct {
-	attribute   string
-	useObserved bool
+	attribute string
 }
 
 func newLogsProcessor(cfg LogsConfig) *logsProcessor {
-	return &logsProcessor{attribute: cfg.Attribute, useObserved: cfg.Timestamp == observedTimestampField}
+	return &logsProcessor{attribute: cfg.Attribute}
 }
 
 func (p *logsProcessor) processLogs(_ context.Context, ld plog.Logs) (plog.Logs, error) {
@@ -40,7 +39,8 @@ func (p *logsProcessor) processLogs(_ context.Context, ld plog.Logs) (plog.Logs,
 }
 
 func (p *logsProcessor) setID(lr plog.LogRecord, now time.Time) error {
-	id, err := ksuid.NewRandomWithTime(p.recordTime(lr, now))
+	ts, _ := utils.LogTimestamp(lr, now)
+	id, err := ksuid.NewRandomWithTime(ts.AsTime())
 	if err != nil {
 		return fmt.Errorf("generate log id: %w", err)
 	}
@@ -48,12 +48,4 @@ func (p *logsProcessor) setID(lr plog.LogRecord, now time.Time) error {
 	lr.Attributes().PutStr(p.attribute, id.String())
 
 	return nil
-}
-
-func (p *logsProcessor) recordTime(lr plog.LogRecord, now time.Time) time.Time {
-	if ots := lr.ObservedTimestamp(); p.useObserved && ots != 0 {
-		return ots.AsTime()
-	}
-
-	return utils.LogTimestamp(lr, now).AsTime()
 }

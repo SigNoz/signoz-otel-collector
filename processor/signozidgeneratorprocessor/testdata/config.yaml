@@ -1,11 +1,7 @@
 signozidgenerator:
-signozidgenerator/logs_observed:
+signozidgenerator/custom_attribute:
   logs:
-    timestamp: observed_timestamp
     attribute: log.record.uid
-signozidgenerator/bad_timestamp:
-  logs:
-    timestamp: start_time
 signozidgenerator/empty_attribute:
   logs:
     attribute: ""

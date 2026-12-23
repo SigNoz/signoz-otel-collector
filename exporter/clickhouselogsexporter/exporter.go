@@ -651,12 +651,8 @@ producerIteration:
 					defer func() { <-e.limiter; producersWG.Done() }()
 
 					// timestamps
-					now := time.Now()
-					ts := uint64(utils.LogTimestamp(record, now))
-					ots := uint64(record.ObservedTimestamp())
-					if ots == 0 {
-						ots = uint64(now.UnixNano())
-					}
+					logTime, observedTime := utils.LogTimestamp(record, time.Now())
+					ts, ots := uint64(logTime), uint64(observedTime)
 
 					id, err := logID(record, ts)
 					if err != nil {

@@ -30,19 +30,16 @@ func TestProcessLogs(t *testing.T) {
 
 	testCases := []struct {
 		name         string
-		timestamp    string
 		ts           time.Time
 		ots          time.Time
 		existing     any
 		expectedTime time.Time
 	}{
-		{name: "Timestamp", timestamp: timestampField, ts: ts, ots: ots, expectedTime: ts},
-		{name: "TimestampZero_FallsBackToObserved", timestamp: timestampField, ots: ots, expectedTime: ots},
-		{name: "ObservedTimestamp", timestamp: observedTimestampField, ts: ts, ots: ots, expectedTime: ots},
-		{name: "ObservedTimestampZero_FallsBackToTimestamp", timestamp: observedTimestampField, ts: ts, expectedTime: ts},
-		{name: "ExistingID_Replaced", timestamp: timestampField, ts: ts, existing: sameTimeID.String(), expectedTime: ts},
-		{name: "ExistingEmptyID_Replaced", timestamp: timestampField, ts: ts, existing: "", expectedTime: ts},
-		{name: "ExistingNonStringID_Replaced", timestamp: timestampField, ts: ts, existing: int64(7), expectedTime: ts},
+		{name: "Timestamp", ts: ts, ots: ots, expectedTime: ts},
+		{name: "TimestampZero_FallsBackToObserved", ots: ots, expectedTime: ots},
+		{name: "ExistingID_Replaced", ts: ts, existing: sameTimeID.String(), expectedTime: ts},
+		{name: "ExistingEmptyID_Replaced", ts: ts, existing: "", expectedTime: ts},
+		{name: "ExistingNonStringID_Replaced", ts: ts, existing: int64(7), expectedTime: ts},
 	}
 	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {
@@ -58,7 +55,7 @@ func TestProcessLogs(t *testing.T) {
 				require.NoError(t, lr.Attributes().PutEmpty("log.uid").FromRaw(testCase.existing))
 			}
 
-			p := newLogsProcessor(LogsConfig{Timestamp: testCase.timestamp, Attribute: "log.uid"})
+			p := newLogsProcessor(LogsConfig{Attribute: "log.uid"})
 			_, err := p.processLogs(context.Background(), ld)
 			require.NoError(t, err)
 
@@ -75,7 +72,7 @@ func TestProcessLogsNoTimestamps_UsesNow(t *testing.T) {
 	lr := ld.ResourceLogs().AppendEmpty().ScopeLogs().AppendEmpty().LogRecords().AppendEmpty()
 	before := time.Now().Truncate(time.Second)
 
-	_, err := newLogsProcessor(LogsConfig{Timestamp: timestampField, Attribute: "id"}).processLogs(context.Background(), ld)
+	_, err := newLogsProcessor(LogsConfig{Attribute: "id"}).processLogs(context.Background(), ld)
 	require.NoError(t, err)
 
 	assert.False(t, parseIDTime(t, lr.Attributes(), "id").Before(before))
@@ -89,7 +86,7 @@ func TestProcessLogsUniqueIDs(t *testing.T) {
 		lrs.AppendEmpty().SetTimestamp(ts)
 	}
 
-	_, err := newLogsProcessor(LogsConfig{Timestamp: timestampField, Attribute: "id"}).processLogs(context.Background(), ld)
+	_, err := newLogsProcessor(LogsConfig{Attribute: "id"}).processLogs(context.Background(), ld)
 	require.NoError(t, err)
 
 	seen := map[string]struct{}{}

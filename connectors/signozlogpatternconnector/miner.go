@@ -96,5 +96,6 @@ func (p *logsMiner) consume(lr plog.LogRecord, fp string, rows plog.LogRecordSli
 	m.Attributes().PutStr(lp.AttrLogID, logID)
 	m.Attributes().PutStr(lp.AttrFingerprint, fp)
 	lp.PutUint(m, lp.AttrPatternID, pat.ID)
-	m.SetTimestamp(utils.LogTimestamp(lr, now))
+	ts, _ := utils.LogTimestamp(lr, now)
+	m.SetTimestamp(ts)
 }
