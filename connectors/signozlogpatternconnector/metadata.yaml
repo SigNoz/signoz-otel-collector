@@ -11,28 +11,16 @@ status:
   disable_codecov_badge: true
 
 attributes:
-  change_kind:
-    name_override: kind
-    description: "new: a pattern was created. widened: a pattern's template gained a wildcard and its ID changed."
+  result:
+    description: "created: a pattern was created. widened: a pattern's template gained a wildcard and its ID changed."
     type: string
-    enum: [new, widened]
+    enum: [created, widened]
 
 tests:
   config:
 
 telemetry:
   metrics:
-    signozlogpattern.lines:
-      enabled: true
-      stability: alpha
-      prefix: otelcol.
-      description: Lines mined.
-      unit: "{line}"
-      sum:
-        value_type: int
-        monotonic: true
-        async: true
-
     signozlogpattern.pattern.changes:
       enabled: true
       stability: alpha
@@ -43,7 +31,7 @@ telemetry:
         value_type: int
         monotonic: true
         async: true
-      attributes: [change_kind]
+      attributes: [result]
 
     signozlogpattern.pattern.count:
       enabled: true

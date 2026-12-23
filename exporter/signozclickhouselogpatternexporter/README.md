@@ -73,4 +73,4 @@ service:
 
 ## Telemetry
 
-See [documentation.md](documentation.md). The record of written templates also reports `otelcol.timebucketedset.*` metrics with `exporter` set to this exporter's ID.
+The record of written templates reports [`otelcol.timebucketedset.*`](../../pkg/timebucketedset/documentation.md) metrics with `exporter` set to this exporter's ID.

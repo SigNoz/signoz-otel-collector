@@ -26,7 +26,7 @@ A connector is the exporter of one pipeline and the receiver of another. Builds 
 
 ## Telemetry
 
-- Don't count consumed or produced items: the collector does, as `otelcol.connector.consumed.items` and `otelcol.connector.produced.items`.
+- Don't count consumed or produced items: the collector does, as `otelcol.connector.consumed.items` and `otelcol.connector.produced.items`, behind the `telemetry.newPipelineTelemetry` feature gate.
 
 ## Test
 
