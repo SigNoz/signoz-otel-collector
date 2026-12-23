@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/segmentio/ksuid"
-	"go.opentelemetry.io/collector/pdata/pcommon"
 	"go.opentelemetry.io/collector/pdata/plog"
 )
 
@@ -20,24 +19,24 @@ func newLogsProcessor(cfg LogsConfig) *logsProcessor {
 }
 
 func (p *logsProcessor) processLogs(_ context.Context, ld plog.Logs) (plog.Logs, error) {
-	now := time.Now()
 	rls := ld.ResourceLogs()
 	for i := 0; i < rls.Len(); i++ {
 		sls := rls.At(i).ScopeLogs()
 		for j := 0; j < sls.Len(); j++ {
 			lrs := sls.At(j).LogRecords()
 			for k := 0; k < lrs.Len(); k++ {
-				if err := p.setID(lrs.At(k), now); err != nil {
+				if err := p.setID(lrs.At(k)); err != nil {
 					return ld, err
 				}
 			}
 		}
 	}
+
 	return ld, nil
 }
 
-func (p *logsProcessor) setID(lr plog.LogRecord, now time.Time) error {
-	id, err := ksuid.NewRandomWithTime(p.recordTime(lr, now))
+func (p *logsProcessor) setID(lr plog.LogRecord) error {
+	id, err := ksuid.NewRandomWithTime(p.recordTime(lr))
 	if err != nil {
 		return fmt.Errorf("generate log id: %w", err)
 	}
@@ -47,15 +46,15 @@ func (p *logsProcessor) setID(lr plog.LogRecord, now time.Time) error {
 	return nil
 }
 
-func (p *logsProcessor) recordTime(lr plog.LogRecord, now time.Time) time.Time {
+func (p *logsProcessor) recordTime(lr plog.LogRecord) time.Time {
 	primary, secondary := lr.Timestamp(), lr.ObservedTimestamp()
 	if p.useObserved {
 		primary, secondary = secondary, primary
 	}
-	for _, ts := range []pcommon.Timestamp{primary, secondary} {
-		if ts != 0 {
-			return ts.AsTime()
-		}
+
+	if primary != 0 {
+		return primary.AsTime()
 	}
-	return now
+
+	return secondary.AsTime()
 }
