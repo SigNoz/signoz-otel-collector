@@ -1,4 +1,4 @@
-package signozlogspatternprocessor
+package signozlogspatternconnector
 
 import (
 	"context"
@@ -13,9 +13,9 @@ import (
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata/metricdatatest"
 
+	"github.com/SigNoz/signoz-otel-collector/connectors/signozlogspatternconnector/internal/metadatatest"
 	"github.com/SigNoz/signoz-otel-collector/constants"
 	lp "github.com/SigNoz/signoz-otel-collector/pkg/logspattern"
-	"github.com/SigNoz/signoz-otel-collector/processor/signozlogspatternprocessor/internal/metadatatest"
 	"github.com/SigNoz/signoz-otel-collector/utils/fingerprint"
 )
 
@@ -104,7 +104,7 @@ func TestConsumeLogs(t *testing.T) {
 			sink := &consumertest.LogsSink{}
 			tt := componenttest.NewTelemetry()
 			t.Cleanup(func() { require.NoError(t, tt.Shutdown(context.Background())) })
-			p, err := newProcessor(createDefaultConfig(), metadatatest.NewSettings(tt).TelemetrySettings, sink)
+			p, err := newMiner(createDefaultConfig(), metadatatest.NewSettings(tt).TelemetrySettings, sink)
 			require.NoError(t, err)
 			for _, b := range testCase.batches {
 				require.NoError(t, p.ConsumeLogs(context.Background(), b))
@@ -124,12 +124,12 @@ func TestConsumeLogs(t *testing.T) {
 			}
 			assert.Equal(t, testCase.wantMappings, got)
 			assert.Equal(t, testCase.wantWidenings, widenings)
-			metadatatest.AssertEqualSignozlogspatternprocessorLines(t, tt, []metricdata.DataPoint[int64]{{Value: testCase.wantLines}}, metricdatatest.IgnoreTimestamp())
-			metadatatest.AssertEqualSignozlogspatternprocessorPatternChanges(t, tt, []metricdata.DataPoint[int64]{
+			metadatatest.AssertEqualSignozlogspatternconnectorLines(t, tt, []metricdata.DataPoint[int64]{{Value: testCase.wantLines}}, metricdatatest.IgnoreTimestamp())
+			metadatatest.AssertEqualSignozlogspatternconnectorPatternChanges(t, tt, []metricdata.DataPoint[int64]{
 				{Attributes: attribute.NewSet(attribute.String("kind", "new")), Value: testCase.wantNew},
 				{Attributes: attribute.NewSet(attribute.String("kind", "widened")), Value: testCase.wantWidened},
 			}, metricdatatest.IgnoreTimestamp())
-			metadatatest.AssertEqualSignozlogspatternprocessorPatternCount(t, tt, []metricdata.DataPoint[int64]{{Value: testCase.wantPatterns}}, metricdatatest.IgnoreTimestamp())
+			metadatatest.AssertEqualSignozlogspatternconnectorPatternCount(t, tt, []metricdata.DataPoint[int64]{{Value: testCase.wantPatterns}}, metricdatatest.IgnoreTimestamp())
 		})
 	}
 }

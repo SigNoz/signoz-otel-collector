@@ -15,11 +15,11 @@ import (
 )
 
 func Meter(settings component.TelemetrySettings) metric.Meter {
-	return settings.MeterProvider.Meter("github.com/SigNoz/signoz-otel-collector/processor/signozlogspatternprocessor")
+	return settings.MeterProvider.Meter("github.com/SigNoz/signoz-otel-collector/connectors/signozlogspatternconnector")
 }
 
 func Tracer(settings component.TelemetrySettings) trace.Tracer {
-	return settings.TracerProvider.Tracer("github.com/SigNoz/signoz-otel-collector/processor/signozlogspatternprocessor")
+	return settings.TracerProvider.Tracer("github.com/SigNoz/signoz-otel-collector/connectors/signozlogspatternconnector")
 }
 
 // TelemetryBuilder provides an interface for components to report telemetry
@@ -28,9 +28,9 @@ type TelemetryBuilder struct {
 	meter                                    metric.Meter
 	mu                                       sync.Mutex
 	registrations                            []metric.Registration
-	SignozlogspatternprocessorLines          metric.Int64ObservableCounter
-	SignozlogspatternprocessorPatternChanges metric.Int64ObservableCounter
-	SignozlogspatternprocessorPatternCount   metric.Int64ObservableUpDownCounter
+	SignozlogspatternconnectorLines          metric.Int64ObservableCounter
+	SignozlogspatternconnectorPatternChanges metric.Int64ObservableCounter
+	SignozlogspatternconnectorPatternCount   metric.Int64ObservableUpDownCounter
 }
 
 // TelemetryBuilderOption applies changes to default builder.
@@ -44,12 +44,12 @@ func (tbof telemetryBuilderOptionFunc) apply(mb *TelemetryBuilder) {
 	tbof(mb)
 }
 
-// RegisterSignozlogspatternprocessorLinesCallback sets callback for observable SignozlogspatternprocessorLines metric.
-func (builder *TelemetryBuilder) RegisterSignozlogspatternprocessorLinesCallback(cb metric.Int64Callback) error {
+// RegisterSignozlogspatternconnectorLinesCallback sets callback for observable SignozlogspatternconnectorLines metric.
+func (builder *TelemetryBuilder) RegisterSignozlogspatternconnectorLinesCallback(cb metric.Int64Callback) error {
 	reg, err := builder.meter.RegisterCallback(func(ctx context.Context, o metric.Observer) error {
-		cb(ctx, &observerInt64{inst: builder.SignozlogspatternprocessorLines, obs: o})
+		cb(ctx, &observerInt64{inst: builder.SignozlogspatternconnectorLines, obs: o})
 		return nil
-	}, builder.SignozlogspatternprocessorLines)
+	}, builder.SignozlogspatternconnectorLines)
 	if err != nil {
 		return err
 	}
@@ -59,12 +59,12 @@ func (builder *TelemetryBuilder) RegisterSignozlogspatternprocessorLinesCallback
 	return nil
 }
 
-// RegisterSignozlogspatternprocessorPatternChangesCallback sets callback for observable SignozlogspatternprocessorPatternChanges metric.
-func (builder *TelemetryBuilder) RegisterSignozlogspatternprocessorPatternChangesCallback(cb metric.Int64Callback) error {
+// RegisterSignozlogspatternconnectorPatternChangesCallback sets callback for observable SignozlogspatternconnectorPatternChanges metric.
+func (builder *TelemetryBuilder) RegisterSignozlogspatternconnectorPatternChangesCallback(cb metric.Int64Callback) error {
 	reg, err := builder.meter.RegisterCallback(func(ctx context.Context, o metric.Observer) error {
-		cb(ctx, &observerInt64{inst: builder.SignozlogspatternprocessorPatternChanges, obs: o})
+		cb(ctx, &observerInt64{inst: builder.SignozlogspatternconnectorPatternChanges, obs: o})
 		return nil
-	}, builder.SignozlogspatternprocessorPatternChanges)
+	}, builder.SignozlogspatternconnectorPatternChanges)
 	if err != nil {
 		return err
 	}
@@ -74,12 +74,12 @@ func (builder *TelemetryBuilder) RegisterSignozlogspatternprocessorPatternChange
 	return nil
 }
 
-// RegisterSignozlogspatternprocessorPatternCountCallback sets callback for observable SignozlogspatternprocessorPatternCount metric.
-func (builder *TelemetryBuilder) RegisterSignozlogspatternprocessorPatternCountCallback(cb metric.Int64Callback) error {
+// RegisterSignozlogspatternconnectorPatternCountCallback sets callback for observable SignozlogspatternconnectorPatternCount metric.
+func (builder *TelemetryBuilder) RegisterSignozlogspatternconnectorPatternCountCallback(cb metric.Int64Callback) error {
 	reg, err := builder.meter.RegisterCallback(func(ctx context.Context, o metric.Observer) error {
-		cb(ctx, &observerInt64{inst: builder.SignozlogspatternprocessorPatternCount, obs: o})
+		cb(ctx, &observerInt64{inst: builder.SignozlogspatternconnectorPatternCount, obs: o})
 		return nil
-	}, builder.SignozlogspatternprocessorPatternCount)
+	}, builder.SignozlogspatternconnectorPatternCount)
 	if err != nil {
 		return err
 	}
@@ -117,20 +117,20 @@ func NewTelemetryBuilder(settings component.TelemetrySettings, options ...Teleme
 	}
 	builder.meter = Meter(settings)
 	var err, errs error
-	builder.SignozlogspatternprocessorLines, err = builder.meter.Int64ObservableCounter(
-		"otelcol.signozlogspatternprocessor.lines",
+	builder.SignozlogspatternconnectorLines, err = builder.meter.Int64ObservableCounter(
+		"otelcol.signozlogspatternconnector.lines",
 		metric.WithDescription("Lines mined. [Alpha]"),
 		metric.WithUnit("{line}"),
 	)
 	errs = errors.Join(errs, err)
-	builder.SignozlogspatternprocessorPatternChanges, err = builder.meter.Int64ObservableCounter(
-		"otelcol.signozlogspatternprocessor.pattern.changes",
+	builder.SignozlogspatternconnectorPatternChanges, err = builder.meter.Int64ObservableCounter(
+		"otelcol.signozlogspatternconnector.pattern.changes",
 		metric.WithDescription("Patterns created or widened. [Alpha]"),
 		metric.WithUnit("{change}"),
 	)
 	errs = errors.Join(errs, err)
-	builder.SignozlogspatternprocessorPatternCount, err = builder.meter.Int64ObservableUpDownCounter(
-		"otelcol.signozlogspatternprocessor.pattern.count",
+	builder.SignozlogspatternconnectorPatternCount, err = builder.meter.Int64ObservableUpDownCounter(
+		"otelcol.signozlogspatternconnector.pattern.count",
 		metric.WithDescription("Patterns in this collector's tree. [Alpha]"),
 		metric.WithUnit("{pattern}"),
 	)

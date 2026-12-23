@@ -1,4 +1,4 @@
-package signozlogspatternprocessor
+package signozlogspatternconnector
 
 import (
 	"context"
@@ -11,15 +11,15 @@ import (
 	"go.opentelemetry.io/collector/pdata/pcommon"
 	"go.opentelemetry.io/collector/pdata/plog"
 
+	"github.com/SigNoz/signoz-otel-collector/connectors/signozlogspatternconnector/internal/metadata"
 	lp "github.com/SigNoz/signoz-otel-collector/pkg/logspattern"
-	"github.com/SigNoz/signoz-otel-collector/processor/signozlogspatternprocessor/internal/metadata"
 	"github.com/SigNoz/signoz-otel-collector/utils/fingerprint"
 )
 
-// logsProcessor mines each log's body_v2.message into this collector's
+// logsMiner mines each log's body_v2.message into this collector's
 // Drain3 tree and reports, as rows, each log's pattern and each pattern
 // that is new or widens.
-type logsProcessor struct {
+type logsMiner struct {
 	next      consumer.Logs
 	miner     drain3miner.Miner
 	telemetry *metadata.TelemetryBuilder
@@ -29,30 +29,28 @@ type logsProcessor struct {
 	widened atomic.Int64
 }
 
-func newProcessor(cfg *Config, settings component.TelemetrySettings, next consumer.Logs) (*logsProcessor, error) {
+func newMiner(cfg *Config, settings component.TelemetrySettings, next consumer.Logs) (*logsMiner, error) {
 	m, err := drain3miner.New(cfg.minerConfig())
 	if err != nil {
 		return nil, err
 	}
-	p := &logsProcessor{next: next, miner: m}
+	p := &logsMiner{next: next, miner: m}
 	if p.telemetry, err = newTelemetry(settings, p); err != nil {
 		return nil, err
 	}
 	return p, nil
 }
 
-func (p *logsProcessor) Capabilities() consumer.Capabilities {
+func (p *logsMiner) Capabilities() consumer.Capabilities {
 	return consumer.Capabilities{MutatesData: false}
 }
 
-func (p *logsProcessor) Start(context.Context, component.Host) error { return nil }
-
-func (p *logsProcessor) Shutdown(context.Context) error {
+func (p *logsMiner) Shutdown(context.Context) error {
 	p.telemetry.Shutdown()
 	return nil
 }
 
-func (p *logsProcessor) ConsumeLogs(ctx context.Context, ld plog.Logs) error {
+func (p *logsMiner) ConsumeLogs(ctx context.Context, ld plog.Logs) error {
 	out, rows := lp.NewBatch(lp.ScopeOut)
 	now := time.Now()
 	rls := ld.ResourceLogs()
@@ -72,7 +70,7 @@ func (p *logsProcessor) ConsumeLogs(ctx context.Context, ld plog.Logs) error {
 	return p.next.ConsumeLogs(ctx, out)
 }
 
-func (p *logsProcessor) consume(lr plog.LogRecord, fp string, rows plog.LogRecordSlice, now time.Time) {
+func (p *logsMiner) consume(lr plog.LogRecord, fp string, rows plog.LogRecordSlice, now time.Time) {
 	pat, ch := p.miner.Process(lp.Message(lr.Body()))
 	p.lines.Add(1)
 	if ch != nil {

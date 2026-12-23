@@ -15,7 +15,7 @@ import (
 	"github.com/SigNoz/signoz-otel-collector/processor/signozidgeneratorprocessor"
 	"github.com/SigNoz/signoz-otel-collector/processor/signozllmpricingprocessor"
 	"github.com/SigNoz/signoz-otel-collector/processor/signozlogsnormalizerprocessor"
-	"github.com/SigNoz/signoz-otel-collector/processor/signozlogspatternprocessor"
+	"github.com/SigNoz/signoz-otel-collector/connectors/signozlogspatternconnector"
 	"github.com/SigNoz/signoz-otel-collector/processor/signozlogspipelineprocessor"
 	"github.com/SigNoz/signoz-otel-collector/processor/signozspanmapperprocessor"
 	"github.com/SigNoz/signoz-otel-collector/processor/signozspanmetricsprocessor"
@@ -398,7 +398,6 @@ func Components() (otelcol.Factories, error) {
 		signozlogspipelineprocessor.NewFactory(),
 		signozlogsnormalizerprocessor.NewFactory(),
 		signozidgeneratorprocessor.NewFactory(),
-		signozlogspatternprocessor.NewFactory(),
 		signozspanmapperprocessor.NewFactory(),
 		signozllmpricingprocessor.NewFactory(),
 	}
@@ -420,6 +419,7 @@ func Components() (otelcol.Factories, error) {
 		spanmetricsconnector.NewFactory(),
 		sumconnector.NewFactory(),
 		signozmeterconnector.NewFactory(),
+		signozlogspatternconnector.NewFactory(),
 	}
 
 	factories, err := CoreComponents(

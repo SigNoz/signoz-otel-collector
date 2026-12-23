@@ -1,10 +1,10 @@
-type: signozlogspatternprocessor
+type: signozlogspatternconnector
 github_project: SigNoz/signoz-otel-collector
 
 status:
-  class: processor
+  class: connector
   stability:
-    development: [logs]
+    development: [logs_to_logs]
 
 attributes:
   change_kind:
@@ -18,7 +18,7 @@ tests:
 
 telemetry:
   metrics:
-    signozlogspatternprocessor.lines:
+    signozlogspatternconnector.lines:
       enabled: true
       stability: alpha
       prefix: otelcol.
@@ -29,7 +29,7 @@ telemetry:
         monotonic: true
         async: true
 
-    signozlogspatternprocessor.pattern.changes:
+    signozlogspatternconnector.pattern.changes:
       enabled: true
       stability: alpha
       prefix: otelcol.
@@ -41,7 +41,7 @@ telemetry:
         async: true
       attributes: [change_kind]
 
-    signozlogspatternprocessor.pattern.count:
+    signozlogspatternconnector.pattern.count:
       enabled: true
       stability: alpha
       prefix: otelcol.

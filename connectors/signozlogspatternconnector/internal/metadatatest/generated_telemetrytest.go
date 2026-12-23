@@ -8,22 +8,22 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/collector/component"
 	"go.opentelemetry.io/collector/component/componenttest"
-	"go.opentelemetry.io/collector/processor"
-	"go.opentelemetry.io/collector/processor/processortest"
+	"go.opentelemetry.io/collector/connector"
+	"go.opentelemetry.io/collector/connector/connectortest"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata/metricdatatest"
 )
 
-func NewSettings(tt *componenttest.Telemetry) processor.Settings {
-	set := processortest.NewNopSettings(processortest.NopType)
-	set.ID = component.NewID(component.MustNewType("signozlogspatternprocessor"))
+func NewSettings(tt *componenttest.Telemetry) connector.Settings {
+	set := connectortest.NewNopSettings(connectortest.NopType)
+	set.ID = component.NewID(component.MustNewType("signozlogspatternconnector"))
 	set.TelemetrySettings = tt.NewTelemetrySettings()
 	return set
 }
 
-func AssertEqualSignozlogspatternprocessorLines(t *testing.T, tt *componenttest.Telemetry, dps []metricdata.DataPoint[int64], opts ...metricdatatest.Option) {
+func AssertEqualSignozlogspatternconnectorLines(t *testing.T, tt *componenttest.Telemetry, dps []metricdata.DataPoint[int64], opts ...metricdatatest.Option) {
 	want := metricdata.Metrics{
-		Name:        "otelcol.signozlogspatternprocessor.lines",
+		Name:        "otelcol.signozlogspatternconnector.lines",
 		Description: "Lines mined. [Alpha]",
 		Unit:        "{line}",
 		Data: metricdata.Sum[int64]{
@@ -32,14 +32,14 @@ func AssertEqualSignozlogspatternprocessorLines(t *testing.T, tt *componenttest.
 			DataPoints:  dps,
 		},
 	}
-	got, err := tt.GetMetric("otelcol.signozlogspatternprocessor.lines")
+	got, err := tt.GetMetric("otelcol.signozlogspatternconnector.lines")
 	require.NoError(t, err)
 	metricdatatest.AssertEqual(t, want, got, opts...)
 }
 
-func AssertEqualSignozlogspatternprocessorPatternChanges(t *testing.T, tt *componenttest.Telemetry, dps []metricdata.DataPoint[int64], opts ...metricdatatest.Option) {
+func AssertEqualSignozlogspatternconnectorPatternChanges(t *testing.T, tt *componenttest.Telemetry, dps []metricdata.DataPoint[int64], opts ...metricdatatest.Option) {
 	want := metricdata.Metrics{
-		Name:        "otelcol.signozlogspatternprocessor.pattern.changes",
+		Name:        "otelcol.signozlogspatternconnector.pattern.changes",
 		Description: "Patterns created or widened. [Alpha]",
 		Unit:        "{change}",
 		Data: metricdata.Sum[int64]{
@@ -48,14 +48,14 @@ func AssertEqualSignozlogspatternprocessorPatternChanges(t *testing.T, tt *compo
 			DataPoints:  dps,
 		},
 	}
-	got, err := tt.GetMetric("otelcol.signozlogspatternprocessor.pattern.changes")
+	got, err := tt.GetMetric("otelcol.signozlogspatternconnector.pattern.changes")
 	require.NoError(t, err)
 	metricdatatest.AssertEqual(t, want, got, opts...)
 }
 
-func AssertEqualSignozlogspatternprocessorPatternCount(t *testing.T, tt *componenttest.Telemetry, dps []metricdata.DataPoint[int64], opts ...metricdatatest.Option) {
+func AssertEqualSignozlogspatternconnectorPatternCount(t *testing.T, tt *componenttest.Telemetry, dps []metricdata.DataPoint[int64], opts ...metricdatatest.Option) {
 	want := metricdata.Metrics{
-		Name:        "otelcol.signozlogspatternprocessor.pattern.count",
+		Name:        "otelcol.signozlogspatternconnector.pattern.count",
 		Description: "Patterns in this collector's tree. [Alpha]",
 		Unit:        "{pattern}",
 		Data: metricdata.Sum[int64]{
@@ -64,7 +64,7 @@ func AssertEqualSignozlogspatternprocessorPatternCount(t *testing.T, tt *compone
 			DataPoints:  dps,
 		},
 	}
-	got, err := tt.GetMetric("otelcol.signozlogspatternprocessor.pattern.count")
+	got, err := tt.GetMetric("otelcol.signozlogspatternconnector.pattern.count")
 	require.NoError(t, err)
 	metricdatatest.AssertEqual(t, want, got, opts...)
 }
