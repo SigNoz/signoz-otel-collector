@@ -2,6 +2,29 @@
 
 # signozlogpatternexporter
 
+## Sending Queue
+
+**Support:** This component uses the default QueueBatch configuration.
+
+```yaml
+sending_queue:
+    enabled: true              # default
+    wait_for_result: false     # default
+    sizer: requests            # default
+    queue_size: 1000           # default
+    block_on_overflow: false   # default
+    storage: null              # default
+    num_consumers: 10          # default
+    batch:
+        enabled: true          # FEATURE(pkg.exporterhelper.queueBatchEnabled)
+        flush_timeout: 200ms   # default
+        sizer: items           # default
+        min_size: 8192         # default
+        max_size: 0            # default
+        partition:
+            metadata_keys: []  # default
+```
+
 ## Internal Telemetry
 
 The following telemetry is emitted by this component.
@@ -16,7 +39,7 @@ Time to write one batch's rows to ClickHouse.
 
 ### otelcol.signozlogpatternexporter.rows
 
-Rows given to an insert, by outcome after the exporter's retries.
+Rows given to an insert, by outcome. A retried batch counts again.
 
 | Unit | Metric Type | Value Type | Monotonic | Stability |
 | ---- | ----------- | ---------- | --------- | --------- |
@@ -27,4 +50,4 @@ Rows given to an insert, by outcome after the exporter's retries.
 | Name | Description | Values | Semantic Convention |
 | ---- | ----------- | ------ | ------------------- |
 | kind | Table the row goes to. | Str: ``mapping``, ``template``, ``evolution`` | - |
-| result | written: inserted. failed: insert failed; mappings are retried by the caller; templates and evolutions are retried here, then dropped. | Str: ``written``, ``failed`` | - |
+| result | written: inserted. failed: insert failed, and the batch is retried. | Str: ``written``, ``failed`` | - |

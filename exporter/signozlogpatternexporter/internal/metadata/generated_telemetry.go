@@ -95,7 +95,7 @@ func NewTelemetryBuilder(settings component.TelemetrySettings, options ...Teleme
 	errs = errors.Join(errs, err)
 	builder.SignozlogpatternexporterRows, err = builder.meter.Int64ObservableCounter(
 		"otelcol.signozlogpatternexporter.rows",
-		metric.WithDescription("Rows given to an insert, by outcome after the exporter's retries. [Alpha]"),
+		metric.WithDescription("Rows given to an insert, by outcome. A retried batch counts again. [Alpha]"),
 		metric.WithUnit("{row}"),
 	)
 	errs = errors.Join(errs, err)

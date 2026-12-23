@@ -3,19 +3,27 @@ package signozlogpatternexporter
 import (
 	"errors"
 
+	"go.opentelemetry.io/collector/config/configoptional"
+	"go.opentelemetry.io/collector/config/configretry"
 	"go.opentelemetry.io/collector/exporter/exporterhelper"
+
+	"github.com/SigNoz/signoz-otel-collector/exporter/signozlogpatternexporter/internal/metadata"
 )
 
 type Config struct {
-	exporterhelper.TimeoutConfig `mapstructure:",squash"`
+	TimeoutConfig    exporterhelper.TimeoutConfig                             `mapstructure:",squash"`
+	BackOffConfig    configretry.BackOffConfig                                `mapstructure:"retry_on_failure"`
+	QueueBatchConfig configoptional.Optional[exporterhelper.QueueBatchConfig] `mapstructure:"sending_queue"`
 
 	DSN string `mapstructure:"dsn"`
 }
 
 func createDefaultConfig() *Config {
 	return &Config{
-		TimeoutConfig: exporterhelper.NewDefaultTimeoutConfig(),
-		DSN:           "tcp://localhost:9000",
+		TimeoutConfig:    exporterhelper.NewDefaultTimeoutConfig(),
+		BackOffConfig:    configretry.NewDefaultBackOffConfig(),
+		QueueBatchConfig: metadata.NewDefaultSendingQueueConfig(),
+		DSN:              "tcp://localhost:9000",
 	}
 }
 

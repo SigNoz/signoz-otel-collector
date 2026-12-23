@@ -3,10 +3,10 @@ package signozlogpatternexporter
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"sync"
 	"time"
 
-	"github.com/cenkalti/backoff/v4"
 	"go.opentelemetry.io/collector/component"
 	"go.opentelemetry.io/collector/pdata/plog"
 	"go.opentelemetry.io/otel/attribute"
@@ -15,10 +15,6 @@ import (
 	lp "github.com/SigNoz/signoz-otel-collector/pkg/logpattern"
 	"github.com/SigNoz/signoz-otel-collector/pkg/timebucketedset"
 )
-
-// insertRetries is how often a failed template or evolution insert is retried
-// before its rows are dropped.
-const insertRetries = 3
 
 const bucketSeconds = 1800
 
@@ -84,9 +80,8 @@ type batchRows struct {
 }
 
 // push writes a template row, from the mappings' text, for each pattern and
-// bucket in the batch that has none written yet, and returns an error only when mappings fail, so the caller retries
-// the batch. The three inserts run together; templates and evolutions that
-// still fail after insertRetries retries are dropped.
+// bucket in the batch that has none written yet. The three inserts run
+// together; any failure fails the batch.
 func (e *logsExporter) push(ctx context.Context, ld plog.Logs) error {
 	b := e.collect(ld)
 	start := time.Now()
@@ -94,8 +89,8 @@ func (e *logsExporter) push(ctx context.Context, ld plog.Logs) error {
 	var mErr, tErr, eErr error
 	var wg sync.WaitGroup
 	wg.Go(func() { mErr = e.store.insertMappings(ctx, b.mappings) })
-	wg.Go(func() { tErr = retry(ctx, func() error { return e.store.insertTemplates(ctx, b.templates) }) })
-	wg.Go(func() { eErr = retry(ctx, func() error { return e.store.insertEvolutions(ctx, b.evolutions) }) })
+	wg.Go(func() { tErr = e.store.insertTemplates(ctx, b.templates) })
+	wg.Go(func() { eErr = e.store.insertEvolutions(ctx, b.evolutions) })
 	wg.Wait()
 
 	if tErr == nil {
@@ -107,13 +102,7 @@ func (e *logsExporter) push(ctx context.Context, ld plog.Logs) error {
 	e.count(kindTemplate, len(b.templates), tErr)
 	e.count(kindEvolution, len(b.evolutions), eErr)
 
-	return mErr
-}
-
-func retry(ctx context.Context, insert func() error) error {
-	b := backoff.WithContext(backoff.WithMaxRetries(backoff.NewExponentialBackOff(), insertRetries), ctx)
-
-	return backoff.Retry(insert, b)
+	return errors.Join(mErr, tErr, eErr)
 }
 
 func (e *logsExporter) count(kind, n int, err error) {

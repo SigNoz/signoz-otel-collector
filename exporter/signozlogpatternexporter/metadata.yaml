@@ -3,6 +3,9 @@ display_name: SigNoz Log Pattern Exporter
 description: Writes log pattern mappings, templates and evolutions to the `signoz_logs` ClickHouse database.
 github_project: SigNoz/signoz-otel-collector
 
+sending_queue:
+  support: default
+
 status:
   class: exporter
   stability:
@@ -21,7 +24,7 @@ attributes:
     enum: [mapping, template, evolution]
   row_result:
     name_override: result
-    description: "written: inserted. failed: insert failed; mappings are retried by the caller; templates and evolutions are retried here, then dropped."
+    description: "written: inserted. failed: insert failed, and the batch is retried."
     type: string
     enum: [written, failed]
 
@@ -41,7 +44,7 @@ telemetry:
       enabled: true
       stability: alpha
       prefix: otelcol.
-      description: Rows given to an insert, by outcome after the exporter's retries.
+      description: Rows given to an insert, by outcome. A retried batch counts again.
       unit: "{row}"
       sum:
         value_type: int

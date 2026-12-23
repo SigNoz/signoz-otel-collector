@@ -23,7 +23,7 @@ Writes the rows that [`signozlogpattern`](../../connectors/signozlogpatternconne
 
 It ignores records outside the `signozlogpattern.out` scope.
 
-A failed `mapping` insert returns an error, so the connector retries the whole batch. A failed template or evolution insert is retried 3 times, then its rows are dropped and counted as failed.
+The three inserts of a batch run together. If any fails, the whole batch fails and `retry_on_failure` sends it again. Mapping and evolution rows that were written the first time are written again; templates that were written are skipped. ClickHouse merges repeated evolutions, but repeated mapping rows stay.
 
 ## Scope
 
@@ -33,16 +33,15 @@ In scope:
 
 Out of scope:
 
-- Mining log patterns, queueing and retrying batches. See [`signozlogpattern`](../../connectors/signozlogpatternconnector/README.md).
+- Mining log patterns. See [`signozlogpattern`](../../connectors/signozlogpatternconnector/README.md).
 
 ## Configuration
 
 | Setting | Type | Default | Description |
 | ------- | ---- | ------- | ----------- |
 | `dsn` | string | `tcp://localhost:9000` | ClickHouse DSN. Its query sets the insert mode, such as `async_insert=1&wait_for_async_insert=1`; without it the server default applies. |
-| `timeout` | duration | `5s` | Time for one batch, retries included. The [exporterhelper](https://github.com/open-telemetry/opentelemetry-collector/blob/main/exporter/exporterhelper/README.md) setting. |
 
-The exporter has no `sending_queue` or `retry_on_failure`: `signozlogpattern` queues and retries.
+`timeout`, `retry_on_failure` and `sending_queue` are the standard [exporterhelper](https://github.com/open-telemetry/opentelemetry-collector/blob/main/exporter/exporterhelper/README.md) settings. Batching in `sending_queue` is off by default, so use a batch processor before this exporter.
 
 The tables must already exist. To create them, run `signoz-otel-collector migrate bootstrap`, then `signoz-otel-collector migrate sync up`.
 
@@ -61,6 +60,7 @@ service:
       exporters: [clickhouselogsexporter, signozlogpattern]
     logs/patterns:
       receivers: [signozlogpattern]
+      processors: [batch]
       exporters: [signozlogpatternexporter]
 ```
 

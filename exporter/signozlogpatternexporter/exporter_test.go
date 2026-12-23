@@ -122,9 +122,8 @@ func TestPush(t *testing.T) {
 		wantFailed    [kindCount]int64
 	}{
 		{name: "AllWritten", wantTemplates: []templateRow{{bucket: 1797539400, id: 7, template: "queue <*> drained"}}, wantWritten: [kindCount]int64{2, 1, 1}},
-		{name: "MappingInsertFails_ErrorForRetry", failMappings: true, wantErr: true, wantTemplates: []templateRow{{bucket: 1797539400, id: 7, template: "queue <*> drained"}}, wantWritten: [kindCount]int64{0, 1, 1}, wantFailed: [kindCount]int64{2, 0, 0}},
-		{name: "TemplateInsertFailsOnce_Retried", failTemplates: 1, wantTemplates: []templateRow{{bucket: 1797539400, id: 7, template: "queue <*> drained"}}, wantWritten: [kindCount]int64{2, 1, 1}},
-		{name: "TemplateInsertKeepsFailing_NoError_Dropped", failTemplates: insertRetries + 1, wantWritten: [kindCount]int64{2, 0, 1}, wantFailed: [kindCount]int64{0, 1, 0}},
+		{name: "MappingInsertFails_Error", failMappings: true, wantErr: true, wantTemplates: []templateRow{{bucket: 1797539400, id: 7, template: "queue <*> drained"}}, wantWritten: [kindCount]int64{0, 1, 1}, wantFailed: [kindCount]int64{2, 0, 0}},
+		{name: "TemplateInsertFails_Error", failTemplates: 1, wantErr: true, wantWritten: [kindCount]int64{2, 0, 1}, wantFailed: [kindCount]int64{0, 1, 0}},
 	}
 	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {
@@ -161,7 +160,7 @@ func TestPush_TemplatePerBucket(t *testing.T) {
 		wantTemplates []templateRow
 	}{
 		{name: "SameBucket_NoTemplateAgain", next: [][]mapping{{{logID: "b-1", patternID: 7, template: "queue <*> drained", ts: 1797539500_000000000}}}},
-		{name: "FirstInsertDropped_TemplateAgain", failFirst: insertRetries + 1, next: [][]mapping{{{logID: "b-1", patternID: 7, template: "queue <*> drained", ts: 1797539500_000000000}}}, wantTemplates: []templateRow{{bucket: 1797539400, id: 7, template: "queue <*> drained"}}},
+		{name: "FirstInsertFailed_TemplateAgain", failFirst: 1, next: [][]mapping{{{logID: "b-1", patternID: 7, template: "queue <*> drained", ts: 1797539500_000000000}}}, wantTemplates: []templateRow{{bucket: 1797539400, id: 7, template: "queue <*> drained"}}},
 		{name: "NextBucket_NewTemplate", next: [][]mapping{{{logID: "b-2", patternID: 7, template: "queue <*> drained", ts: 1797541300_000000000}}}, wantTemplates: []templateRow{{bucket: 1797541200, id: 7, template: "queue <*> drained"}}},
 		{name: "OldPatternID_TextFromMapping", next: [][]mapping{{{logID: "b-3", patternID: 6, template: "queue 3 drained", ts: 1797541300_000000000}}}, wantTemplates: []templateRow{{bucket: 1797541200, id: 6, template: "queue 3 drained"}}},
 		{name: "SameBatch_OneTemplatePerNewBucket", next: [][]mapping{{{logID: "b-4", patternID: 7, template: "queue <*> drained", ts: 1797541300_000000000}, {logID: "b-5", patternID: 7, template: "queue <*> drained", ts: 1797539500_000000000}, {logID: "b-6", patternID: 7, template: "queue <*> drained", ts: 1797541400_000000000}}}, wantTemplates: []templateRow{{bucket: 1797541200, id: 7, template: "queue <*> drained"}}},
@@ -172,7 +171,9 @@ func TestPush_TemplatePerBucket(t *testing.T) {
 			st := &fakeStore{failTemplates: testCase.failFirst}
 			e, err := newExporter(component.NewID(metadata.Type), createDefaultConfig(), componenttest.NewNopTelemetrySettings(), st)
 			require.NoError(t, err)
-			require.NoError(t, e.push(ctx, rows()))
+			err = e.push(ctx, rows())
+			require.Equal(t, testCase.failFirst > 0, err != nil)
+
 			st.templates = nil
 
 			for _, next := range testCase.next {
