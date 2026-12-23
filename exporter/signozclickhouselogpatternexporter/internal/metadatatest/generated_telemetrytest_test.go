@@ -24,8 +24,8 @@ func TestSetupTelemetry(t *testing.T) {
 		observer.Observe(1)
 		return nil
 	}))
-	tb.SignozclickhouselogpatternFlushDuration.Record(context.Background(), 1)
-	AssertEqualSignozclickhouselogpatternFlushDuration(t, testTel,
+	tb.SignozclickhouselogpatternPushDuration.Record(context.Background(), 1)
+	AssertEqualSignozclickhouselogpatternPushDuration(t, testTel,
 		[]metricdata.HistogramDataPoint[float64]{{}}, metricdatatest.IgnoreValue(),
 		metricdatatest.IgnoreTimestamp())
 	AssertEqualSignozclickhouselogpatternRows(t, testTel,

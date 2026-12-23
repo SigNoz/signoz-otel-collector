@@ -97,7 +97,7 @@ func (e *logsExporter) push(ctx context.Context, ld plog.Logs) error {
 		e.markWritten(b.templates)
 	}
 
-	e.telemetry.SignozclickhouselogpatternFlushDuration.Record(ctx, time.Since(start).Seconds())
+	e.telemetry.SignozclickhouselogpatternPushDuration.Record(ctx, time.Since(start).Seconds())
 	e.count(kindMapping, len(b.mappings), mErr)
 	e.count(kindTemplate, len(b.templates), tErr)
 	e.count(kindEvolution, len(b.evolutions), eErr)

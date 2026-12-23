@@ -30,7 +30,7 @@ attributes:
 
 telemetry:
   metrics:
-    signozclickhouselogpattern.flush.duration:
+    signozclickhouselogpattern.push.duration:
       enabled: true
       stability: alpha
       prefix: otelcol.

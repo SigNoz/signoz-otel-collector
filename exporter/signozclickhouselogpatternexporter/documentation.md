@@ -29,7 +29,7 @@ sending_queue:
 
 The following telemetry is emitted by this component.
 
-### otelcol.signozclickhouselogpattern.flush.duration
+### otelcol.signozclickhouselogpattern.push.duration
 
 Time to write one batch's rows to ClickHouse.
 

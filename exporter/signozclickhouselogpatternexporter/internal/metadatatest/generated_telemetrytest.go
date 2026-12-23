@@ -21,9 +21,9 @@ func NewSettings(tt *componenttest.Telemetry) exporter.Settings {
 	return set
 }
 
-func AssertEqualSignozclickhouselogpatternFlushDuration(t *testing.T, tt *componenttest.Telemetry, dps []metricdata.HistogramDataPoint[float64], opts ...metricdatatest.Option) {
+func AssertEqualSignozclickhouselogpatternPushDuration(t *testing.T, tt *componenttest.Telemetry, dps []metricdata.HistogramDataPoint[float64], opts ...metricdatatest.Option) {
 	want := metricdata.Metrics{
-		Name:        "otelcol.signozclickhouselogpattern.flush.duration",
+		Name:        "otelcol.signozclickhouselogpattern.push.duration",
 		Description: "Time to write one batch's rows to ClickHouse. [Alpha]",
 		Unit:        "s",
 		Data: metricdata.Histogram[float64]{
@@ -31,7 +31,7 @@ func AssertEqualSignozclickhouselogpatternFlushDuration(t *testing.T, tt *compon
 			DataPoints:  dps,
 		},
 	}
-	got, err := tt.GetMetric("otelcol.signozclickhouselogpattern.flush.duration")
+	got, err := tt.GetMetric("otelcol.signozclickhouselogpattern.push.duration")
 	require.NoError(t, err)
 	metricdatatest.AssertEqual(t, want, got, opts...)
 }

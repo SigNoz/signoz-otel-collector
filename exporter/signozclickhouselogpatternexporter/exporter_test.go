@@ -172,7 +172,7 @@ func TestPush_TemplatePerBucket(t *testing.T) {
 			e, err := newExporter(component.NewID(metadata.Type), createDefaultConfig(), componenttest.NewNopTelemetrySettings(), st)
 			require.NoError(t, err)
 			err = e.push(ctx, rows())
-			require.Equal(t, testCase.failFirst > 0, err != nil)
+			assert.Equal(t, testCase.failFirst > 0, err != nil)
 
 			st.templates = nil
 

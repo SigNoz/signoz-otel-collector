@@ -25,11 +25,11 @@ func Tracer(settings component.TelemetrySettings) trace.Tracer {
 // TelemetryBuilder provides an interface for components to report telemetry
 // as defined in metadata and user config.
 type TelemetryBuilder struct {
-	meter                                   metric.Meter
-	mu                                      sync.Mutex
-	registrations                           []metric.Registration
-	SignozclickhouselogpatternFlushDuration metric.Float64Histogram
-	SignozclickhouselogpatternRows          metric.Int64ObservableCounter
+	meter                                  metric.Meter
+	mu                                     sync.Mutex
+	registrations                          []metric.Registration
+	SignozclickhouselogpatternPushDuration metric.Float64Histogram
+	SignozclickhouselogpatternRows         metric.Int64ObservableCounter
 }
 
 // TelemetryBuilderOption applies changes to default builder.
@@ -86,8 +86,8 @@ func NewTelemetryBuilder(settings component.TelemetrySettings, options ...Teleme
 	}
 	builder.meter = Meter(settings)
 	var err, errs error
-	builder.SignozclickhouselogpatternFlushDuration, err = builder.meter.Float64Histogram(
-		"otelcol.signozclickhouselogpattern.flush.duration",
+	builder.SignozclickhouselogpatternPushDuration, err = builder.meter.Float64Histogram(
+		"otelcol.signozclickhouselogpattern.push.duration",
 		metric.WithDescription("Time to write one batch's rows to ClickHouse. [Alpha]"),
 		metric.WithUnit("s"),
 		metric.WithExplicitBucketBoundaries([]float64{0.01, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30}...),
