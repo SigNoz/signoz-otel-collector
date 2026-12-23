@@ -45,7 +45,13 @@ Out of scope:
 
 The tables must already exist. To create them, run `signoz-otel-collector migrate bootstrap`, then `signoz-otel-collector migrate sync up`.
 
+The `logs` pipeline needs `signozidgenerator` before its exporters: `signozlogpattern` writes no mapping for a log without `signoz.__internal__.log_id`.
+
 ```yaml
+processors:
+  signozidgenerator: {}
+  batch: {}
+
 connectors:
   signozlogpattern: {}
 
@@ -57,6 +63,7 @@ service:
   pipelines:
     logs:
       receivers: [otlp]
+      processors: [signozidgenerator, batch]
       exporters: [clickhouselogsexporter, signozlogpattern]
     logs/patterns:
       receivers: [signozlogpattern]
