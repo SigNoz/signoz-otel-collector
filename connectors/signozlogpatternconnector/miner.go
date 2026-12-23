@@ -13,6 +13,7 @@ import (
 
 	"github.com/SigNoz/signoz-otel-collector/connectors/signozlogpatternconnector/internal/metadata"
 	lp "github.com/SigNoz/signoz-otel-collector/pkg/logpattern"
+	"github.com/SigNoz/signoz-otel-collector/utils"
 	"github.com/SigNoz/signoz-otel-collector/utils/fingerprint"
 )
 
@@ -105,6 +106,7 @@ func (p *logsMiner) consume(lr plog.LogRecord, fp string, rows plog.LogRecordSli
 	m.Attributes().PutStr(lp.AttrLogID, logID)
 	m.Attributes().PutStr(lp.AttrFingerprint, fp)
 	lp.PutUint(m, lp.AttrPatternID, pat.ID)
-	m.SetTimestamp(pcommon.Timestamp(lp.RecordTime(lr, now)))
+	ts, _ := utils.LogTimestamp(lr, now)
+	m.SetTimestamp(ts)
 	m.Body().SetStr(pat.Template)
 }

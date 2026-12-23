@@ -4,8 +4,6 @@
 package logpattern
 
 import (
-	"time"
-
 	"go.opentelemetry.io/collector/pdata/pcommon"
 	"go.opentelemetry.io/collector/pdata/plog"
 
@@ -60,17 +58,6 @@ func PutUint(lr plog.LogRecord, key string, v uint64) {
 
 func LogID(lr plog.LogRecord) string {
 	return Str(lr, constants.LogIDAttributeKey)
-}
-
-// RecordTime is the log's timestamp in nanoseconds, chosen as the logs
-// exporter chooses it.
-func RecordTime(lr plog.LogRecord, now time.Time) uint64 {
-	for _, ts := range []pcommon.Timestamp{lr.Timestamp(), lr.ObservedTimestamp()} {
-		if ts != 0 {
-			return uint64(ts)
-		}
-	}
-	return uint64(now.UnixNano())
 }
 
 // Message is the text stored as body_v2.message: the body itself when it
