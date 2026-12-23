@@ -1,4 +1,4 @@
-package logspattern
+package logpattern
 
 import (
 	"testing"

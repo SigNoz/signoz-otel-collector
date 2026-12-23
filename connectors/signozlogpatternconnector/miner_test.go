@@ -1,4 +1,4 @@
-package signozlogspatternconnector
+package signozlogpatternconnector
 
 import (
 	"context"
@@ -13,9 +13,9 @@ import (
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata/metricdatatest"
 
-	"github.com/SigNoz/signoz-otel-collector/connectors/signozlogspatternconnector/internal/metadatatest"
+	"github.com/SigNoz/signoz-otel-collector/connectors/signozlogpatternconnector/internal/metadatatest"
 	"github.com/SigNoz/signoz-otel-collector/constants"
-	lp "github.com/SigNoz/signoz-otel-collector/pkg/logspattern"
+	lp "github.com/SigNoz/signoz-otel-collector/pkg/logpattern"
 	"github.com/SigNoz/signoz-otel-collector/utils/fingerprint"
 )
 
@@ -124,12 +124,12 @@ func TestConsumeLogs(t *testing.T) {
 			}
 			assert.Equal(t, testCase.wantMappings, got)
 			assert.Equal(t, testCase.wantWidenings, widenings)
-			metadatatest.AssertEqualSignozlogspatternLines(t, tt, []metricdata.DataPoint[int64]{{Value: testCase.wantLines}}, metricdatatest.IgnoreTimestamp())
-			metadatatest.AssertEqualSignozlogspatternPatternChanges(t, tt, []metricdata.DataPoint[int64]{
+			metadatatest.AssertEqualSignozlogpatternLines(t, tt, []metricdata.DataPoint[int64]{{Value: testCase.wantLines}}, metricdatatest.IgnoreTimestamp())
+			metadatatest.AssertEqualSignozlogpatternPatternChanges(t, tt, []metricdata.DataPoint[int64]{
 				{Attributes: attribute.NewSet(attribute.String("kind", "new")), Value: testCase.wantNew},
 				{Attributes: attribute.NewSet(attribute.String("kind", "widened")), Value: testCase.wantWidened},
 			}, metricdatatest.IgnoreTimestamp())
-			metadatatest.AssertEqualSignozlogspatternPatternCount(t, tt, []metricdata.DataPoint[int64]{{Value: testCase.wantPatterns}}, metricdatatest.IgnoreTimestamp())
+			metadatatest.AssertEqualSignozlogpatternPatternCount(t, tt, []metricdata.DataPoint[int64]{{Value: testCase.wantPatterns}}, metricdatatest.IgnoreTimestamp())
 		})
 	}
 }

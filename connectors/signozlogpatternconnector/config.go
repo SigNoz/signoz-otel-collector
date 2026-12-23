@@ -1,4 +1,4 @@
-package signozlogspatternconnector
+package signozlogpatternconnector
 
 import (
 	"errors"

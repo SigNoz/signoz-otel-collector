@@ -1,7 +1,7 @@
-// Package logspattern holds what the logs pattern processor and exporter
+// Package logpattern holds what the log pattern connector and exporter
 // exchange: batches with one ScopeOut scope, each record one row whose kind
 // is the AttrKind attribute.
-package logspattern
+package logpattern
 
 import (
 	"time"
@@ -14,7 +14,7 @@ import (
 
 const (
 	// ScopeOut: rows for the exporter to write.
-	ScopeOut = "signozlogspattern.out"
+	ScopeOut = "signozlogpattern.out"
 
 	AttrKind        = "kind"
 	AttrLogID       = "log_id"
