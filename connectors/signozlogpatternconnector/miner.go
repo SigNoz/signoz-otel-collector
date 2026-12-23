@@ -1,4 +1,4 @@
-package signozlogspatternconnector
+package signozlogpatternconnector
 
 import (
 	"context"
@@ -11,8 +11,8 @@ import (
 	"go.opentelemetry.io/collector/pdata/pcommon"
 	"go.opentelemetry.io/collector/pdata/plog"
 
-	"github.com/SigNoz/signoz-otel-collector/connectors/signozlogspatternconnector/internal/metadata"
-	lp "github.com/SigNoz/signoz-otel-collector/pkg/logspattern"
+	"github.com/SigNoz/signoz-otel-collector/connectors/signozlogpatternconnector/internal/metadata"
+	lp "github.com/SigNoz/signoz-otel-collector/pkg/logpattern"
 	"github.com/SigNoz/signoz-otel-collector/utils/fingerprint"
 )
 

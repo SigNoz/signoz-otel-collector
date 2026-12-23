@@ -1,4 +1,4 @@
-package signozlogspatternconnector
+package signozlogpatternconnector
 
 import (
 	"context"
@@ -8,7 +8,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 
-	"github.com/SigNoz/signoz-otel-collector/connectors/signozlogspatternconnector/internal/metadata"
+	"github.com/SigNoz/signoz-otel-collector/connectors/signozlogpatternconnector/internal/metadata"
 )
 
 var (
@@ -22,16 +22,16 @@ func newTelemetry(settings component.TelemetrySettings, p *logsMiner) (*metadata
 		return nil, err
 	}
 	err = errors.Join(
-		builder.RegisterSignozlogspatternLinesCallback(func(_ context.Context, o metric.Int64Observer) error {
+		builder.RegisterSignozlogpatternLinesCallback(func(_ context.Context, o metric.Int64Observer) error {
 			o.Observe(p.lines.Load())
 			return nil
 		}),
-		builder.RegisterSignozlogspatternPatternChangesCallback(func(_ context.Context, o metric.Int64Observer) error {
+		builder.RegisterSignozlogpatternPatternChangesCallback(func(_ context.Context, o metric.Int64Observer) error {
 			o.Observe(p.created.Load(), kindNew)
 			o.Observe(p.widened.Load(), kindWidened)
 			return nil
 		}),
-		builder.RegisterSignozlogspatternPatternCountCallback(func(_ context.Context, o metric.Int64Observer) error {
+		builder.RegisterSignozlogpatternPatternCountCallback(func(_ context.Context, o metric.Int64Observer) error {
 			o.Observe(int64(len(p.miner.Patterns())))
 			return nil
 		}),
