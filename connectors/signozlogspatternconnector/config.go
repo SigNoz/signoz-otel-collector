@@ -11,7 +11,7 @@ import (
 
 // Config has the miner's settings and an exporter's sending settings and
 // defaults; "sending" mines a batch and hands its rows to the next pipeline.
-// The timeout is off by default, so it doesn't cap the next pipeline's own.
+// The timeout is off by default.
 type Config struct {
 	Depth              int     `mapstructure:"depth"`
 	SimThreshold       float64 `mapstructure:"sim_threshold"`

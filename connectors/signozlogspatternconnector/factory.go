@@ -23,9 +23,6 @@ func NewFactory() connector.Factory {
 	)
 }
 
-// The connector is built from the exporter queue: pushing a batch mines it
-// and hands its rows to the next pipeline. Its queue metrics are reported as
-// an exporter's, under this connector's ID.
 func createLogsToLogs(ctx context.Context, set connector.Settings, cfg component.Config, next consumer.Logs) (connector.Logs, error) {
 	c, ok := cfg.(*Config)
 	if !ok {
@@ -51,8 +48,7 @@ func createLogsToLogs(ctx context.Context, set connector.Settings, cfg component
 }
 
 // droppingLogs never fails the sending pipeline: a batch that doesn't fit the
-// queue is dropped and counted by the queue's metrics, and an error would make
-// the sender redeliver logs its other exporters already stored.
+// queue is dropped and counted by the queue's metrics.
 type droppingLogs struct {
 	exporter.Logs
 }
