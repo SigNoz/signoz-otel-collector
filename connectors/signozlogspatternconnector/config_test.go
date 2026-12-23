@@ -29,8 +29,8 @@ func TestLoadConfig(t *testing.T) {
 		name   string
 		expect *Config
 	}{
-		{name: "default_config", expect: createDefaultConfig()},
-		{name: "custom", expect: custom},
+		{name: "DefaultConfig", expect: createDefaultConfig()},
+		{name: "Custom", expect: custom},
 	}
 	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {
