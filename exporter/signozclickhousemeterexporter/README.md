@@ -17,20 +17,17 @@ Writes meter metrics to the `signoz_meter` ClickHouse database.
 
 Each data point becomes one row in `signoz_meter.distributed_samples`, stored with its labels. A materialized view fills `signoz_meter.samples_agg_1d` from the underlying `signoz_meter.samples` table.
 
-The exporter drops NaN values and logs a warning. It ignores the no-recorded-value flag and writes the point's numeric value, or `0` if none is set.
+The exporter stores sums and gauges. It drops other metric types and NaN values, and logs a warning. It ignores the no-recorded-value flag and writes the point's numeric value, or `0` if none is set.
 
 ## Scope
 
 In scope:
 
-- Sum and gauge metrics.
+- Collecting meter metrics and storing them in ClickHouse.
 
 Out of scope:
 
-- Histograms, exponential histograms and summaries. The exporter drops them and logs a warning.
-- Producing meter metrics. See [`signozmeter`](../../connectors/signozmeterconnector).
-- Storing other metrics. See [`signozclickhousemetrics`](../signozclickhousemetrics/README.md).
-- Creating tables. Run `signoz-otel-collector migrate bootstrap`, then `signoz-otel-collector migrate sync up`.
+- Producing meter metrics. See [`signozmeter`](../../connectors/signozmeterconnector/README.md).
 
 ## Configuration
 
@@ -41,6 +38,8 @@ Out of scope:
 | `samples_table` | string | `distributed_samples` | Table to write to. |
 
 `timeout`, `retry_on_failure` and `sending_queue` are the standard [exporterhelper](https://github.com/open-telemetry/opentelemetry-collector/blob/main/exporter/exporterhelper/README.md) settings. Batching in `sending_queue` is off by default, so use a batch processor before this exporter.
+
+The tables must already exist. To create them, run `signoz-otel-collector migrate bootstrap`, then `signoz-otel-collector migrate sync up`.
 
 ```yaml
 exporters:
