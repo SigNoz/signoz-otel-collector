@@ -10,6 +10,8 @@ import (
 
 const serviceVersionAttribute = "service.version"
 
+var labelSeparator = []byte{0}
+
 var identityLabelKeys = []string{serviceNameAttribute, environmentAttribute, serviceVersionAttribute}
 
 var DefaultResourceLabelKeys = []string{
@@ -43,19 +45,29 @@ type Labels struct {
 
 func BuildLabels(resource pcommon.Map, deployment Deployment, keys LabelKeys) Labels {
 	values := make(orderedmap.Map[string, string], 0, len(keys))
-	digest := xxhash.New()
+	for _, key := range keys {
+		if value := readLabel(resource, deployment, key); value != "" {
+			values.Put(key, value)
+		}
+	}
+	return Labels{Values: &values, Hash: HashLabels(resource, deployment, keys)}
+}
+
+// HashLabels is the hash BuildLabels gives, without building the labels.
+func HashLabels(resource pcommon.Map, deployment Deployment, keys LabelKeys) uint64 {
+	var digest xxhash.Digest
+	digest.Reset()
 	for _, key := range keys {
 		value := readLabel(resource, deployment, key)
 		if value == "" {
 			continue
 		}
-		values.Put(key, value)
 		_, _ = digest.WriteString(key)
-		_, _ = digest.Write([]byte{0})
+		_, _ = digest.Write(labelSeparator)
 		_, _ = digest.WriteString(value)
-		_, _ = digest.Write([]byte{0})
+		_, _ = digest.Write(labelSeparator)
 	}
-	return Labels{Values: &values, Hash: digest.Sum64()}
+	return digest.Sum64()
 }
 
 func readLabel(resource pcommon.Map, deployment Deployment, key string) string {

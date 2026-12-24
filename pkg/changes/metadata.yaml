@@ -1,0 +1,47 @@
+type: changes
+github_project: SigNoz/signoz-otel-collector
+
+status:
+  class: pkg
+  stability:
+    alpha: [logs, metrics, traces]
+
+attributes:
+  write_result:
+    name_override: result
+    description: Outcome of the insert of a row.
+    type: string
+    enum: [written, failed]
+
+telemetry:
+  metrics:
+    changes.clamp.timestamps:
+      enabled: true
+      stability: alpha
+      prefix: otelcol.
+      description: Timestamps of pushed rows replaced by the time of the collector, because they were outside max_past and max_future.
+      unit: "{timestamp}"
+      sum:
+        value_type: int
+        monotonic: true
+
+    changes.skip.events:
+      enabled: true
+      stability: alpha
+      prefix: otelcol.
+      description: Pushed events with no row, because their resource has no service name or no version.
+      unit: "{event}"
+      sum:
+        value_type: int
+        monotonic: true
+
+    changes.write.rows:
+      enabled: true
+      stability: alpha
+      prefix: otelcol.
+      description: Rows given to an insert into signoz_metadata.changes, by outcome.
+      unit: "{row}"
+      sum:
+        value_type: int
+        monotonic: true
+      attributes: [write_result]
