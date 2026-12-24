@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"github.com/SigNoz/signoz-otel-collector/pkg/changes"
+	"github.com/SigNoz/signoz-otel-collector/usage"
 	"go.opentelemetry.io/collector/component/componenttest"
 	"go.opentelemetry.io/collector/pipeline"
 	"go.uber.org/zap/zaptest/observer"
@@ -1091,6 +1092,24 @@ func TestExporterPushTracesDataChanges(t *testing.T) {
 			}
 
 			require.NoError(t, exporter.pushTraceDataV3(context.Background(), traces))
+
+			// The usage of the push is recorded asynchronously, and is inserted on shutdown only when it is there.
+			eventually(t, func() bool {
+				usageRows, err := view.RetrieveData(SigNozSpansCount)
+				if err != nil {
+					return false
+				}
+
+				for _, usageRow := range usageRows {
+					for _, usageTag := range usageRow.Tags {
+						if usageTag.Key == usage.TagExporterIdKey && usageTag.Value == exporter.id.String() {
+							return true
+						}
+					}
+				}
+
+				return false
+			})
 			require.NoError(t, exporter.Shutdown(context.Background()))
 
 			assert.Empty(t, logs.FilterMessage("failed to insert changes").All())
