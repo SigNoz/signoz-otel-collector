@@ -1254,6 +1254,24 @@ func TestExporterPushLogsDataChanges(t *testing.T) {
 			}
 
 			require.NoError(t, exporter.pushLogsData(context.Background(), logs))
+
+			// The usage of the push is recorded asynchronously, and is inserted on shutdown only when it is there.
+			eventually(t, func() bool {
+				usageRows, err := view.RetrieveData(SigNozLogsCount)
+				if err != nil {
+					return false
+				}
+
+				for _, usageRow := range usageRows {
+					for _, usageTag := range usageRow.Tags {
+						if usageTag.Key == usage.TagExporterIdKey && usageTag.Value == exporter.id.String() {
+							return true
+						}
+					}
+				}
+
+				return false
+			})
 			require.NoError(t, exporter.Shutdown(context.Background()))
 
 			rows := make([]changesRow, 0, len(recorder.rows))
