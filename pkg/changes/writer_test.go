@@ -16,8 +16,14 @@ import (
 )
 
 type fakeRowWriter struct {
-	err    error
-	writes [][]Row
+	err     error
+	writes  [][]Row
+	capped  []cappedService
+	readErr error
+}
+
+func (f *fakeRowWriter) readCappedServices(_ context.Context, _ string, _ uint64, _ int) ([]cappedService, error) {
+	return f.capped, f.readErr
 }
 
 func (f *fakeRowWriter) writeRows(_ context.Context, rows []Row) error {
@@ -30,8 +36,13 @@ func (f *fakeRowWriter) writeRows(_ context.Context, rows []Row) error {
 
 func newTestWriter(t *testing.T, signal pipeline.Signal, now *time.Time) (*Writer, *fakeRowWriter) {
 	t.Helper()
+	return newTestWriterWithConfig(t, DefaultConfig(), signal, now)
+}
+
+func newTestWriterWithConfig(t *testing.T, cfg Config, signal pipeline.Signal, now *time.Time) (*Writer, *fakeRowWriter) {
+	t.Helper()
 	rows := &fakeRowWriter{}
-	writer, err := newWriter(DefaultConfig(), Settings{
+	writer, err := newWriter(cfg, Settings{
 		Signal:     signal,
 		Logger:     zap.NewNop(),
 		Telemetry:  componenttest.NewNopTelemetrySettings(),
@@ -143,7 +154,7 @@ func TestWriterWriteDetected(t *testing.T) {
 
 				batch := writer.NewBatch()
 				for _, sighting := range push.sightings {
-					batch.AddDetected(newTestMap(t, sighting.resource), uint64(now.Add(sighting.offset).UnixMilli()), Evidence{TraceID: sighting.traceID})
+					batch.AddDetected(context.Background(), newTestMap(t, sighting.resource), uint64(now.Add(sighting.offset).UnixMilli()), Evidence{TraceID: sighting.traceID})
 				}
 				writer.Write(context.Background(), batch)
 
@@ -178,7 +189,7 @@ func TestWriterWriteDetectedKeepsTelemetryTime(t *testing.T) {
 			unixMilli := uint64(now.Add(testCase.offset).UnixMilli())
 
 			batch := writer.NewBatch()
-			batch.AddDetected(newTestMap(t, map[string]any{"service.name": "billing", "service.version": "2.2.0"}), unixMilli, Evidence{LogID: "2zG0aB3cD4eF5gH6iJ7kL8mN9oP"})
+			batch.AddDetected(context.Background(), newTestMap(t, map[string]any{"service.name": "billing", "service.version": "2.2.0"}), unixMilli, Evidence{LogID: "2zG0aB3cD4eF5gH6iJ7kL8mN9oP"})
 			writer.Write(context.Background(), batch)
 
 			require.Len(t, rows.writes, 1)
@@ -298,6 +309,7 @@ func TestConfigValidate(t *testing.T) {
 		{name: "Default_Valid", config: DefaultConfig()},
 		{name: "ZeroMaxPast_Invalid", config: Config{MaxFuture: 5 * time.Minute}, errorMsg: "changes::max_past must be positive"},
 		{name: "NegativeMaxFuture_Invalid", config: Config{MaxPast: 12 * time.Hour, MaxFuture: -time.Second}, errorMsg: "changes::max_future must be positive"},
+		{name: "ZeroMaxVersionsPerDay_Invalid", config: Config{MaxPast: 6 * time.Hour, MaxFuture: time.Minute}, errorMsg: "changes::max_versions_per_day must be positive"},
 	}
 
 	for _, testCase := range testCases {

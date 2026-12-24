@@ -26,6 +26,7 @@ type TelemetryBuilder struct {
 	meter                  metric.Meter
 	mu                     sync.Mutex
 	registrations          []metric.Registration
+	ChangesCapRows         metric.Int64Counter
 	ChangesClampTimestamps metric.Int64Counter
 	ChangesSkipEvents      metric.Int64Counter
 	ChangesWriteRows       metric.Int64Counter
@@ -60,6 +61,12 @@ func NewTelemetryBuilder(settings component.TelemetrySettings, options ...Teleme
 	}
 	builder.meter = Meter(settings)
 	var err, errs error
+	builder.ChangesCapRows, err = builder.meter.Int64Counter(
+		"otelcol.changes.cap.rows",
+		metric.WithDescription("Sightings of a detected version with no row, because the service already has max_versions_per_day versions in the day. [Alpha]"),
+		metric.WithUnit("{row}"),
+	)
+	errs = errors.Join(errs, err)
 	builder.ChangesClampTimestamps, err = builder.meter.Int64Counter(
 		"otelcol.changes.clamp.timestamps",
 		metric.WithDescription("Timestamps of pushed rows replaced by the time of the collector, because they were outside max_past and max_future. [Alpha]"),

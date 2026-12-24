@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"iter"
+	"math/rand/v2"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -26,6 +27,10 @@ const (
 	warnInterval   = time.Minute
 	// seenSetBytes is the smallest size a bucket of the set accepts.
 	seenSetBytes = 32 << 20
+
+	capReadInterval     = 5 * time.Minute
+	capReadTimeout      = 30 * time.Second
+	capReadStartTimeout = 5 * time.Second
 )
 
 type Settings struct {
@@ -48,6 +53,11 @@ type Writer struct {
 
 	// seen holds the detected keys written in the window, by the time of the collector and not of the telemetry: late telemetry would otherwise be written at every push.
 	seen *timebucketedset.Set
+
+	versions *versionCap
+	stop     chan struct{}
+	stopOnce sync.Once
+	wg       sync.WaitGroup
 
 	builder     *metadata.TelemetryBuilder
 	identifiers metric.MeasurementOption
@@ -92,6 +102,8 @@ func newWriter(cfg Config, set Settings, rows rowWriter) (*Writer, error) {
 		maxFuture:   cfg.MaxFuture,
 		now:         time.Now,
 		seen:        seen,
+		versions:    newVersionCap(cfg.MaxVersionsPerDay),
+		stop:        make(chan struct{}),
 		builder:     builder,
 		identifiers: metric.WithAttributeSet(attribute.NewSet(identifiers...)),
 		written:     withResult("written"),
@@ -99,9 +111,48 @@ func newWriter(cfg Config, set Settings, rows rowWriter) (*Writer, error) {
 	}, nil
 }
 
+// Start reads the services at the cap before the first push, then at each interval.
+func (w *Writer) Start() {
+	w.readCappedServices(capReadStartTimeout)
+	w.wg.Add(1)
+	go w.capLoop()
+}
+
 func (w *Writer) Shutdown() {
+	w.stopOnce.Do(func() { close(w.stop) })
+	w.wg.Wait()
 	w.seen.Shutdown()
 	w.builder.Shutdown()
+}
+
+func (w *Writer) capLoop() {
+	defer w.wg.Done()
+	// The collectors of a deployment start together: a random first wait keeps their reads apart.
+	timer := time.NewTimer(rand.N(capReadInterval))
+	defer timer.Stop()
+	for {
+		select {
+		case <-w.stop:
+			return
+		case <-timer.C:
+			w.readCappedServices(capReadTimeout)
+			timer.Reset(capReadInterval)
+		}
+	}
+}
+
+// readCappedServices takes the versions that all collectors together accepted for the services at the cap.
+func (w *Writer) readCappedServices(timeout time.Duration) {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+
+	nowMilli := w.now().UnixMilli()
+	services, err := w.rows.readCappedServices(ctx, w.signal.String(), uint64(nowMilli/dayMilli*dayMilli), w.versions.limit)
+	if err != nil {
+		w.warn("failed to read the services at the cap of versions", zap.Error(err))
+		return
+	}
+	w.versions.Replace(services, nowMilli)
 }
 
 type detectedRow struct {
@@ -134,7 +185,7 @@ func (w *Writer) NewBatch() *Batch {
 }
 
 // AddDetected keeps the earliest sighting of a deployment in the batch.
-func (b *Batch) AddDetected(resource pcommon.Map, unixMilli uint64, evidence Evidence) {
+func (b *Batch) AddDetected(ctx context.Context, resource pcommon.Map, unixMilli uint64, evidence Evidence) {
 	deployment, ok := ResolveDeployment(resource, b.writer.signal)
 	if !ok {
 		return
@@ -150,6 +201,15 @@ func (b *Batch) AddDetected(resource pcommon.Map, unixMilli uint64, evidence Evi
 		binary.LittleEndian.PutUint64(id[:], hash)
 		if write, _ := b.writer.seen.Plan(id[:], b.bucketStart, b.nowMilli); !write {
 			b.detected[hash] = nil
+			return
+		}
+		if allowed, first := b.writer.versions.Allow(deployment, b.nowMilli); !allowed {
+			b.detected[hash] = nil
+			b.writer.builder.ChangesCapRows.Add(ctx, 1, b.writer.identifiers)
+			if first {
+				b.writer.logger.Warn("service is at the cap of versions of the day, later versions have no row",
+					zap.String("signal", b.writer.signal.String()), zap.String("service", deployment.Service), zap.String("environment", deployment.Environment), zap.Int("max_versions_per_day", b.writer.versions.limit))
+			}
 			return
 		}
 		b.detected[hash] = &detectedRow{

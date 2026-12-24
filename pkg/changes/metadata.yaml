@@ -15,6 +15,16 @@ attributes:
 
 telemetry:
   metrics:
+    changes.cap.rows:
+      enabled: true
+      stability: alpha
+      prefix: otelcol.
+      description: Sightings of a detected version with no row, because the service already has max_versions_per_day versions in the day.
+      unit: "{row}"
+      sum:
+        value_type: int
+        monotonic: true
+
     changes.clamp.timestamps:
       enabled: true
       stability: alpha

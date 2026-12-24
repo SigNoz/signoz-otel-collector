@@ -19,9 +19,13 @@ func TestSetupTelemetry(t *testing.T) {
 	tb, err := metadata.NewTelemetryBuilder(testTel.NewTelemetrySettings())
 	require.NoError(t, err)
 	defer tb.Shutdown()
+	tb.ChangesCapRows.Add(context.Background(), 1)
 	tb.ChangesClampTimestamps.Add(context.Background(), 1)
 	tb.ChangesSkipEvents.Add(context.Background(), 1)
 	tb.ChangesWriteRows.Add(context.Background(), 1)
+	AssertEqualChangesCapRows(t, testTel,
+		[]metricdata.DataPoint[int64]{{Value: 1}},
+		metricdatatest.IgnoreTimestamp())
 	AssertEqualChangesClampTimestamps(t, testTel,
 		[]metricdata.DataPoint[int64]{{Value: 1}},
 		metricdatatest.IgnoreTimestamp())

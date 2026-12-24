@@ -6,6 +6,14 @@
 
 The following telemetry is emitted by this component.
 
+### otelcol.changes.cap.rows
+
+Sightings of a detected version with no row, because the service already has max_versions_per_day versions in the day.
+
+| Unit | Metric Type | Value Type | Monotonic | Stability |
+| ---- | ----------- | ---------- | --------- | --------- |
+| {row} | Sum | Int | true | Alpha |
+
 ### otelcol.changes.clamp.timestamps
 
 Timestamps of pushed rows replaced by the time of the collector, because they were outside max_past and max_future.
