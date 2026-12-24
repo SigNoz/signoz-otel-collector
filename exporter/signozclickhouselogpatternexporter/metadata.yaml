@@ -1,0 +1,17 @@
+type: signozclickhouselogpattern
+display_name: SigNoz Log Pattern Exporter
+description: Writes log pattern mappings, templates and evolutions to the `signoz_logs` ClickHouse database.
+github_project: SigNoz/signoz-otel-collector
+
+sending_queue:
+  support: default
+
+status:
+  class: exporter
+  stability:
+    development: [logs]
+  distributions: [signoz]
+  disable_codecov_badge: true
+
+tests:
+  skip_lifecycle: true

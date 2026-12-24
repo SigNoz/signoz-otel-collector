@@ -1,12 +1,14 @@
 package components
 
 import (
+	"github.com/SigNoz/signoz-otel-collector/connectors/signozlogpatternconnector"
 	"github.com/SigNoz/signoz-otel-collector/connectors/signozmeterconnector"
 	"github.com/SigNoz/signoz-otel-collector/exporter/clickhouselogsexporter"
 	"github.com/SigNoz/signoz-otel-collector/exporter/clickhousetracesexporter"
 	"github.com/SigNoz/signoz-otel-collector/exporter/metadataexporter"
 	"github.com/SigNoz/signoz-otel-collector/exporter/signozclickhouseauditexporter"
-	"github.com/SigNoz/signoz-otel-collector/exporter/signozclickhousemeter"
+	"github.com/SigNoz/signoz-otel-collector/exporter/signozclickhouselogpatternexporter"
+	"github.com/SigNoz/signoz-otel-collector/exporter/signozclickhousemeterexporter"
 	"github.com/SigNoz/signoz-otel-collector/exporter/signozclickhousemetrics"
 	"github.com/SigNoz/signoz-otel-collector/exporter/signozkafkaexporter"
 	signozhealthcheckextension "github.com/SigNoz/signoz-otel-collector/extension/healthcheckextension"
@@ -15,7 +17,6 @@ import (
 	"github.com/SigNoz/signoz-otel-collector/processor/signozidgeneratorprocessor"
 	"github.com/SigNoz/signoz-otel-collector/processor/signozllmpricingprocessor"
 	"github.com/SigNoz/signoz-otel-collector/processor/signozlogsnormalizerprocessor"
-	"github.com/SigNoz/signoz-otel-collector/connectors/signozlogspatternconnector"
 	"github.com/SigNoz/signoz-otel-collector/processor/signozlogspipelineprocessor"
 	"github.com/SigNoz/signoz-otel-collector/processor/signozspanmapperprocessor"
 	"github.com/SigNoz/signoz-otel-collector/processor/signozspanmetricsprocessor"
@@ -360,8 +361,9 @@ func Components() (otelcol.Factories, error) {
 		syslogexporter.NewFactory(),
 		zipkinexporter.NewFactory(),
 		nopexporter.NewFactory(),
-		signozclickhousemeter.NewFactory(),
+		signozclickhousemeterexporter.NewFactory(),
 		signozclickhouseauditexporter.NewFactory(),
+		signozclickhouselogpatternexporter.NewFactory(),
 	}
 
 	processors := []processor.Factory{
@@ -419,7 +421,7 @@ func Components() (otelcol.Factories, error) {
 		spanmetricsconnector.NewFactory(),
 		sumconnector.NewFactory(),
 		signozmeterconnector.NewFactory(),
-		signozlogspatternconnector.NewFactory(),
+		signozlogpatternconnector.NewFactory(),
 	}
 
 	factories, err := CoreComponents(

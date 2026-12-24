@@ -12,7 +12,7 @@ Metrics a component or shared package emits about itself. Rules distilled from O
 ## Define
 
 - Declare every metric in `metadata.yaml` under `telemetry.metrics`; use the generated `internal/metadata.TelemetryBuilder`. Never hand-roll `meter.Int64Counter(...)`.
-- Generate with the collector version pinned in `go.mod`: build `cmd/mdatagen` from a checkout of that tag; `go run ...@version` fails on its replace directives.
+- Generate with `make generate`. The component needs a `//go:generate go tool mdatagen metadata.yaml` comment. Upgrade mdatagen in `go.mod` together with the collector.
 - Per metric: `enabled: true`, `stability: alpha`, `prefix: otelcol.`, `description`, `unit`, one of `sum` / `gauge` / `histogram`.
 - Keys under `attributes` and `telemetry.metrics` sorted alphabetically; mdatagen rejects otherwise.
 - Generated files stay as emitted.

@@ -1,0 +1,131 @@
+package signozlogpatternconnector
+
+import (
+	"context"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/collector/component/componenttest"
+	"go.opentelemetry.io/collector/consumer/consumertest"
+	"go.opentelemetry.io/collector/pdata/plog"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata/metricdatatest"
+
+	"github.com/SigNoz/signoz-otel-collector/connectors/signozlogpatternconnector/internal/metadatatest"
+	"github.com/SigNoz/signoz-otel-collector/constants"
+	lp "github.com/SigNoz/signoz-otel-collector/pkg/logpattern"
+	"github.com/SigNoz/signoz-otel-collector/utils/fingerprint"
+)
+
+type line struct {
+	logID string
+	text  string
+}
+
+// batch puts each line under its own resource, service.name = its log ID.
+func batch(lines ...line) plog.Logs {
+	ld := plog.NewLogs()
+	for _, l := range lines {
+		rl := ld.ResourceLogs().AppendEmpty()
+		rl.Resource().Attributes().PutStr("service.name", "svc-"+l.logID)
+		lr := rl.ScopeLogs().AppendEmpty().LogRecords().AppendEmpty()
+		lr.Body().SetStr(l.text)
+		if l.logID != "" {
+			lr.Attributes().PutStr(constants.LogIDAttributeKey, l.logID)
+		}
+	}
+	return ld
+}
+
+func fingerprintOf(logID string) string {
+	return fingerprint.CalculateFingerprint(map[string]any{"service.name": "svc-" + logID}, fingerprint.ResourceHierarchy())
+}
+
+func rowsOf(t *testing.T, sink *consumertest.LogsSink, kind string) []plog.LogRecord {
+	var out []plog.LogRecord
+	for _, ld := range sink.AllLogs() {
+		require.Equal(t, 1, ld.ResourceLogs().Len())
+		require.Equal(t, 1, ld.ResourceLogs().At(0).ScopeLogs().Len())
+		lrs := ld.ResourceLogs().At(0).ScopeLogs().At(0).LogRecords()
+		for i := 0; i < lrs.Len(); i++ {
+			if lp.Str(lrs.At(i), lp.AttrKind) == kind {
+				out = append(out, lrs.At(i))
+			}
+		}
+	}
+	return out
+}
+
+func TestConsumeLogs(t *testing.T) {
+	testCases := []struct {
+		name          string
+		batches       []plog.Logs
+		wantMappings  map[string]string
+		wantWidenings int
+		wantCreated   int64
+		wantWidened   int64
+		wantPatterns  int64
+	}{
+		{
+			name:         "NewPattern_MappingAndChange",
+			batches:      []plog.Logs{batch(line{logID: "a1", text: "disk sda full"})},
+			wantMappings: map[string]string{"a1": "disk sda full"},
+			wantCreated:  1,
+			wantPatterns: 1,
+		},
+		{
+			name: "Widening_LaterLogGetsWiderPattern_ChangeFromOldID",
+			batches: []plog.Logs{
+				batch(line{logID: "b1", text: "user 42 logged in"}),
+				batch(line{logID: "b2", text: "user 7 logged in"}),
+			},
+			wantMappings:  map[string]string{"b1": "user 42 logged in", "b2": "user <*> logged in"},
+			wantWidenings: 1,
+			wantCreated:   1,
+			wantWidened:   1,
+			wantPatterns:  1,
+		},
+		{
+			name:         "NoLogID_NoMapping",
+			batches:      []plog.Logs{batch(line{text: "cache warmup done"}, line{logID: "c2", text: "cache warmup done"})},
+			wantMappings: map[string]string{"c2": "cache warmup done"},
+			wantCreated:  1,
+			wantPatterns: 1,
+		},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			sink := &consumertest.LogsSink{}
+			tt := componenttest.NewTelemetry()
+			t.Cleanup(func() { require.NoError(t, tt.Shutdown(context.Background())) })
+			p, err := newMiner(createDefaultConfig(), metadatatest.NewSettings(tt).TelemetrySettings, sink)
+			require.NoError(t, err)
+			for _, b := range testCase.batches {
+				require.NoError(t, p.ConsumeLogs(context.Background(), b))
+			}
+			templates := map[uint64]string{}
+			widenings := 0
+			for _, lr := range rowsOf(t, sink, lp.KindChange) {
+				templates[lp.Uint(lr, lp.AttrPatternID)] = lr.Body().Str()
+				if lp.Uint(lr, lp.AttrFromID) != 0 {
+					widenings++
+				}
+			}
+			got := map[string]string{}
+			for _, lr := range rowsOf(t, sink, lp.KindMapping) {
+				got[lp.Str(lr, lp.AttrLogID)] = templates[lp.Uint(lr, lp.AttrPatternID)]
+				assert.Equal(t, templates[lp.Uint(lr, lp.AttrPatternID)], lr.Body().Str())
+				assert.Equal(t, fingerprintOf(lp.Str(lr, lp.AttrLogID)), lp.Str(lr, lp.AttrFingerprint))
+			}
+			assert.Equal(t, testCase.wantMappings, got)
+			assert.Equal(t, testCase.wantWidenings, widenings)
+			metadatatest.AssertEqualSignozlogpatternPatternChanges(t, tt, []metricdata.DataPoint[int64]{
+				{Attributes: attribute.NewSet(attribute.String("result", "created")), Value: testCase.wantCreated},
+				{Attributes: attribute.NewSet(attribute.String("result", "widened")), Value: testCase.wantWidened},
+			}, metricdatatest.IgnoreTimestamp())
+			metadatatest.AssertEqualSignozlogpatternPatternCount(t, tt, []metricdata.DataPoint[int64]{{Value: testCase.wantPatterns}}, metricdatatest.IgnoreTimestamp())
+		})
+	}
+}
