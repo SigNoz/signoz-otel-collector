@@ -212,10 +212,25 @@ func TestAlterTableAddColumn(t *testing.T) {
 				Table:    "table",
 				Column: Column{
 					Name: "col",
-					Type: TupleColumnType{[]ColumnType{ColumnTypeBool, ColumnTypeString}},
+					Type: TupleColumnType{ElementTypes: []ColumnType{ColumnTypeBool, ColumnTypeString}},
 				},
 			}.OnCluster("cluster"),
 			want: "ALTER TABLE db.table ON CLUSTER cluster ADD COLUMN IF NOT EXISTS col Tuple(Bool, String)",
+		},
+		{
+			name: "col-with-name-and-type-and-cluster-and-named-tuple-type",
+			op: AlterTableAddColumn{
+				Database: "db",
+				Table:    "table",
+				Column: Column{
+					Name: "col",
+					Type: TupleColumnType{
+						ElementTypes: []ColumnType{ColumnTypeUInt64, MapColumnType{ColumnTypeString, ColumnTypeString}},
+						ElementNames: []string{"unix_milli", "attributes"},
+					},
+				},
+			}.OnCluster("cluster"),
+			want: "ALTER TABLE db.table ON CLUSTER cluster ADD COLUMN IF NOT EXISTS col Tuple(unix_milli UInt64, attributes Map(String, String))",
 		},
 		{
 			name: "col-with-name-and-type-and-cluster-and-low-cardinality-type",

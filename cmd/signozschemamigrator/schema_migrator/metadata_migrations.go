@@ -295,6 +295,46 @@ GROUP BY signal, source, field_name, metric_name, field_context, field_data_type
 			},
 		},
 	},
+	{
+		MigrationID: 1006,
+		UpItems: []Operation{
+			CreateTableOperation{
+				Database: "signoz_metadata",
+				Table:    "changes",
+				Columns:  changesColumns,
+				Engine: AggregatingMergeTree{
+					MergeTree: MergeTree{
+						PartitionBy: "toDate(last_reported_unix_milli / 1000)",
+						OrderBy:     "(kind, signal, labels, source, event_name, event_id)",
+						TTL:         "toDateTime(last_reported_unix_milli / 1000) + toIntervalDay(90)",
+						Settings: TableSettings{
+							{Name: "ttl_only_drop_parts", Value: "1"},
+						},
+					},
+				},
+			},
+			CreateTableOperation{
+				Database: "signoz_metadata",
+				Table:    "distributed_changes",
+				Columns:  changesColumns,
+				Engine: Distributed{
+					Database:    "signoz_metadata",
+					Table:       "changes",
+					ShardingKey: "cityHash64(kind, signal, labels)",
+				},
+			},
+		},
+		DownItems: []Operation{
+			DropTableOperation{
+				Database: "signoz_metadata",
+				Table:    "distributed_changes",
+			},
+			DropTableOperation{
+				Database: "signoz_metadata",
+				Table:    "changes",
+			},
+		},
+	},
 }
 
 var fieldKeysColumns = []Column{
@@ -332,4 +372,19 @@ var fieldDaysOverLimitColumns = []Column{
 	{Name: "field_name", Type: LowCardinalityColumnType{ColumnTypeString}},
 	{Name: "field_data_type", Type: LowCardinalityColumnType{ColumnTypeString}},
 	{Name: "day", Type: ColumnTypeDate},
+}
+
+var changesColumns = []Column{
+	{Name: "kind", Type: LowCardinalityColumnType{ColumnTypeString}},
+	{Name: "signal", Type: LowCardinalityColumnType{ColumnTypeString}},
+	{Name: "labels", Type: MapColumnType{LowCardinalityColumnType{ColumnTypeString}, ColumnTypeString}},
+	{Name: "source", Type: LowCardinalityColumnType{ColumnTypeString}},
+	{Name: "event_name", Type: LowCardinalityColumnType{ColumnTypeString}},
+	{Name: "event_id", Type: ColumnTypeString},
+	{Name: "first_reported_unix_milli", Type: SimpleAggregateFunction{FunctionName: "min", Arguments: []ColumnType{ColumnTypeUInt64}}},
+	{Name: "last_reported_unix_milli", Type: SimpleAggregateFunction{FunctionName: "max", Arguments: []ColumnType{ColumnTypeUInt64}}},
+	{Name: "metadata", Type: SimpleAggregateFunction{FunctionName: "min", Arguments: []ColumnType{TupleColumnType{
+		ElementTypes: []ColumnType{ColumnTypeUInt64, MapColumnType{ColumnTypeString, ColumnTypeString}},
+		ElementNames: []string{"unix_milli", "attributes"},
+	}}}},
 }
