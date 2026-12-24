@@ -30,6 +30,7 @@ import (
 	driver "github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 	"github.com/SigNoz/signoz-otel-collector/constants"
 	"github.com/SigNoz/signoz-otel-collector/internal/common"
+	"github.com/SigNoz/signoz-otel-collector/pkg/changes"
 	"github.com/SigNoz/signoz-otel-collector/pkg/keycheck"
 	"github.com/SigNoz/signoz-otel-collector/pkg/tagdedup"
 	"github.com/SigNoz/signoz-otel-collector/usage"
@@ -271,6 +272,9 @@ type clickhouseLogsExporter struct {
 	keysCache *ttlcache.Cache[string, struct{}]
 	rfCache   *ttlcache.Cache[string, struct{}]
 
+	// changes is nil when the changes config is not enabled.
+	changes *changes.Writer
+
 	shouldSkipKeyValue atomic.Value // stores map[string]shouldSkipKey
 	maxDistinctValues  int
 	fetchKeysInterval  time.Duration
@@ -315,6 +319,11 @@ func newExporter(_ exporter.Settings, cfg *Config, opts ...LogExporterOption) (*
 func (e *clickhouseLogsExporter) Start(ctx context.Context, host component.Host) error {
 	e.fetchShouldSkipKeys() // Start ticker routine
 	e.fetchPromotedPaths()
+
+	if e.changes != nil {
+		e.changes.Start()
+	}
+
 	return nil
 }
 
@@ -446,6 +455,10 @@ func (e *clickhouseLogsExporter) Shutdown(_ context.Context) error {
 		e.rfCache.Stop()
 	}
 
+	if e.changes != nil {
+		e.changes.Shutdown()
+	}
+
 	if e.db != nil {
 		err := e.db.Close()
 		if err != nil {
@@ -473,6 +486,23 @@ func (e *clickhouseLogsExporter) pushLogsData(ctx context.Context, ld plog.Logs)
 	}
 
 	return nil
+}
+
+// earliestLog is the earliest log record of one resource in a push.
+type earliestLog struct {
+	mu       sync.Mutex
+	seen     bool
+	unixNano uint64
+	id       string
+}
+
+func (l *earliestLog) observe(unixNano uint64, id string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	if !l.seen || unixNano < l.unixNano {
+		l.seen, l.unixNano, l.id = true, unixNano, id
+	}
 }
 
 func tsBucket(ts int64, bucketSize int64) int64 {
@@ -529,6 +559,14 @@ func (e *clickhouseLogsExporter) pushToClickhouse(ctx context.Context, ld plog.L
 	resourcesSeen := newResourcesSeenMap()
 	metrics := map[string]usage.Metric{}
 	deduper := tagdedup.New()
+
+	// earliestLogs has a nil entry for a resource with no deployment.
+	var changesBatch *changes.Batch
+	var earliestLogs []*earliestLog
+	if e.changes != nil {
+		changesBatch = e.changes.NewBatch()
+		earliestLogs = make([]*earliestLog, ld.ResourceLogs().Len())
+	}
 
 	// records channel and limiter
 	recordStream := make(chan *Record, cap(e.limiter))
@@ -629,6 +667,14 @@ producerIteration:
 		}
 		resourceJson := string(serializedRes)
 
+		var earliest *earliestLog
+		if changesBatch != nil {
+			if _, ok := changes.ResolveDeployment(res.Attributes(), pipeline.SignalLogs); ok {
+				earliest = &earliestLog{}
+				earliestLogs[i] = earliest
+			}
+		}
+
 		for j := 0; j < logs.ScopeLogs().Len(); j++ {
 			scope := logs.ScopeLogs().At(j).Scope()
 			scopeName := scope.Name()
@@ -657,6 +703,13 @@ producerIteration:
 					id, err := logID(record, ts)
 					if err != nil {
 						return fmt.Errorf("IdGenError:%w", err)
+					}
+
+					// A pushed event is not a detected sighting: its timestamp is the start of the rollout, before the version reports.
+					if changesBatch != nil && record.EventName() == changes.EventNameSignozDeployment {
+						changesBatch.AddPushed(groupCtx, res.Attributes(), record.EventName(), id, ts/uint64(time.Millisecond), record.Attributes())
+					} else if earliest != nil {
+						earliest.observe(ts, id)
 					}
 
 					lBucketStart := tsBucket(int64(ts/1000000000), distributedLogsResourceV2Seconds)
@@ -789,6 +842,18 @@ producerIteration:
 		if r := <-chErr; r != nil {
 			return fmt.Errorf("StatementSend:%w", r)
 		}
+	}
+
+	if changesBatch != nil {
+		for i, earliest := range earliestLogs {
+			if earliest == nil || !earliest.seen {
+				continue
+			}
+
+			changesBatch.AddDetected(ctx, ld.ResourceLogs().At(i).Resource().Attributes(), earliest.unixNano/uint64(time.Millisecond), changes.Evidence{LogID: earliest.id})
+		}
+
+		e.changes.Write(ctx, changesBatch)
 	}
 
 	duration := time.Since(start)

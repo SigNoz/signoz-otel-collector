@@ -26,8 +26,10 @@ import (
 	"go.opentelemetry.io/collector/config/configretry"
 	"go.opentelemetry.io/collector/exporter"
 	"go.opentelemetry.io/collector/exporter/exporterhelper"
+	"go.opentelemetry.io/collector/pipeline"
 
 	"github.com/SigNoz/signoz-otel-collector/exporter/clickhouselogsexporter/internal/metadata"
+	"github.com/SigNoz/signoz-otel-collector/pkg/changes"
 	"github.com/SigNoz/signoz-otel-collector/utils"
 )
 
@@ -55,6 +57,7 @@ func createDefaultConfig() component.Config {
 		},
 		LogLevelConcurrency:       utils.ToPointer(utils.Concurrency()),
 		PromotedPathsSyncInterval: utils.ToPointer(defaultPromotedPathsSyncInterval),
+		Changes:                   changes.DefaultConfig(),
 	}
 }
 
@@ -101,6 +104,21 @@ func createLogsExporter(
 		WithKeysCache(keysCache),
 		WithRFCache(rfCache),
 		WithConcurrency(*c.LogLevelConcurrency),
+	}
+
+	if c.Changes.Enabled {
+		changesWriter, err := changes.NewWriter(c.Changes, changes.Settings{
+			Signal:     pipeline.SignalLogs,
+			Conn:       client,
+			Logger:     set.Logger,
+			Telemetry:  set.TelemetrySettings,
+			ExporterID: set.ID.String(),
+		})
+		if err != nil {
+			return nil, fmt.Errorf("failed to create changes writer: %w", err)
+		}
+
+		opts = append(opts, WithChangesWriter(changesWriter))
 	}
 
 	exporter, err := newExporter(set, c, opts...)
