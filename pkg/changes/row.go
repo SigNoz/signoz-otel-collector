@@ -11,7 +11,7 @@ const (
 	SourceDetected = "detected"
 	SourcePushed   = "pushed"
 
-	EventNameDeployment = "signoz.deployment"
+	EventNameSignozDeployment = "signoz.deployment"
 
 	metadataServiceAttribute = "service_attribute"
 	metadataVersionAttribute = "version_attribute"
