@@ -14,6 +14,7 @@ import (
 	"github.com/DATA-DOG/go-sqlmock"
 	cmock "github.com/SigNoz/clickhouse-go-mock"
 	"github.com/SigNoz/signoz-otel-collector/constants"
+	"github.com/SigNoz/signoz-otel-collector/pkg/changes"
 	"github.com/SigNoz/signoz-otel-collector/pkg/pdatagen/plogsgen"
 	"github.com/SigNoz/signoz-otel-collector/usage"
 	"github.com/SigNoz/signoz-otel-collector/utils"
@@ -24,13 +25,16 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opencensus.io/stats/view"
+	"go.opentelemetry.io/collector/component/componenttest"
 	"go.opentelemetry.io/collector/exporter"
 	"go.opentelemetry.io/collector/pdata/pcommon"
 	"go.opentelemetry.io/collector/pdata/plog"
+	"go.opentelemetry.io/collector/pipeline"
 	"go.opentelemetry.io/otel/metric/noop"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 	"go.uber.org/zap"
+	"go.uber.org/zap/zaptest/observer"
 
 	"github.com/SigNoz/signoz-otel-collector/exporter/clickhouselogsexporter/internal/metadata"
 )
@@ -282,16 +286,17 @@ func TestExporterPushLogsDataBilledSize(t *testing.T) {
 	}
 }
 
-// logsRowRecorder records the args appended to the logs_v2 batch, which the mock discards.
+// logsRowRecorder records the args appended to the batches of the query, which the mock discards.
 type logsRowRecorder struct {
 	driver.Conn
-	mu   sync.Mutex
-	rows [][]any
+	query string
+	mu    sync.Mutex
+	rows  [][]any
 }
 
 func (c *logsRowRecorder) PrepareBatch(ctx context.Context, query string, opts ...driver.PrepareBatchOption) (driver.Batch, error) {
 	b, err := c.Conn.PrepareBatch(ctx, query, opts...)
-	if err != nil || !strings.Contains(query, "distributed_logs_v2 (") {
+	if err != nil || !strings.Contains(query, c.query) {
 		return b, err
 	}
 	return &recordingBatch{Batch: b, recorder: c}, nil
@@ -446,7 +451,7 @@ func TestExporterPushLogsDataAttributesPromoted(t *testing.T) {
 			mock.ExpectExec(".*insert into signoz_logs.distributed_usage.*").WithArgs()
 			mock.ExpectClose()
 
-			recorder := &logsRowRecorder{Conn: mock}
+			recorder := &logsRowRecorder{Conn: mock, query: "distributed_logs_v2 ("}
 			exporter := setupTestExporter(t, recorder)
 			exporter.promotedAttributePaths.Store(testCase.promotedPaths)
 
@@ -1095,4 +1100,202 @@ func TestGetJSONColumnBodyEmptyMap(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Equal(t, string(b), getJSONColumnBody(body.Map().AsRaw()))
+}
+
+func TestExporterPushLogsDataChanges(t *testing.T) {
+	type logRecord struct {
+		id         string
+		eventName  string
+		age        time.Duration
+		attributes map[string]string
+	}
+
+	type changesRow struct {
+		source    string
+		eventName string
+		eventID   string
+		age       time.Duration
+		metadata  map[string]string
+	}
+
+	testCases := []struct {
+		name               string
+		changesDisabled    bool
+		changesSendError   error
+		resourceAttributes map[string]string
+		records            []logRecord
+		expectedRows       []changesRow
+	}{
+		{
+			name:               "ResourceWithVersion_EarliestRecordDetected",
+			resourceAttributes: map[string]string{"service.name": "checkout", "service.version": "1.4.2"},
+			records: []logRecord{
+				{id: "log-late", age: time.Minute},
+				{id: "log-early", age: 3 * time.Minute},
+				{id: "log-middle", age: 2 * time.Minute},
+			},
+			expectedRows: []changesRow{
+				{source: changes.SourceDetected, age: 3 * time.Minute, metadata: map[string]string{"service_attribute": "service.name", "version_attribute": "service.version", "log_id": "log-early"}},
+			},
+		},
+		{
+			name:               "ResourceWithoutVersion_NoRow",
+			resourceAttributes: map[string]string{"service.name": "cart"},
+			records:            []logRecord{{id: "log-cart", age: time.Minute}},
+		},
+		{
+			name:               "Disabled_ResourceWithVersion_NoRow",
+			changesDisabled:    true,
+			resourceAttributes: map[string]string{"service.name": "ledger", "service.version": "v7"},
+			records:            []logRecord{{id: "log-ledger", age: time.Minute}},
+		},
+		{
+			name:               "DeploymentEvent_PushedAndNotDetected",
+			resourceAttributes: map[string]string{"service.name": "payments", "service.version": "2.0.0"},
+			records: []logRecord{
+				{id: "log-event", eventName: "signoz.deployment", age: 5 * time.Minute, attributes: map[string]string{"deployment.status": "succeeded", "vcs.ref.head.revision": "9f1c2ab", "http.method": "GET"}},
+			},
+			expectedRows: []changesRow{
+				{source: changes.SourcePushed, eventName: "signoz.deployment", eventID: "log-event", age: 5 * time.Minute, metadata: map[string]string{"deployment.status": "succeeded", "vcs.ref.head.revision": "9f1c2ab", "log_id": "log-event"}},
+			},
+		},
+		{
+			name:               "DeploymentEventAndLog_PushedAndDetectedFromTheLog",
+			resourceAttributes: map[string]string{"service.name": "search", "service.version": "3.1.0"},
+			records: []logRecord{
+				{id: "log-rollout", eventName: "signoz.deployment", age: 4 * time.Minute},
+				{id: "log-first", age: time.Minute},
+			},
+			expectedRows: []changesRow{
+				{source: changes.SourcePushed, eventName: "signoz.deployment", eventID: "log-rollout", age: 4 * time.Minute, metadata: map[string]string{"log_id": "log-rollout"}},
+				{source: changes.SourceDetected, age: time.Minute, metadata: map[string]string{"service_attribute": "service.name", "version_attribute": "service.version", "log_id": "log-first"}},
+			},
+		},
+		{
+			name:               "DeploymentEventWithoutVersion_NoRow",
+			resourceAttributes: map[string]string{"service.name": "inventory"},
+			records:            []logRecord{{id: "log-unversioned", eventName: "signoz.deployment", age: time.Minute}},
+		},
+		{
+			name:               "OtherEvent_Detected",
+			resourceAttributes: map[string]string{"service.name": "billing", "service.version": "0.9.1"},
+			records:            []logRecord{{id: "log-other", eventName: "device.app.lifecycle", age: 2 * time.Minute}},
+			expectedRows: []changesRow{
+				{source: changes.SourceDetected, age: 2 * time.Minute, metadata: map[string]string{"service_attribute": "service.name", "version_attribute": "service.version", "log_id": "log-other"}},
+			},
+		},
+		{
+			name:               "ChangesInsertFails_PushSucceeds",
+			changesSendError:   errors.New("changes table is not reachable"),
+			resourceAttributes: map[string]string{"service.name": "gateway", "service.version": "5.2.0"},
+			records:            []logRecord{{id: "log-gateway", age: time.Minute}},
+			expectedRows: []changesRow{
+				{source: changes.SourceDetected, age: time.Minute, metadata: map[string]string{"service_attribute": "service.name", "version_attribute": "service.version", "log_id": "log-gateway"}},
+			},
+		},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			mock, err := cmock.NewClickHouseWithQueryMatcher(nil, sqlmock.QueryMatcherRegexp)
+			require.NoError(t, err)
+			mock.MatchExpectationsInOrder(false)
+
+			statements := []*cmock.ExpectedPrepareBatch{
+				mock.ExpectPrepareBatch("INSERT INTO signoz_logs.distributed_tag_attributes_v2"),
+				mock.ExpectPrepareBatch("INSERT INTO signoz_logs.distributed_logs_attribute_keys"),
+				mock.ExpectPrepareBatch("INSERT INTO signoz_logs.distributed_logs_resource_keys"),
+				mock.ExpectPrepareBatch("INSERT INTO signoz_logs.distributed_logs_v2.*"),
+				mock.ExpectPrepareBatch("INSERT INTO signoz_logs.distributed_logs_v2_resource.*"),
+			}
+			for _, statement := range statements {
+				statement.ExpectAppend()
+				statement.ExpectSend()
+			}
+
+			if len(testCase.expectedRows) > 0 {
+				changesStatement := mock.ExpectPrepareBatch("INSERT INTO signoz_metadata.distributed_changes")
+				changesStatement.ExpectAppend()
+				changesStatement.ExpectSend().WillReturnError(testCase.changesSendError)
+			}
+
+			mock.ExpectExec(".*insert into signoz_logs.distributed_usage.*").WithArgs()
+			mock.ExpectClose()
+
+			recorder := &logsRowRecorder{Conn: mock, query: "distributed_changes"}
+			exporter := setupTestExporter(t, recorder)
+			core, warnings := observer.New(zap.WarnLevel)
+			if !testCase.changesDisabled {
+				writer, err := changes.NewWriter(changes.DefaultConfig(), changes.Settings{
+					Signal:     pipeline.SignalLogs,
+					Conn:       recorder,
+					Logger:     zap.New(core),
+					Telemetry:  componenttest.NewNopTelemetrySettings(),
+					ExporterID: "clickhouselogsexporter",
+				})
+				require.NoError(t, err)
+				WithChangesWriter(writer)(exporter)
+			}
+
+			now := time.Now()
+			logs := plogsgen.Generate(plogsgen.WithLogRecordCount(len(testCase.records)))
+			for key, value := range testCase.resourceAttributes {
+				logs.ResourceLogs().At(0).Resource().Attributes().PutStr(key, value)
+			}
+
+			for i, fixture := range testCase.records {
+				record := logs.ResourceLogs().At(0).ScopeLogs().At(0).LogRecords().At(i)
+				record.SetTimestamp(pcommon.NewTimestampFromTime(now.Add(-fixture.age)))
+				record.SetEventName(fixture.eventName)
+				record.Attributes().PutStr(constants.LogIDAttributeKey, fixture.id)
+				for key, value := range fixture.attributes {
+					record.Attributes().PutStr(key, value)
+				}
+			}
+
+			require.NoError(t, exporter.pushLogsData(context.Background(), logs))
+
+			// The usage of the push is recorded asynchronously, and is inserted on shutdown only when it is there.
+			eventually(t, func() bool {
+				usageRows, err := view.RetrieveData(SigNozLogsCount)
+				if err != nil {
+					return false
+				}
+
+				for _, usageRow := range usageRows {
+					for _, usageTag := range usageRow.Tags {
+						if usageTag.Key == usage.TagExporterIdKey && usageTag.Value == exporter.id.String() {
+							return true
+						}
+					}
+				}
+
+				return false
+			})
+			require.NoError(t, exporter.Shutdown(context.Background()))
+
+			rows := make([]changesRow, 0, len(recorder.rows))
+			for _, row := range recorder.rows {
+				require.Len(t, row, 9)
+				metadata := row[8].([]any)
+				require.Len(t, metadata, 2)
+				assert.Equal(t, row[6], metadata[0])
+				assert.Equal(t, row[6], row[7])
+				assert.Equal(t, "logs", row[1])
+				rows = append(rows, changesRow{
+					source:    row[3].(string),
+					eventName: row[4].(string),
+					eventID:   row[5].(string),
+					age:       now.Sub(time.UnixMilli(int64(row[6].(uint64)))).Truncate(time.Minute),
+					metadata:  metadata[1].(map[string]string),
+				})
+			}
+
+			assert.ElementsMatch(t, testCase.expectedRows, rows)
+			assert.Equal(t, testCase.changesSendError != nil, len(warnings.FilterMessage("failed to insert changes").All()) == 1)
+			eventually(t, func() bool {
+				return mock.ExpectationsWereMet() == nil
+			})
+		})
+	}
 }

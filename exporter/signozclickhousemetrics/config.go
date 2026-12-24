@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/SigNoz/signoz-otel-collector/pkg/changes"
 	"github.com/SigNoz/signoz-otel-collector/pkg/metering"
 	"github.com/SigNoz/signoz-otel-collector/pkg/metricreductionrule"
 	"go.opentelemetry.io/collector/component"
@@ -48,6 +49,9 @@ type Config struct {
 	// written per batch; 1.0 (default) writes all. Opt-in; lowering it trades
 	// attribute-catalog completeness for fewer writes at extreme ingest.
 	MetadataWriteSampleRatio float64 `mapstructure:"metadata_write_sample_ratio"`
+
+	// Changes configures the writer of the deployments detected from metrics.
+	Changes changes.Config `mapstructure:"changes"`
 }
 
 // ReductionConfig configures cardinality control. When the signozmetricreductionrules
@@ -100,6 +104,10 @@ func (cfg *Config) Validate() error {
 		if cfg.Reduction.BufferTimeSeriesTable == "" {
 			return errors.New("reduction.buffer_time_series_table must be specified")
 		}
+	}
+
+	if cfg.Changes.Enabled {
+		return cfg.Changes.Validate()
 	}
 
 	return nil

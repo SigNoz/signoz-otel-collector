@@ -1,11 +1,14 @@
 package signozclickhousemetrics
 
 import (
+	"context"
 	"math"
 	"time"
 
 	pkgfingerprint "github.com/SigNoz/signoz-otel-collector/internal/common/fingerprint"
+	"github.com/SigNoz/signoz-otel-collector/pkg/changes"
 	"github.com/SigNoz/signoz-otel-collector/pkg/timebucketedset"
+	"go.opentelemetry.io/collector/pdata/pcommon"
 	"go.opentelemetry.io/collector/pdata/pmetric"
 	"go.uber.org/zap"
 )
@@ -22,6 +25,16 @@ type batch struct {
 	nowMilli                  int64
 	timeSeriesTimeBucketedSet *timebucketedset.Set
 	logger                    *zap.Logger
+
+	// changes is nil when the changes config is not enabled.
+	changes *changes.Batch
+	// earliestMetric is the metric with the earliest data point of the resource being read. Its name is empty until a metric has a data point.
+	earliestMetric earliestMetric
+}
+
+type earliestMetric struct {
+	name      string
+	unixMilli int64
 }
 
 type tsKey struct {
@@ -42,6 +55,30 @@ func newBatch(logger *zap.Logger, timeSeriesTimeBucketedSet *timebucketedset.Set
 		timeSeriesTimeBucketedSet: timeSeriesTimeBucketedSet,
 		logger:                    logger,
 	}
+}
+
+// observeMetric takes the stored name of a metric and the time of its earliest data point.
+func (b *batch) observeMetric(name string, firstSeenUnixMilli int64) {
+	if b.changes == nil || firstSeenUnixMilli == int64(math.MaxInt64) {
+		return
+	}
+
+	if b.earliestMetric.name == "" || firstSeenUnixMilli < b.earliestMetric.unixMilli {
+		b.earliestMetric = earliestMetric{name: name, unixMilli: firstSeenUnixMilli}
+	}
+}
+
+// addDetectedChange ends the read of a resource.
+func (b *batch) addDetectedChange(ctx context.Context, resource pcommon.Map) {
+	if b.changes == nil {
+		return
+	}
+
+	if b.earliestMetric.name != "" {
+		b.changes.AddDetected(ctx, resource, uint64(max(b.earliestMetric.unixMilli, 0)), changes.Evidence{MetricName: b.earliestMetric.name})
+	}
+
+	b.earliestMetric = earliestMetric{}
 }
 
 func (b *batch) firstSeen(key tsKey) bool {

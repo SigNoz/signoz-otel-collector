@@ -34,6 +34,7 @@ import (
 	"go.uber.org/zap"
 
 	pkgfingerprint "github.com/SigNoz/signoz-otel-collector/internal/common/fingerprint"
+	"github.com/SigNoz/signoz-otel-collector/pkg/changes"
 	"github.com/SigNoz/signoz-otel-collector/pkg/metering"
 	"github.com/SigNoz/signoz-otel-collector/pkg/metricreductionrule"
 	"github.com/SigNoz/signoz-otel-collector/pkg/timebucketedset"
@@ -84,6 +85,9 @@ type clickhouseMetricsExporter struct {
 
 	rules            metricreductionrule.Source
 	reductionEnabled bool
+
+	// changes is nil when the changes config is not enabled.
+	changes *changes.Writer
 
 	lastSamplesLen  atomic.Int64
 	lastTsLen       atomic.Int64
@@ -237,6 +241,13 @@ func WithExporterID(exporterID uuid.UUID) ExporterOption {
 	}
 }
 
+func WithChangesWriter(writer *changes.Writer) ExporterOption {
+	return func(e *clickhouseMetricsExporter) error {
+		e.changes = writer
+		return nil
+	}
+}
+
 func defaultOptions() []ExporterOption {
 	return []ExporterOption{
 		WithLogger(zap.NewNop()),
@@ -325,6 +336,11 @@ func (c *clickhouseMetricsExporter) Start(ctx context.Context, host component.Ho
 			c.usageCollector.StartReducedUsageReporter()
 		}
 	}
+
+	if c.changes != nil {
+		c.changes.Start()
+	}
+
 	return nil
 }
 
@@ -338,6 +354,11 @@ func (c *clickhouseMetricsExporter) Shutdown(ctx context.Context) error {
 	}
 	close(c.closeChan)
 	c.wg.Wait()
+
+	if c.changes != nil {
+		c.changes.Shutdown()
+	}
+
 	return c.conn.Close()
 }
 
@@ -411,6 +432,7 @@ func (c *clickhouseMetricsExporter) processGauge(batch *batch, metric pmetric.Me
 	}
 
 	// Add resource/scope metadata AFTER loop with tracked timestamps
+	batch.observeMetric(name, firstSeenUnixMilli)
 	batch.addMetadata(name, desc, unit, typ, temporality, isMonotonic, resourceFingerprint, firstSeenUnixMilli, lastSeenUnixMilli)
 	batch.addMetadata(name, desc, unit, typ, temporality, isMonotonic, scopeFingerprint, firstSeenUnixMilli, lastSeenUnixMilli)
 }
@@ -484,6 +506,7 @@ func (c *clickhouseMetricsExporter) processSum(batch *batch, metric pmetric.Metr
 	}
 
 	// Add resource/scope metadata AFTER loop with tracked timestamps
+	batch.observeMetric(name, firstSeenUnixMilli)
 	batch.addMetadata(name, desc, unit, typ, temporality, isMonotonic, resourceFingerprint, firstSeenUnixMilli, lastSeenUnixMilli)
 	batch.addMetadata(name, desc, unit, typ, temporality, isMonotonic, scopeFingerprint, firstSeenUnixMilli, lastSeenUnixMilli)
 }
@@ -679,6 +702,7 @@ func (c *clickhouseMetricsExporter) processHistogram(b *batch, metric pmetric.Me
 	}
 
 	// Add resource/scope metadata for all suffixes after processing all datapoints
+	b.observeMetric(name+countSuffix, firstSeenUnixMilli)
 	b.addMetadata(name+countSuffix, desc, unit, pmetric.MetricTypeSum, temporality, isMonotonic, resourceFingerprint, firstSeenUnixMilli, lastSeenUnixMilli)
 	b.addMetadata(name+countSuffix, desc, unit, pmetric.MetricTypeSum, temporality, isMonotonic, scopeFingerprint, firstSeenUnixMilli, lastSeenUnixMilli)
 
@@ -839,6 +863,7 @@ func (c *clickhouseMetricsExporter) processSummary(b *batch, metric pmetric.Metr
 	}
 
 	// Add resource/scope metadata for all suffixes after processing all datapoints
+	b.observeMetric(name+countSuffix, firstSeenUnixMilli)
 	b.addMetadata(name+countSuffix, desc, unit, pmetric.MetricTypeSum, temporality, isMonotonic, resourceFingerprint, firstSeenUnixMilli, lastSeenUnixMilli)
 	b.addMetadata(name+countSuffix, desc, unit, pmetric.MetricTypeSum, temporality, isMonotonic, scopeFingerprint, firstSeenUnixMilli, lastSeenUnixMilli)
 
@@ -961,6 +986,7 @@ func (c *clickhouseMetricsExporter) processExponentialHistogram(b *batch, metric
 	}
 
 	// Add resource/scope metadata for all suffixes after processing all datapoints
+	b.observeMetric(name+countSuffix, firstSeenUnixMilli)
 	b.addMetadata(name+countSuffix, desc, unit, pmetric.MetricTypeSum, temporality, isMonotonic, resourceFingerprint, firstSeenUnixMilli, lastSeenUnixMilli)
 	b.addMetadata(name+countSuffix, desc, unit, pmetric.MetricTypeSum, temporality, isMonotonic, scopeFingerprint, firstSeenUnixMilli, lastSeenUnixMilli)
 
@@ -981,6 +1007,10 @@ func (c *clickhouseMetricsExporter) prepareBatch(ctx context.Context, md pmetric
 		int(float64(c.lastMetadataLen.Load())*1.5))
 	start := time.Now()
 	batch.nowMilli = start.UnixMilli()
+	if c.changes != nil {
+		batch.changes = c.changes.NewBatch()
+	}
+
 	for i := 0; i < md.ResourceMetrics().Len(); i++ {
 		rm := md.ResourceMetrics().At(i)
 		resourceFingerprint := pkgfingerprint.NewFingerprint(pkgfingerprint.ResourceFingerprintType, pkgfingerprint.InitialOffset, rm.Resource().Attributes(), map[string]string{})
@@ -1018,6 +1048,8 @@ func (c *clickhouseMetricsExporter) prepareBatch(ctx context.Context, md pmetric
 				}
 			}
 		}
+
+		batch.addDetectedChange(ctx, rm.Resource().Attributes())
 	}
 	c.processMetricsDuration.Record(
 		ctx,
@@ -1040,7 +1072,16 @@ func (c *clickhouseMetricsExporter) PushMetrics(ctx context.Context, md pmetric.
 	case <-c.closeChan:
 		return errors.New("shutdown has been called")
 	default:
-		return c.writeBatch(ctx, c.prepareBatch(ctx, md))
+		batch := c.prepareBatch(ctx, md)
+		if err := c.writeBatch(ctx, batch); err != nil {
+			return err
+		}
+
+		if batch.changes != nil {
+			c.changes.Write(ctx, batch.changes)
+		}
+
+		return nil
 	}
 }
 
