@@ -1,4 +1,4 @@
-//go:generate mdatagen metadata.yaml
+//go:generate go tool mdatagen metadata.yaml
 
 // Package signozclickhouseauditexporter writes audit log records to the signoz_audit ClickHouse database.
 package signozclickhouseauditexporter
