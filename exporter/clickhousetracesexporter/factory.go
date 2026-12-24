@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2"
+	"github.com/SigNoz/signoz-otel-collector/pkg/changes"
 	"github.com/SigNoz/signoz-otel-collector/utils"
 	"github.com/google/uuid"
 	"github.com/jellydator/ttlcache/v3"
@@ -28,6 +29,7 @@ import (
 	"go.opentelemetry.io/collector/config/configretry"
 	"go.opentelemetry.io/collector/exporter"
 	"go.opentelemetry.io/collector/exporter/exporterhelper"
+	"go.opentelemetry.io/collector/pipeline"
 
 	"github.com/SigNoz/signoz-otel-collector/exporter/clickhousetracesexporter/internal/metadata"
 )
@@ -42,6 +44,7 @@ func createDefaultConfig() component.Config {
 			MaxDistinctValues: 25000,
 		},
 		PromotedPathsSyncInterval: utils.ToPointer(defaultPromotedPathsSyncInterval),
+		Changes:                   changes.DefaultConfig(),
 	}
 }
 
@@ -102,6 +105,19 @@ func createTracesExporter(
 	exporterOpts := []TraceExporterOption{
 		WithNewUsageCollector(id, client, params.Logger),
 	}
+	if c.Changes.Enabled {
+		changesWriter, err := changes.NewWriter(c.Changes, changes.Settings{
+			Signal:     pipeline.SignalTraces,
+			Conn:       client,
+			Logger:     params.Logger,
+			Telemetry:  params.TelemetrySettings,
+			ExporterID: params.ID.String(),
+		})
+		if err != nil {
+			return nil, fmt.Errorf("failed to create changes writer: %w", err)
+		}
+		exporterOpts = append(exporterOpts, WithChangesWriter(changesWriter))
+	}
 
 	exporter, err := newExporter(c, params, writerOpts, exporterOpts)
 	if err != nil {
@@ -113,6 +129,7 @@ func createTracesExporter(
 		params,
 		cfg,
 		exporter.pushTraceData,
+		exporterhelper.WithStart(exporter.Start),
 		exporterhelper.WithShutdown(exporter.Shutdown),
 		exporterhelper.WithTimeout(c.TimeoutConfig),
 		exporterhelper.WithQueue(c.QueueBatchConfig),

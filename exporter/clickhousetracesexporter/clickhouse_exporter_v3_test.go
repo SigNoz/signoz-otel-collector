@@ -3,6 +3,10 @@ package clickhousetracesexporter
 import (
 	"context"
 	"encoding/json"
+	"github.com/SigNoz/signoz-otel-collector/pkg/changes"
+	"go.opentelemetry.io/collector/component/componenttest"
+	"go.opentelemetry.io/collector/pipeline"
+	"go.uber.org/zap/zaptest/observer"
 	"log"
 	"math"
 	"reflect"
@@ -1017,6 +1021,82 @@ func Test_billableNumberAttributes(t *testing.T) {
 	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {
 			assert.Equal(t, testCase.want, billableNumberAttributes(testCase.attrs))
+		})
+	}
+}
+
+func TestExporterPushTracesDataChanges(t *testing.T) {
+	testCases := []struct {
+		name               string
+		changesEnabled     bool
+		resourceAttributes map[string]string
+		expectChangesWrite bool
+	}{
+		{
+			name:               "Enabled_ResourceWithVersion_ChangesWritten",
+			changesEnabled:     true,
+			resourceAttributes: map[string]string{"service.name": "checkout", "service.version": "1.4.2"},
+			expectChangesWrite: true,
+		},
+		{
+			name:               "Enabled_ResourceWithoutVersion_NoChangesWrite",
+			changesEnabled:     true,
+			resourceAttributes: map[string]string{"service.name": "cart"},
+		},
+		{
+			name:               "Disabled_ResourceWithVersion_NoChangesWrite",
+			resourceAttributes: map[string]string{"service.name": "ledger", "service.version": "v7"},
+		},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			mock, err := cmock.NewClickHouseWithQueryMatcher(nil, sqlmock.QueryMatcherRegexp)
+			require.NoError(t, err)
+			mock.MatchExpectationsInOrder(false)
+
+			statements := []*cmock.ExpectedPrepareBatch{
+				mock.ExpectPrepareBatch("INSERT INTO signoz_traces.distributed_signoz_index_v3"),
+				mock.ExpectPrepareBatch("INSERT INTO signoz_traces.distributed_signoz_error_index_v2"),
+				mock.ExpectPrepareBatch("INSERT INTO signoz_traces.distributed_span_attributes_keys"),
+				mock.ExpectPrepareBatch("INSERT INTO signoz_traces.distributed_tag_attributes_v2"),
+				mock.ExpectPrepareBatch("INSERT INTO signoz_traces.distributed_traces_v3_resource"),
+			}
+			if testCase.expectChangesWrite {
+				statements = append(statements, mock.ExpectPrepareBatch("INSERT INTO signoz_metadata.distributed_changes"))
+			}
+			for _, statement := range statements {
+				statement.ExpectAppend()
+				statement.ExpectSend()
+			}
+			mock.ExpectExec(".*insert into signoz_traces.distributed_usage.*").WithArgs()
+
+			exporter := setupTestExporter(t, mock)
+			core, logs := observer.New(zap.WarnLevel)
+			if testCase.changesEnabled {
+				writer, err := changes.NewWriter(changes.DefaultConfig(), changes.Settings{
+					Signal:     pipeline.SignalTraces,
+					Conn:       mock,
+					Logger:     zap.New(core),
+					Telemetry:  componenttest.NewNopTelemetrySettings(),
+					ExporterID: "clickhousetraces",
+				})
+				require.NoError(t, err)
+				WithChangesWriter(writer)(exporter)
+			}
+
+			traces := ptracesgen.Generate()
+			for key, value := range testCase.resourceAttributes {
+				traces.ResourceSpans().At(0).Resource().Attributes().PutStr(key, value)
+			}
+
+			require.NoError(t, exporter.pushTraceDataV3(context.Background(), traces))
+			require.NoError(t, exporter.Shutdown(context.Background()))
+
+			assert.Empty(t, logs.FilterMessage("failed to insert changes").All())
+			eventually(t, func() bool {
+				return mock.ExpectationsWereMet() == nil
+			})
 		})
 	}
 }

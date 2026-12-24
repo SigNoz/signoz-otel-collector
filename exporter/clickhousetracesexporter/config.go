@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/SigNoz/signoz-otel-collector/pkg/changes"
 	"github.com/SigNoz/signoz-otel-collector/utils"
 	"go.opentelemetry.io/collector/component"
 	"go.opentelemetry.io/collector/config/configoptional"
@@ -47,6 +48,9 @@ type Config struct {
 
 	AttributesLimits          AttributesLimits `mapstructure:"attributes_limits"`
 	PromotedPathsSyncInterval *time.Duration   `mapstructure:"promoted_paths_sync_interval"`
+
+	// Changes configures the writer of the deployments detected from spans.
+	Changes changes.Config `mapstructure:"changes"`
 }
 
 var _ component.Config = (*Config)(nil)
@@ -64,6 +68,9 @@ func (cfg *Config) Validate() error {
 	}
 	if cfg.PromotedPathsSyncInterval == nil {
 		cfg.PromotedPathsSyncInterval = utils.ToPointer(defaultPromotedPathsSyncInterval)
+	}
+	if cfg.Changes.Enabled {
+		return cfg.Changes.Validate()
 	}
 	return nil
 }

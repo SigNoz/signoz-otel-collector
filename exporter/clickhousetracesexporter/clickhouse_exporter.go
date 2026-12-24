@@ -19,9 +19,11 @@ import (
 
 	"sync"
 
+	"github.com/SigNoz/signoz-otel-collector/pkg/changes"
 	"github.com/SigNoz/signoz-otel-collector/usage"
 	"github.com/google/uuid"
 	"go.opencensus.io/stats/view"
+	"go.opentelemetry.io/collector/component"
 	"go.opentelemetry.io/collector/exporter"
 	"go.opentelemetry.io/collector/pdata/ptrace"
 	"go.uber.org/zap"
@@ -118,10 +120,12 @@ type clickhouseTracesExporter struct {
 	id             uuid.UUID
 	Writer         *SpanWriter
 	usageCollector *usage.UsageCollector
-	config         storageConfig
-	wg             *sync.WaitGroup
-	closeChan      chan struct{}
-	logger         *zap.Logger
+	// changes is nil when the changes config is not enabled.
+	changes   *changes.Writer
+	config    storageConfig
+	wg        *sync.WaitGroup
+	closeChan chan struct{}
+	logger    *zap.Logger
 }
 
 type storageConfig struct {
@@ -158,10 +162,21 @@ func (s *clickhouseTracesExporter) pushTraceData(ctx context.Context, td ptrace.
 	return s.pushTraceDataV3(ctx, td)
 }
 
+func (s *clickhouseTracesExporter) Start(_ context.Context, _ component.Host) error {
+	if s.changes != nil {
+		s.changes.Start()
+	}
+	return nil
+}
+
 func (s *clickhouseTracesExporter) Shutdown(_ context.Context) error {
 
 	close(s.closeChan)
 	s.wg.Wait()
+
+	if s.changes != nil {
+		s.changes.Shutdown()
+	}
 
 	if s.usageCollector != nil {
 		s.logger.Info("Stopping usage collector")

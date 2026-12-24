@@ -14,6 +14,7 @@ import (
 	"go.opentelemetry.io/collector/otelcol/otelcoltest"
 
 	"github.com/SigNoz/signoz-otel-collector/exporter/clickhousetracesexporter/internal/metadata"
+	"github.com/SigNoz/signoz-otel-collector/pkg/changes"
 	"github.com/SigNoz/signoz-otel-collector/utils"
 )
 
@@ -66,5 +67,6 @@ func Test_loadConfig(t *testing.T) {
 			MaxDistinctValues: 25000,
 		},
 		PromotedPathsSyncInterval: utils.ToPointer(defaultPromotedPathsSyncInterval),
+		Changes:                   changes.DefaultConfig(),
 	}, actualCfg)
 }

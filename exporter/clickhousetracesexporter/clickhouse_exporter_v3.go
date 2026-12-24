@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/goccy/go-json"
 
+	"github.com/SigNoz/signoz-otel-collector/pkg/changes"
 	"github.com/SigNoz/signoz-otel-collector/pkg/metering"
 	tracesschema "github.com/SigNoz/signoz-otel-collector/pkg/schema/traces"
 	"github.com/SigNoz/signoz-otel-collector/usage"
@@ -382,8 +384,14 @@ func (s *clickhouseTracesExporter) pushTraceDataV3(ctx context.Context, td ptrac
 		count := 0
 		size := 0
 		metrics := map[string]usage.Metric{}
+		var changesBatch *changes.Batch
+		if s.changes != nil {
+			changesBatch = s.changes.NewBatch()
+		}
 		for i := 0; i < rss.Len(); i++ {
 			rs := rss.At(i)
+			var earliestSpan ptrace.Span
+			hasSpan := false
 
 			serviceName := ServiceNameForResource(rs.Resource())
 
@@ -406,6 +414,9 @@ func (s *clickhouseTracesExporter) pushTraceDataV3(ctx context.Context, td ptrac
 
 				for k := 0; k < spans.Len(); k++ {
 					span := spans.At(k)
+					if !hasSpan || span.StartTimestamp() < earliestSpan.StartTimestamp() {
+						earliestSpan, hasSpan = span, true
+					}
 
 					lBucketStart := tsBucket(int64(span.StartTimestamp()/1000000000), distributedTracesResourceV2Seconds)
 					if _, exists := resourcesSeen[int64(lBucketStart)]; !exists {
@@ -431,6 +442,12 @@ func (s *clickhouseTracesExporter) pushTraceDataV3(ctx context.Context, td ptrac
 					count += 1
 				}
 			}
+			if changesBatch != nil && hasSpan {
+				changesBatch.AddDetected(ctx, rs.Resource().Attributes(), uint64(earliestSpan.StartTimestamp())/uint64(time.Millisecond), changes.Evidence{
+					TraceID: utils.TraceIDToHexOrEmptyString(earliestSpan.TraceID()),
+					SpanID:  utils.SpanIDToHexOrEmptyString(earliestSpan.SpanID()),
+				})
+			}
 		}
 
 		usage.AddMetric(metrics, "default", int64(count), int64(size))
@@ -444,6 +461,10 @@ func (s *clickhouseTracesExporter) pushTraceDataV3(ctx context.Context, td ptrac
 		err = s.Writer.WriteResourcesV3(ctx, resourcesSeen)
 		if err != nil {
 			return fmt.Errorf("error in writing resources to clickhouse: %w", err)
+		}
+
+		if changesBatch != nil {
+			s.changes.Write(ctx, changesBatch)
 		}
 
 		return nil
