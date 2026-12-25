@@ -10,7 +10,7 @@ import (
 // [RunWithExprEnv] builds.
 func CompileFilter(filter string) (program *baseplate.Program, hasBodyFieldRef bool, err error) {
 	patcher := &signozExprPatcher{compiledPatterns: map[string]func(s string) bool{}}
-	env := baseplate.Untyped().FlatKeys("resource", "attribute").FoldContains().ParseNumbers().Patch(patcher)
+	env := baseplate.Untyped().FlatKeys("resource", "attribute").CaseInsensitiveContains().ParseNumbers().Patch(patcher)
 
 	program, err = baseplate.Compile(filter, env)
 	if err != nil {
