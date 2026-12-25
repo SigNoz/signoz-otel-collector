@@ -365,8 +365,8 @@ github.com/Shopify/toxiproxy/v2 v2.5.0 h1:i4LPT+qrSlKNtQf5QliVjdP08GyAH8+BUIc9gT
 github.com/Shopify/toxiproxy/v2 v2.5.0/go.mod h1:yhM2epWtAmel9CB8r2+L+PCmhH6yH2pITaPAo7jxJl0=
 github.com/Showmax/go-fqdn v1.0.0 h1:0rG5IbmVliNT5O19Mfuvna9LL7zlHyRfsSvBPZmF9tM=
 github.com/Showmax/go-fqdn v1.0.0/go.mod h1:SfrFBzmDCtCGrnHhoDjuvFnKsWjEQX/Q9ARZvOrJAko=
-github.com/SigNoz/baseplate.go v0.0.3-0.20261225115125-bf9865e20e16 h1:8MXeGlH4zMFGzzN966Dx6xN8i8WJiPcNnm0NGZvg+9E=
-github.com/SigNoz/baseplate.go v0.0.3-0.20261225115125-bf9865e20e16/go.mod h1:YAt1GYKf0QYpwZGz0PKR5RwN6ypu76pbwM93hGRDfnQ=
+github.com/SigNoz/baseplate.go v0.0.3-0.20261225133631-9bc9ebc0e3a4 h1:n2Mq439oj+stL9UkaHsM5zkvxBgWCaoOnOBoLQzJuOM=
+github.com/SigNoz/baseplate.go v0.0.3-0.20261225133631-9bc9ebc0e3a4/go.mod h1:YAt1GYKf0QYpwZGz0PKR5RwN6ypu76pbwM93hGRDfnQ=
 github.com/SigNoz/clickhouse-go-mock v0.17.0 h1:vaGemrKLTTXySxI/Ih2zwiqJlClWNsxsFDvK80McDXU=
 github.com/SigNoz/clickhouse-go-mock v0.17.0/go.mod h1:/mRePD7JW2vWqbXpm3Gtpc2yEFPedGDii076RVr6umw=
 github.com/VictoriaMetrics/fastcache v1.13.3 h1:rBabE0iIxcqKEMCwUmwHZ9dgEqXerg8FRbRDUvC7OVc=

@@ -28,13 +28,6 @@ var envPool = sync.Pool{
 			"unquote": func(v any) string {
 				return utils.Unquote(v.(string))
 			},
-			filterFieldFunc:    filterField,
-			filterExistsFunc:   filterExists,
-			filterEqualFunc:    filterEqual,
-			filterCompareFunc:  filterCompare,
-			filterContainsFunc: filterContains,
-			filterMatchesFunc:  filterMatches,
-			filterInFunc:       filterIn,
 		}
 	},
 }
@@ -54,6 +47,7 @@ func getExprEnv(e *entry.Entry, forExprWithBodyFieldRef bool, compiledPatterns m
 	env["$"] = e.Body
 	env["body"] = e.Body
 	env["attributes"] = e.Attributes
+	env["attribute"] = e.Attributes // The name filters use.
 	env["resource"] = e.Resource
 	env["timestamp"] = e.Timestamp
 	env["severity_text"] = e.SeverityText
