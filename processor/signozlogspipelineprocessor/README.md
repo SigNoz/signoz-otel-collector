@@ -20,4 +20,5 @@ The following non-exhaustive list of capabilities/improvements on top of what lo
   - should be able to use body.field in operator config if body is JSON without having to first parse body into an temporary attribute
 - A router route can take a `filter` instead of `expr`: `resource.service.name = 'nginx' AND body CONTAINS 'timeout'`.
   It is a [baseplate](https://github.com/SigNoz/baseplate.go) expression in which `CONTAINS` ignores case and a number
-  matches a string holding it. Collectors without `filter` reject such a config.
+  matches a string holding it. A comparison on a missing field or a mismatched value is false, and the rest of the
+  filter still runs. Collectors without `filter` reject such a config.
