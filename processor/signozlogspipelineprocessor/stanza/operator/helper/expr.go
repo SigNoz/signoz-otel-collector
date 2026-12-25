@@ -47,6 +47,7 @@ func getExprEnv(e *entry.Entry, forExprWithBodyFieldRef bool, compiledPatterns m
 	env["$"] = e.Body
 	env["body"] = e.Body
 	env["attributes"] = e.Attributes
+	env["attribute"] = e.Attributes // The name filters use.
 	env["resource"] = e.Resource
 	env["timestamp"] = e.Timestamp
 	env["severity_text"] = e.SeverityText
