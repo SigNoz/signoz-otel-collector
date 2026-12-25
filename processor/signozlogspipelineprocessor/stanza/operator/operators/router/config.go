@@ -44,6 +44,9 @@ type RouteConfig struct {
 	helper.AttributerConfig `mapstructure:",squash"`
 	Expression              string   `mapstructure:"expr"`
 	OutputIDs               []string `mapstructure:"output"`
+	// Filter is a baseplate expression, used instead of expr. See
+	// signozstanzahelper.CompileFilter.
+	Filter string `mapstructure:"filter"`
 }
 
 // Build will build a router operator from the supplied configuration
@@ -66,24 +69,19 @@ func (c Config) Build(set component.TelemetrySettings) (operator.Operator, error
 	// route so they can be injected into the single shared env at runtime.
 	allCompiledPatterns := map[string]func(s string) bool{}
 	for _, routeConfig := range c.Routes {
-		compiled, hasBodyFieldRef, compiledPatterns, err := signozstanzahelper.ExprCompileBool(routeConfig.Expression)
+		route, compiledPatterns, err := routeConfig.compile()
 		if err != nil {
-			return nil, fmt.Errorf("failed to compile expression '%s': %w", routeConfig.Expression, err)
+			return nil, err
 		}
 
-		attributer, err := routeConfig.Build()
+		route.Attributer, err = routeConfig.Build()
 		if err != nil {
-			return nil, fmt.Errorf("failed to build attributer for route '%s': %w", routeConfig.Expression, err)
+			return nil, fmt.Errorf("failed to build attributer for route '%s%s': %w", routeConfig.Expression, routeConfig.Filter, err)
 		}
 
 		maps.Copy(allCompiledPatterns, compiledPatterns)
-		route := Route{
-			Attributer:          attributer,
-			Expression:          compiled,
-			exprHasBodyFieldRef: hasBodyFieldRef,
-			OutputIDs:           routeConfig.OutputIDs,
-		}
-		routes = append(routes, &route)
+		route.OutputIDs = routeConfig.OutputIDs
+		routes = append(routes, route)
 	}
 
 	return &Transformer{
@@ -91,4 +89,26 @@ func (c Config) Build(set component.TelemetrySettings) (operator.Operator, error
 		routes:              routes,
 		allCompiledPatterns: allCompiledPatterns,
 	}, nil
+}
+
+func (c RouteConfig) compile() (*Route, map[string]func(s string) bool, error) {
+	if c.Filter == "" {
+		program, hasBodyFieldRef, compiledPatterns, err := signozstanzahelper.ExprCompileBool(c.Expression)
+		if err != nil {
+			return nil, nil, fmt.Errorf("failed to compile expression '%s': %w", c.Expression, err)
+		}
+
+		return &Route{Expression: program, exprHasBodyFieldRef: hasBodyFieldRef}, compiledPatterns, nil
+	}
+
+	if c.Expression != "" {
+		return nil, nil, fmt.Errorf("route cannot have both expr and filter")
+	}
+
+	program, hasBodyFieldRef, err := signozstanzahelper.CompileFilter(c.Filter)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to compile filter '%s': %w", c.Filter, err)
+	}
+
+	return &Route{Filter: program, exprHasBodyFieldRef: hasBodyFieldRef}, nil, nil
 }

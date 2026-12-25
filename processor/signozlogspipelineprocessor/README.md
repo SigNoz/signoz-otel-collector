@@ -18,3 +18,7 @@ The following non-exhaustive list of capabilities/improvements on top of what lo
 - Enhanced addressing capabilities.
   - should be able to refer to top level otlp log fields (like severity) in operator conditions
   - should be able to use body.field in operator config if body is JSON without having to first parse body into an temporary attribute
+- A router route can take a `filter` instead of `expr`: `resource.service.name = 'nginx' AND body CONTAINS 'timeout'`.
+  It is a [baseplate](https://github.com/SigNoz/baseplate.go) expression whose comparisons behave as in the SigNoz
+  explorer: a missing field matches only negated comparisons, values are compared as the type of the literal,
+  `CONTAINS` ignores case, and so does `REGEXP` on the whole `body`. Collectors without `filter` reject such a config.

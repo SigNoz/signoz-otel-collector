@@ -28,6 +28,13 @@ var envPool = sync.Pool{
 			"unquote": func(v any) string {
 				return utils.Unquote(v.(string))
 			},
+			filterFieldFunc:    filterField,
+			filterExistsFunc:   filterExists,
+			filterEqualFunc:    filterEqual,
+			filterCompareFunc:  filterCompare,
+			filterContainsFunc: filterContains,
+			filterMatchesFunc:  filterMatches,
+			filterInFunc:       filterIn,
 		}
 	},
 }
