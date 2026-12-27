@@ -57,6 +57,14 @@ func TestWriteIndexBatchV3ResourceOrder(t *testing.T) {
 		wide,
 		{"東京": "β", "z": "same", "a": "same", "env.name": ""},
 	}
+	// Exercise a cache slot collision in both directions, with keys that
+	// move to different positions when the larger map is sorted.
+	collision := maps.Clone(inputs[3])
+	for i := range len(resourceKeyCache{}) {
+		collision[fmt.Sprintf("extra.%02d", i)] = fmt.Sprint(i)
+	}
+	inputs = append(inputs, collision, inputs[3])
+
 	var spans []*SpanV3
 	for _, m := range inputs {
 		spans = append(spans, &SpanV3{FingerPrint: "shared", ResourcesString: maps.Clone(m)})
@@ -120,11 +128,11 @@ func TestWriteIndexBatchV3ResourceOrder(t *testing.T) {
 
 func BenchmarkResourceMapAppend(b *testing.B) {
 	const batchSize = 1024
-	for _, workload := range []string{"repeated", "mixed", "churn"} {
+	for _, workload := range []string{"repeated", "mixed", "churn", "familyChurn"} {
 		rows := make([]map[string]string, batchSize)
 		for i := range rows {
 			n := 20
-			if workload == "mixed" {
+			if workload == "mixed" || workload == "familyChurn" {
 				n = [...]int{4, 12, 20, 40}[i%4]
 			}
 			row := make(map[string]string, n)
@@ -132,6 +140,9 @@ func BenchmarkResourceMapAppend(b *testing.B) {
 				key := fmt.Sprintf("resource.key.%02d", j)
 				if workload == "churn" && j == n-1 {
 					key = fmt.Sprintf("variant.%d", i)
+				}
+				if workload == "familyChurn" && j >= 20 {
+					key = fmt.Sprintf("resource.family.%d.%02d", i%13, j)
 				}
 				row[key] = fmt.Sprintf("value-%d-%d", i, j)
 			}

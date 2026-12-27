@@ -2,10 +2,11 @@ package clickhousetracesexporter
 
 import (
 	"slices"
-	"strings"
 
 	"github.com/ClickHouse/clickhouse-go/v2/lib/column"
 )
+
+const maxCachedResourceKeys = 100
 
 // Keep a few key sets per index batch so interleaved resources with different
 // sizes can reuse their order. A collision only costs a sort, never a value.
@@ -20,20 +21,35 @@ func (c *resourceKeyCache) ordered(values map[string]string) any {
 	slot := n % len(c)
 	keys := c[slot]
 	if !sameResourceKeys(keys, values) {
-		// Box strings once for the driver's Key method. Never overwrite a
-		// previous row's keys or cache unusually wide resources.
-		keys = make([]any, 0, n)
-		for key := range values {
-			keys = append(keys, key)
-		}
-		slices.SortFunc(keys, func(a, b any) int {
-			return strings.Compare(a.(string), b.(string))
-		})
-		if n <= 100 {
+		keys = sortedResourceKeys(values, keys)
+		if n <= maxCachedResourceKeys {
 			c[slot] = keys
 		}
 	}
 	return orderedResources{keys: keys, values: values}
+}
+
+// Sort strings directly, then reuse the driver's boxed keys where possible.
+// A new slice keeps earlier rows and their iterators independent.
+func sortedResourceKeys(values map[string]string, previous []any) []any {
+	sorted := make([]string, 0, maxCachedResourceKeys)
+	if len(values) > cap(sorted) {
+		sorted = make([]string, 0, len(values))
+	}
+	for key := range values {
+		sorted = append(sorted, key)
+	}
+	slices.Sort(sorted)
+
+	keys := make([]any, len(sorted))
+	for i, key := range sorted {
+		if i < len(previous) && previous[i].(string) == key {
+			keys[i] = previous[i]
+		} else {
+			keys[i] = key
+		}
+	}
+	return keys
 }
 
 func sameResourceKeys(keys []any, values map[string]string) bool {
