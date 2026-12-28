@@ -28,6 +28,7 @@ import (
 	"go.opentelemetry.io/collector/otelcol/otelcoltest"
 
 	"github.com/SigNoz/signoz-otel-collector/exporter/clickhouselogsexporter/internal/metadata"
+	"github.com/SigNoz/signoz-otel-collector/pkg/changes"
 	"github.com/SigNoz/signoz-otel-collector/utils"
 )
 
@@ -81,6 +82,7 @@ func TestLoadConfig(t *testing.T) {
 		BodyJSONEnabled:           true,
 		PromotedPathsSyncInterval: utils.ToPointer(10 * time.Second),
 		MaxAllowedDataAgeDays:     utils.ToPointer(15),
+		Changes:                   changes.DefaultConfig(),
 	}
 	assert.Equal(t, expectedConfig, r1)
 

@@ -18,6 +18,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/SigNoz/signoz-otel-collector/pkg/changes"
 	"github.com/SigNoz/signoz-otel-collector/utils"
 	"go.opentelemetry.io/collector/config/configoptional"
 	"go.opentelemetry.io/collector/config/configretry"
@@ -51,6 +52,9 @@ type Config struct {
 	BodyJSONEnabled           bool             `mapstructure:"body_json_enabled"`
 	// Deprecated: ignored. Drop old logs with the filter processor instead.
 	MaxAllowedDataAgeDays *int `mapstructure:"max_allowed_data_age_days"`
+
+	// Changes configures the writer of the deployments detected from logs and of the pushed deployment events.
+	Changes changes.Config `mapstructure:"changes"`
 }
 
 var (
@@ -72,5 +76,10 @@ func (cfg *Config) Validate() (err error) {
 	if *cfg.LogLevelConcurrency < 1 {
 		err = multierr.Append(err, errors.New("concurrency must be greater than 0"))
 	}
+
+	if cfg.Changes.Enabled {
+		err = multierr.Append(err, cfg.Changes.Validate())
+	}
+
 	return err
 }

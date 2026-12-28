@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	driver "github.com/ClickHouse/clickhouse-go/v2/lib/driver"
+	"github.com/SigNoz/signoz-otel-collector/pkg/changes"
 	"github.com/SigNoz/signoz-otel-collector/usage"
 	"github.com/google/uuid"
 	"github.com/jellydator/ttlcache/v3"
@@ -82,5 +83,11 @@ func WithRFCache(rfCache *ttlcache.Cache[string, struct{}]) LogExporterOption {
 func WithConcurrency(concurrency int) LogExporterOption {
 	return func(e *clickhouseLogsExporter) {
 		e.limiter = make(chan struct{}, concurrency)
+	}
+}
+
+func WithChangesWriter(writer *changes.Writer) LogExporterOption {
+	return func(e *clickhouseLogsExporter) {
+		e.changes = writer
 	}
 }

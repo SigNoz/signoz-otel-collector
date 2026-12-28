@@ -14,6 +14,7 @@ import (
 	"github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 	cmock "github.com/SigNoz/clickhouse-go-mock"
+	"github.com/SigNoz/signoz-otel-collector/pkg/changes"
 	"github.com/SigNoz/signoz-otel-collector/usage"
 	"github.com/google/uuid"
 	"go.uber.org/zap/zaptest"
@@ -21,11 +22,14 @@ import (
 	"github.com/SigNoz/signoz-otel-collector/pkg/pdatagen/pmetricsgen"
 	"github.com/stretchr/testify/require"
 	"github.com/zeebo/assert"
+	"go.opentelemetry.io/collector/component/componenttest"
 	"go.opentelemetry.io/collector/exporter/exportertest"
 	"go.opentelemetry.io/collector/pdata/pcommon"
 	"go.opentelemetry.io/collector/pdata/pmetric"
+	"go.opentelemetry.io/collector/pipeline"
 	"go.opentelemetry.io/otel/metric/noop"
 	"go.uber.org/zap"
+	"go.uber.org/zap/zaptest/observer"
 
 	internalmetadata "github.com/SigNoz/signoz-otel-collector/exporter/signozclickhousemetrics/internal/metadata"
 	pkgfingerprint "github.com/SigNoz/signoz-otel-collector/internal/common/fingerprint"
@@ -1337,6 +1341,266 @@ func Test_prepareBatchEnvFromBothEnvironmentNames(t *testing.T) {
 			require.Len(t, batch.ts, 1)
 			assert.Equal(t, testCase.wantEnv, batch.samples[0].env)
 			assert.Equal(t, testCase.wantEnv, batch.ts[0].env)
+		})
+	}
+}
+
+// changesRecorder keeps the rows appended to the changes table, and fails their send with sendErr.
+type changesRecorder struct {
+	clickhouse.Conn
+	rows    [][]any
+	sendErr error
+}
+
+func (r *changesRecorder) PrepareBatch(_ context.Context, query string, _ ...driver.PrepareBatchOption) (driver.Batch, error) {
+	if !strings.Contains(query, "distributed_changes") {
+		return recordedBatch{recorder: &appendRecorder{}}, nil
+	}
+
+	return changesBatch{recorder: r}, nil
+}
+
+func (r *changesRecorder) Close() error { return nil }
+
+type changesBatch struct {
+	driver.Batch
+	recorder *changesRecorder
+}
+
+func (b changesBatch) Append(row ...any) error {
+	b.recorder.rows = append(b.recorder.rows, row)
+	return nil
+}
+
+func (b changesBatch) Send() error { return b.recorder.sendErr }
+
+func (b changesBatch) Close() error { return nil }
+
+func Test_PushMetricsChanges(t *testing.T) {
+	type metricFixture struct {
+		name          string
+		typ           pmetric.MetricType
+		dataPointAges []time.Duration
+	}
+
+	type resourceFixture struct {
+		attributes map[string]string
+		metrics    []metricFixture
+	}
+
+	type changesRow struct {
+		age      time.Duration
+		metadata map[string]string
+	}
+
+	testCases := []struct {
+		name             string
+		changesDisabled  bool
+		changesSendError error
+		resources        []resourceFixture
+		expectedRows     []changesRow
+	}{
+		{
+			name: "ServiceVersion_MetricWithEarliestDataPointIsEvidence",
+			resources: []resourceFixture{{
+				attributes: map[string]string{"service.name": "checkout", "service.version": "1.4.2"},
+				metrics: []metricFixture{
+					{name: "process.cpu.time", typ: pmetric.MetricTypeSum, dataPointAges: []time.Duration{time.Minute}},
+					{name: "http.server.active_requests", typ: pmetric.MetricTypeGauge, dataPointAges: []time.Duration{2 * time.Minute, 4 * time.Minute}},
+					{name: "jvm.memory.used", typ: pmetric.MetricTypeGauge, dataPointAges: []time.Duration{3 * time.Minute}},
+				},
+			}},
+			expectedRows: []changesRow{
+				{age: 4 * time.Minute, metadata: map[string]string{"service_attribute": "service.name", "version_attribute": "service.version", "metric_name": "http.server.active_requests"}},
+			},
+		},
+		{
+			name: "Histogram_CountMetricIsEvidence",
+			resources: []resourceFixture{{
+				attributes: map[string]string{"service.name": "cart", "service.version": "2.0.0"},
+				metrics:    []metricFixture{{name: "http.server.request.duration", typ: pmetric.MetricTypeHistogram, dataPointAges: []time.Duration{2 * time.Minute}}},
+			}},
+			expectedRows: []changesRow{
+				{age: 2 * time.Minute, metadata: map[string]string{"service_attribute": "service.name", "version_attribute": "service.version", "metric_name": "http.server.request.duration.count"}},
+			},
+		},
+		{
+			name: "Summary_CountMetricIsEvidence",
+			resources: []resourceFixture{{
+				attributes: map[string]string{"service.name": "ledger", "service.version": "v7"},
+				metrics:    []metricFixture{{name: "rpc.latency", typ: pmetric.MetricTypeSummary, dataPointAges: []time.Duration{5 * time.Minute}}},
+			}},
+			expectedRows: []changesRow{
+				{age: 5 * time.Minute, metadata: map[string]string{"service_attribute": "service.name", "version_attribute": "service.version", "metric_name": "rpc.latency.count"}},
+			},
+		},
+		{
+			name: "MetricWithoutDataPoints_NotEvidence",
+			resources: []resourceFixture{{
+				attributes: map[string]string{"service.name": "search", "service.version": "3.1.0"},
+				metrics: []metricFixture{
+					{name: "queue.empty", typ: pmetric.MetricTypeGauge},
+					{name: "queue.depth", typ: pmetric.MetricTypeGauge, dataPointAges: []time.Duration{time.Minute}},
+				},
+			}},
+			expectedRows: []changesRow{
+				{age: time.Minute, metadata: map[string]string{"service_attribute": "service.name", "version_attribute": "service.version", "metric_name": "queue.depth"}},
+			},
+		},
+		{
+			name: "TwoResources_EachHasItsOwnEvidence",
+			resources: []resourceFixture{
+				{
+					attributes: map[string]string{"service.name": "billing", "service.version": "0.9.1"},
+					metrics:    []metricFixture{{name: "invoices.created", typ: pmetric.MetricTypeSum, dataPointAges: []time.Duration{6 * time.Minute}}},
+				},
+				{
+					attributes: map[string]string{"service.name": "unversioned"},
+					metrics:    []metricFixture{{name: "cache.hits", typ: pmetric.MetricTypeSum, dataPointAges: []time.Duration{7 * time.Minute}}},
+				},
+				{
+					attributes: map[string]string{"service.name": "gateway", "service.version": "5.2.0"},
+					metrics:    []metricFixture{{name: "connections.open", typ: pmetric.MetricTypeGauge, dataPointAges: []time.Duration{2 * time.Minute}}},
+				},
+			},
+			expectedRows: []changesRow{
+				{age: 6 * time.Minute, metadata: map[string]string{"service_attribute": "service.name", "version_attribute": "service.version", "metric_name": "invoices.created"}},
+				{age: 2 * time.Minute, metadata: map[string]string{"service_attribute": "service.name", "version_attribute": "service.version", "metric_name": "connections.open"}},
+			},
+		},
+		{
+			name: "RedisVersion_ServerAddress_Row",
+			resources: []resourceFixture{{
+				attributes: map[string]string{"redis.version": "7.2.4", "server.address": "cache-1.internal"},
+				metrics:    []metricFixture{{name: "redis.clients.connected", typ: pmetric.MetricTypeGauge, dataPointAges: []time.Duration{time.Minute}}},
+			}},
+			expectedRows: []changesRow{
+				{age: time.Minute, metadata: map[string]string{"service_attribute": "server.address", "version_attribute": "redis.version", "metric_name": "redis.clients.connected"}},
+			},
+		},
+		{
+			name: "RedisVersion_NoName_NoRow",
+			resources: []resourceFixture{{
+				attributes: map[string]string{"redis.version": "6.2.14"},
+				metrics:    []metricFixture{{name: "redis.memory.used", typ: pmetric.MetricTypeGauge, dataPointAges: []time.Duration{time.Minute}}},
+			}},
+		},
+		{
+			name: "NoVersion_NoRow",
+			resources: []resourceFixture{{
+				attributes: map[string]string{"service.name": "inventory"},
+				metrics:    []metricFixture{{name: "stock.level", typ: pmetric.MetricTypeGauge, dataPointAges: []time.Duration{time.Minute}}},
+			}},
+		},
+		{
+			name:            "Disabled_ServiceVersion_NoRow",
+			changesDisabled: true,
+			resources: []resourceFixture{{
+				attributes: map[string]string{"service.name": "payments", "service.version": "8.0.3"},
+				metrics:    []metricFixture{{name: "payments.settled", typ: pmetric.MetricTypeSum, dataPointAges: []time.Duration{time.Minute}}},
+			}},
+		},
+		{
+			name:             "ChangesInsertFails_PushSucceeds",
+			changesSendError: errors.New("changes table is not reachable"),
+			resources: []resourceFixture{{
+				attributes: map[string]string{"service.name": "notifier", "service.version": "4.4.0"},
+				metrics:    []metricFixture{{name: "emails.sent", typ: pmetric.MetricTypeSum, dataPointAges: []time.Duration{3 * time.Minute}}},
+			}},
+			expectedRows: []changesRow{
+				{age: 3 * time.Minute, metadata: map[string]string{"service_attribute": "service.name", "version_attribute": "service.version", "metric_name": "emails.sent"}},
+			},
+		},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			recorder := &changesRecorder{sendErr: testCase.changesSendError}
+			opts := []ExporterOption{WithConn(recorder)}
+			core, warnings := observer.New(zap.WarnLevel)
+			if !testCase.changesDisabled {
+				writer, err := changes.NewWriter(changes.DefaultConfig(), changes.Settings{
+					Signal:     pipeline.SignalMetrics,
+					Conn:       recorder,
+					Logger:     zap.New(core),
+					Telemetry:  componenttest.NewNopTelemetrySettings(),
+					ExporterID: "signozclickhousemetrics",
+				})
+				require.NoError(t, err)
+				opts = append(opts, WithChangesWriter(writer))
+			}
+
+			exp := newTimeBucketedSetExporter(t, opts...)
+
+			now := time.Now()
+			metrics := pmetric.NewMetrics()
+			for _, resource := range testCase.resources {
+				resourceMetrics := metrics.ResourceMetrics().AppendEmpty()
+				for key, value := range resource.attributes {
+					resourceMetrics.Resource().Attributes().PutStr(key, value)
+				}
+
+				scopeMetrics := resourceMetrics.ScopeMetrics().AppendEmpty()
+				for _, fixture := range resource.metrics {
+					metric := scopeMetrics.Metrics().AppendEmpty()
+					metric.SetName(fixture.name)
+					switch fixture.typ {
+					case pmetric.MetricTypeGauge:
+						metric.SetEmptyGauge()
+					case pmetric.MetricTypeSum:
+						metric.SetEmptySum().SetAggregationTemporality(pmetric.AggregationTemporalityCumulative)
+					case pmetric.MetricTypeHistogram:
+						metric.SetEmptyHistogram().SetAggregationTemporality(pmetric.AggregationTemporalityCumulative)
+					case pmetric.MetricTypeSummary:
+						metric.SetEmptySummary()
+					}
+
+					for _, age := range fixture.dataPointAges {
+						timestamp := pcommon.NewTimestampFromTime(now.Add(-age))
+						switch fixture.typ {
+						case pmetric.MetricTypeGauge:
+							dataPoint := metric.Gauge().DataPoints().AppendEmpty()
+							dataPoint.SetTimestamp(timestamp)
+							dataPoint.SetDoubleValue(1)
+						case pmetric.MetricTypeSum:
+							dataPoint := metric.Sum().DataPoints().AppendEmpty()
+							dataPoint.SetTimestamp(timestamp)
+							dataPoint.SetDoubleValue(1)
+						case pmetric.MetricTypeHistogram:
+							dataPoint := metric.Histogram().DataPoints().AppendEmpty()
+							dataPoint.SetTimestamp(timestamp)
+							dataPoint.SetCount(1)
+							dataPoint.SetSum(1)
+						case pmetric.MetricTypeSummary:
+							dataPoint := metric.Summary().DataPoints().AppendEmpty()
+							dataPoint.SetTimestamp(timestamp)
+							dataPoint.SetCount(1)
+							dataPoint.SetSum(1)
+						}
+					}
+				}
+			}
+
+			require.NoError(t, exp.PushMetrics(context.Background(), metrics))
+			require.NoError(t, exp.Shutdown(context.Background()))
+
+			rows := make([]changesRow, 0, len(recorder.rows))
+			for _, row := range recorder.rows {
+				require.Len(t, row, 9)
+				metadata := row[8].([]any)
+				require.Len(t, metadata, 2)
+				require.Equal(t, row[6], metadata[0])
+				require.Equal(t, row[6], row[7])
+				require.Equal(t, "metrics", row[1])
+				require.Equal(t, changes.SourceDetected, row[3])
+				rows = append(rows, changesRow{
+					age:      now.Sub(time.UnixMilli(int64(row[6].(uint64)))).Truncate(time.Minute),
+					metadata: metadata[1].(map[string]string),
+				})
+			}
+
+			require.ElementsMatch(t, testCase.expectedRows, rows)
+			require.Equal(t, testCase.changesSendError != nil, len(warnings.FilterMessage("failed to insert changes").All()) == 1)
 		})
 	}
 }

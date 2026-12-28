@@ -19,6 +19,7 @@ import (
 	"time"
 
 	driver "github.com/ClickHouse/clickhouse-go/v2/lib/driver"
+	"github.com/SigNoz/signoz-otel-collector/pkg/changes"
 	"github.com/SigNoz/signoz-otel-collector/usage"
 	"github.com/google/uuid"
 	"github.com/jellydator/ttlcache/v3"
@@ -39,6 +40,12 @@ func WithClickHouseClient(client driver.Conn) WriterOption {
 func WithLogger(logger *zap.Logger) WriterOption {
 	return func(e *SpanWriter) {
 		e.logger = logger
+	}
+}
+
+func WithChangesWriter(writer *changes.Writer) TraceExporterOption {
+	return func(e *clickhouseTracesExporter) {
+		e.changes = writer
 	}
 }
 

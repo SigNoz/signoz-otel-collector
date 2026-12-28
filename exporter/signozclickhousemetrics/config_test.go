@@ -9,6 +9,7 @@ import (
 	"go.opentelemetry.io/collector/component"
 	"go.opentelemetry.io/collector/confmap"
 
+	"github.com/SigNoz/signoz-otel-collector/pkg/changes"
 	"github.com/SigNoz/signoz-otel-collector/pkg/metering"
 	"github.com/SigNoz/signoz-otel-collector/pkg/metricreductionrule"
 	"github.com/SigNoz/signoz-otel-collector/pkg/timebucketedset"
@@ -128,4 +129,42 @@ func TestConfig_Validate_MeterDimensions(t *testing.T) {
 		MeterDimensions:          []metering.Dimension{{Name: "host.name"}, {Name: "host.name"}},
 	}
 	assert.EqualError(t, cfg.Validate(), "meter_dimensions: duplicate dimension name host.name")
+}
+
+func TestConfig_Validate_Changes(t *testing.T) {
+	testCases := []struct {
+		name    string
+		changes changes.Config
+		err     string
+	}{
+		{name: "Disabled_ZeroValues_Valid"},
+		{name: "Enabled_Defaults_Valid", changes: changes.Config{Enabled: true, MaxPast: 24 * time.Hour, MaxFuture: 10 * time.Minute, MaxVersionsPerDay: 100}},
+		{name: "Enabled_ZeroMaxVersionsPerDay_Error", changes: changes.Config{Enabled: true, MaxPast: 12 * time.Hour, MaxFuture: 5 * time.Minute}, err: "changes::max_versions_per_day must be positive"},
+		{name: "Enabled_ZeroMaxPast_Error", changes: changes.Config{Enabled: true, MaxFuture: time.Minute, MaxVersionsPerDay: 50}, err: "changes::max_past must be positive"},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			cfg := &Config{
+				DSN:                      "tcp://localhost:9000?database=default",
+				MetadataWriteSampleRatio: 1.0,
+				Changes:                  testCase.changes,
+			}
+
+			err := cfg.Validate()
+			if testCase.err != "" {
+				assert.EqualError(t, err, testCase.err)
+				return
+			}
+
+			assert.NoError(t, err)
+		})
+	}
+}
+
+func TestCreateDefaultConfig_Changes(t *testing.T) {
+	cfg := createDefaultConfig().(*Config)
+
+	assert.Equal(t, changes.DefaultConfig(), cfg.Changes)
+	assert.False(t, cfg.Changes.Enabled)
 }

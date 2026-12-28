@@ -245,14 +245,20 @@ func (m MapColumnType) GetType() ColumnTypeEnum {
 // It is used to represent the tuple column type in the column type.
 // ElementTypes is the element types of the tuple column type.
 // Example: Tuple(Int64, String), where Int64 and String are the element types.
+// ElementNames is optional and names the elements in order.
+// Example: Tuple(id Int64, name String).
 type TupleColumnType struct {
 	ElementTypes []ColumnType
+	ElementNames []string
 }
 
 func (t TupleColumnType) String() string {
 	elements := make([]string, len(t.ElementTypes))
 	for i, et := range t.ElementTypes {
 		elements[i] = et.String()
+		if i < len(t.ElementNames) {
+			elements[i] = fmt.Sprintf("%s %s", t.ElementNames[i], et)
+		}
 	}
 	return fmt.Sprintf("Tuple(%s)", strings.Join(elements, ", "))
 }
