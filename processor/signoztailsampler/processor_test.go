@@ -555,3 +555,28 @@ func simpleTracesWithID(traceID pcommon.TraceID) ptrace.Traces {
 	traces.ResourceSpans().AppendEmpty().ScopeSpans().AppendEmpty().Spans().AppendEmpty().SetTraceID(traceID)
 	return traces
 }
+
+// Configured policy groups must actually be loaded, in priority order.
+// Regression test: newTracesProcessor copied cfg.PolicyCfgs into an empty
+// slice, so zero policies were ever loaded and every trace fell through to
+// the always-sample default.
+func TestNewTracesProcessorLoadsConfiguredPolicies(t *testing.T) {
+	cfg := Config{
+		DecisionWait:            defaultTestDecisionWait,
+		NumTraces:               100,
+		ExpectedNewTracesPerSec: 10,
+		PolicyCfgs: []PolicyGroupCfg{
+			{BasePolicy: BasePolicy{Name: "second", Type: PolicyGroup, Priority: 2}},
+			{BasePolicy: BasePolicy{Name: "first", Type: PolicyGroup, Priority: 1}},
+		},
+	}
+	sp, err := newTracesProcessor(zap.NewNop(), consumertest.NewNop(), cfg)
+	require.NoError(t, err)
+	tsp := sp.(*tailSamplingSpanProcessor)
+	defer func() { require.NoError(t, tsp.Shutdown(context.Background())) }()
+	require.Len(t, tsp.policies, 2)
+	require.Equal(t, "first", tsp.policies[0].name)
+	require.Equal(t, "second", tsp.policies[1].name)
+	// The caller's config order must not be mutated by the priority sort.
+	require.Equal(t, "second", cfg.PolicyCfgs[0].Name)
+}

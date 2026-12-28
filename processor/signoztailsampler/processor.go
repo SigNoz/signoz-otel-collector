@@ -85,7 +85,7 @@ func newTracesProcessor(logger *zap.Logger, nextConsumer consumer.Traces, cfg Co
 
 	ctx := context.Background()
 	var policies []*policy
-	policyGroups := []PolicyGroupCfg{}
+	policyGroups := make([]PolicyGroupCfg, len(cfg.PolicyCfgs))
 
 	copy(policyGroups, cfg.PolicyCfgs)
 	// sort the policies by priority
