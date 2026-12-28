@@ -224,7 +224,7 @@ require (
 	github.com/stretchr/testify v1.12.1
 	github.com/tidwall/gjson v1.20.3
 	github.com/tilinna/clock v1.1.0
-	github.com/vjeantet/grok v1.0.1
+	github.com/vjeantet/grok v1.0.2-0.20251109095656-e39bbec17671
 	github.com/xdg-go/scram v1.4.0
 	github.com/zeebo/assert v1.3.1
 	go.opencensus.io v0.24.0
@@ -930,7 +930,6 @@ require (
 replace (
 	github.com/goccy/go-json => github.com/goccy/go-json v0.10.5
 	github.com/segmentio/ksuid => github.com/signoz/ksuid v1.0.4
-	github.com/vjeantet/grok => github.com/signoz/grok v1.0.3
 
 	// using 0.23.0 as there is an issue with 0.24.0 stats that results in
 	// an error

@@ -68,6 +68,35 @@ func TestParserCache(t *testing.T) {
 	require.Equal(t, parser.cache.maxSize(), uint16(100))
 }
 
+func TestParserConcurrentFirstParse(t *testing.T) {
+	const goroutines = 16
+
+	// The first parse compiles the pattern, so every iteration needs a new parser.
+	for range 100 {
+		parser := newTestParser(t, "%{IP:client} %{WORD:method}", 0)
+		start := make(chan struct{})
+		results := make([]any, goroutines)
+		errs := make([]error, goroutines)
+
+		var wg sync.WaitGroup
+		for i := range goroutines {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				<-start
+				results[i], errs[i] = parser.parse("127.0.0.1 GET")
+			}()
+		}
+		close(start)
+		wg.Wait()
+
+		for i := range goroutines {
+			require.NoError(t, errs[i])
+			require.Equal(t, map[string]any{"client": "127.0.0.1", "method": "GET"}, results[i])
+		}
+	}
+}
+
 func TestParserGrok(t *testing.T) {
 	cases := []struct {
 		name      string
