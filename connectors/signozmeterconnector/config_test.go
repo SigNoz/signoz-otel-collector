@@ -126,6 +126,16 @@ func TestConfigErrors(t *testing.T) {
 			},
 			expect: "failed validating dimensions: duplicate dimension name host.name",
 		},
+		{
+			name:   "zero_metrics_flush_interval",
+			input:  &Config{MetricsFlushInterval: 0},
+			expect: "metrics_flush_interval must be positive",
+		},
+		{
+			name:   "negative_metrics_flush_interval",
+			input:  &Config{MetricsFlushInterval: -time.Minute},
+			expect: "metrics_flush_interval must be positive",
+		},
 	}
 
 	for _, tc := range testCases {

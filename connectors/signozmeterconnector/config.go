@@ -53,5 +53,9 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("failed validating dimensions: %w", err)
 	}
 
+	if c.MetricsFlushInterval <= 0 {
+		return fmt.Errorf("metrics_flush_interval must be positive, got %v", c.MetricsFlushInterval)
+	}
+
 	return nil
 }
