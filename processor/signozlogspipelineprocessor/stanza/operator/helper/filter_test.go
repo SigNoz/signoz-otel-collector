@@ -1,6 +1,7 @@
 package signozstanzahelper
 
 import (
+	"sync"
 	"testing"
 
 	"github.com/open-telemetry/opentelemetry-collector-contrib/pkg/stanza/entry"
@@ -68,6 +69,37 @@ func TestCompileFilter(t *testing.T) {
 			}))
 		})
 	}
+}
+
+func TestCompileFilter_DifferentBodyTypes_Concurrent(t *testing.T) {
+	program, hasBodyFieldRef, err := CompileFilter(`body.user.name = 'ada' OR body CONTAINS 'TIMEOUT'`)
+	require.NoError(t, err)
+
+	testCases := []struct {
+		body     any
+		expected bool
+	}{
+		{body: "request timeout", expected: true},
+		{body: `{"user": {"name": "ada"}}`, expected: true},
+		{body: map[string]any{"user": map[string]any{"name": "ada"}}, expected: true},
+		{body: map[string]any{"msg": "timeout"}, expected: false},
+		{body: nil, expected: false},
+	}
+
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			for _, testCase := range testCases {
+				err := RunWithExprEnv(&entry.Entry{Body: testCase.body}, hasBodyFieldRef, nil, func(env map[string]any) error {
+					actual, err := program.Bool(env)
+					assert.Equal(t, testCase.expected, actual, "%v", testCase.body)
+					return err
+				})
+				assert.NoError(t, err)
+			}
+		})
+	}
+	wg.Wait()
 }
 
 func TestCompileFilter_Invalid(t *testing.T) {
