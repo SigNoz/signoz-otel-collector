@@ -11,7 +11,7 @@ import (
 	signozstanzaentry "github.com/SigNoz/signoz-otel-collector/processor/signozlogspipelineprocessor/stanza/entry"
 )
 
-const unprefixedFieldFunc = "__unprefixedField"
+const fieldFunc = "__field"
 
 // CompileFilter compiles a SigNoz logs pipeline filter, such as
 // resource.service.name = 'nginx' AND body CONTAINS 'timeout', and reports
@@ -20,7 +20,7 @@ const unprefixedFieldFunc = "__unprefixedField"
 // whichever has it first. The program runs in the env [RunWithExprEnv] builds.
 func CompileFilter(filter string) (program *baseplate.Program, hasBodyFieldRef bool, err error) {
 	patcher := &filterPatcher{}
-	env := baseplate.TypedDynamic().FlatKeys("resource", "attribute").CaseInsensitiveContains().CompareAcrossTypes().Patch(patcher)
+	env := baseplate.TypedDynamic().CaseInsensitiveContains().CompareAcrossTypes().Patch(patcher)
 
 	program, err = baseplate.Compile(filter, env)
 	if err != nil {
@@ -30,8 +30,8 @@ func CompileFilter(filter string) (program *baseplate.Program, hasBodyFieldRef b
 	return program, patcher.hasBodyFieldRef.Load(), nil
 }
 
-// filterPatcher makes body.x read body_map.x, the parsed body, and a field
-// without a prefix call unprefixedFieldFunc with its whole key. A TypedDynamic
+// filterPatcher makes body.x read body_map.x, the parsed body, and any other
+// field call fieldFunc with its whole key, dots included. A TypedDynamic
 // program also applies it while running, from any goroutine.
 type filterPatcher struct {
 	hasBodyFieldRef atomic.Bool
@@ -43,10 +43,10 @@ func (p *filterPatcher) Visit(node *ast.Node) {
 	switch n := (*node).(type) {
 	case *ast.IdentifierNode:
 		if !isFilterRoot(n.Value) {
-			patchUnprefixedField(node, n.Value)
+			patchField(node, n.Value)
 		}
 	case *ast.CallNode:
-		if name, ok := unprefixedField(n.Callee); ok {
+		if name, ok := fieldKey(n.Callee); ok {
 			n.Callee = &ast.IdentifierNode{Value: name}
 		}
 	case *ast.MemberNode:
@@ -56,63 +56,71 @@ func (p *filterPatcher) Visit(node *ast.Node) {
 			return
 		}
 
-		key, isField := unprefixedField(n.Node)
+		key, isField := fieldKey(n.Node)
 		property, isName := n.Property.(*ast.StringNode)
 		if isField && isName {
-			patchUnprefixedField(node, key+"."+property.Value)
+			patchField(node, key+"."+property.Value)
 		}
 	case *ast.BinaryNode:
 		if n.Operator != "-" && n.Operator != "/" {
 			return
 		}
 
-		left, isLeftField := unprefixedField(n.Left)
-		right, isRightField := unprefixedField(n.Right)
+		left, isLeftField := fieldKey(n.Left)
+		right, isRightField := fieldKey(n.Right)
 		if isLeftField && isRightField {
-			patchUnprefixedField(node, left+n.Operator+right)
+			patchField(node, left+n.Operator+right)
 		}
 	}
 }
 
 func isFilterRoot(name string) bool {
 	switch name {
-	case "resource", "attribute", "body", "severity_text", "severity_number", "$", "$env":
+	case "body", "severity_text", "severity_number", "$", "$env":
 		return true
 	}
 
 	return false
 }
 
-func patchUnprefixedField(node *ast.Node, key string) {
+func patchField(node *ast.Node, key string) {
 	ast.Patch(node, &ast.CallNode{
-		Callee:    &ast.IdentifierNode{Value: unprefixedFieldFunc},
+		Callee:    &ast.IdentifierNode{Value: fieldFunc},
 		Arguments: []ast.Node{&ast.StringNode{Value: key}},
 	})
 }
 
-// unprefixedField returns the key of a call patchUnprefixedField made.
-func unprefixedField(node ast.Node) (string, bool) {
+// fieldKey returns the key of a call patchField made.
+func fieldKey(node ast.Node) (string, bool) {
 	call, ok := node.(*ast.CallNode)
 	if !ok {
 		return "", false
 	}
 
 	callee, ok := call.Callee.(*ast.IdentifierNode)
-	if !ok || callee.Value != unprefixedFieldFunc {
+	if !ok || callee.Value != fieldFunc {
 		return "", false
 	}
 
 	return call.Arguments[0].(*ast.StringNode).Value, true
 }
 
-// unprefixedFields is the entry unprefixedFieldFunc reads.
-type unprefixedFields struct {
+// recordFields is the entry fieldFunc reads.
+type recordFields struct {
 	entry *entry.Entry
 }
 
 // get has the signature expr calls without reflection.
-func (f *unprefixedFields) get(params ...any) any {
+func (f *recordFields) get(params ...any) any {
 	key := params[0].(string)
+
+	if name, ok := strings.CutPrefix(key, "resource."); ok {
+		return f.entry.Resource[name]
+	}
+
+	if name, ok := strings.CutPrefix(key, "attribute."); ok {
+		return f.entry.Attributes[name]
+	}
 
 	if value, ok := f.entry.Resource[key]; ok {
 		return value
