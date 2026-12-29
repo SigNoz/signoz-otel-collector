@@ -516,27 +516,6 @@ func (w *SpanWriter) writeTagBatchV3(ctx context.Context, batchSpans []*SpanV3) 
 // WriteBatchOfSpans writes the encoded batch of spans
 func (w *SpanWriter) WriteBatchOfSpansV3(ctx context.Context, batch []*SpanV3, metrics map[string]usage.Metric) error {
 	var wg sync.WaitGroup
-	var chErr = make(chan error, 2)
-
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		err := w.writeIndexBatchV3(ctx, batch)
-		if err != nil {
-			w.logger.Error("Could not write a batch of spans to index table: ", zap.Error(err))
-			chErr <- err
-		}
-	}()
-
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		err := w.writeErrorBatchV3(ctx, batch)
-		if err != nil {
-			w.logger.Error("Could not write a batch of spans to error table: ", zap.Error(err))
-			chErr <- err
-		}
-	}()
 
 	wg.Add(1)
 	go func() {
@@ -545,23 +524,28 @@ func (w *SpanWriter) WriteBatchOfSpansV3(ctx context.Context, batch []*SpanV3, m
 		if err != nil {
 			w.logger.Error("Could not write a batch of spans to tag/tagKey tables: ", zap.Error(err))
 			// Not returning the error as we don't to block the exporter
-			// chErr <- err
 		}
 	}()
 
+	err := w.writeErrorBatchV3(ctx, batch)
+
 	wg.Wait()
+
+	if err != nil {
+		w.logger.Error("Could not write a batch of spans to error table: ", zap.Error(err))
+		return fmt.Errorf("TracesWriteBatchOfSpansV3:%w", err)
+	}
+
+	// the index table goes last: a retry repeats the whole batch, and it keeps every copy
+	if err := w.writeIndexBatchV3(ctx, batch); err != nil {
+		w.logger.Error("Could not write a batch of spans to index table: ", zap.Error(err))
+		return fmt.Errorf("TracesWriteBatchOfSpansV3:%w", err)
+	}
 
 	for k, v := range metrics {
 		err := stats.RecordWithTags(ctx, []tag.Mutator{tag.Upsert(usage.TagTenantKey, k), tag.Upsert(usage.TagExporterIdKey, w.exporterId.String())}, ExporterSigNozSentSpans.M(int64(v.Count)), ExporterSigNozSentSpansBytes.M(int64(v.Size)))
 		if err != nil {
 			w.logger.Error("WriteBatchOfSpansV3 usage metric error", zap.Error(err))
-		}
-	}
-
-	close(chErr)
-	for i := 0; i < 2; i++ {
-		if r := <-chErr; r != nil {
-			return fmt.Errorf("TracesWriteBatchOfSpansV3:%w", r)
 		}
 	}
 

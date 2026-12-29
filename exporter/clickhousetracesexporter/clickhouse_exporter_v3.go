@@ -435,15 +435,15 @@ func (s *clickhouseTracesExporter) pushTraceDataV3(ctx context.Context, td ptrac
 
 		usage.AddMetric(metrics, "default", int64(count), int64(size))
 
-		err := s.Writer.WriteBatchOfSpansV3(ctx, batchOfSpans, metrics)
-		if err != nil {
-			return fmt.Errorf("error in writing spans to clickhouse: %w", err)
-		}
-
-		// write the resources
-		err = s.Writer.WriteResourcesV3(ctx, resourcesSeen)
+		// spans go last: a retry repeats the whole batch, and the index table keeps every copy
+		err := s.Writer.WriteResourcesV3(ctx, resourcesSeen)
 		if err != nil {
 			return fmt.Errorf("error in writing resources to clickhouse: %w", err)
+		}
+
+		err = s.Writer.WriteBatchOfSpansV3(ctx, batchOfSpans, metrics)
+		if err != nil {
+			return fmt.Errorf("error in writing spans to clickhouse: %w", err)
 		}
 
 		return nil

@@ -762,13 +762,24 @@ producerIteration:
 	chErr := make(chan error, chLen)
 	chDuration := make(chan statementSendDuration, chLen)
 
-	wg.Add(chLen)
-	go send(insertLogsStmtV2, distributedLogsTableV2, chDuration, chErr, &wg)
+	// logs go last: a retry repeats the whole batch, and the logs table keeps every copy
+	wg.Add(chLen - 1)
 	go send(insertResourcesStmtV2, distributedLogsResourceV2, chDuration, chErr, &wg)
 	go send(attributeKeysStmt, distributedLogsAttributeKeys, chDuration, chErr, &wg)
 	go send(resourceKeysStmt, distributedLogsResourceKeys, chDuration, chErr, &wg)
 	go send(tagStatementV2, distributedTagAttributesV2, chDuration, chErr, &wg)
 	wg.Wait()
+
+	// check the errors
+	for i := 0; i < chLen-1; i++ {
+		if r := <-chErr; r != nil {
+			return fmt.Errorf("StatementSend:%w", r)
+		}
+	}
+
+	wg.Add(1)
+	send(insertLogsStmtV2, distributedLogsTableV2, chDuration, chErr, &wg)
+
 	close(chErr)
 
 	// store the duration for send the data
@@ -784,11 +795,8 @@ producerIteration:
 		)
 	}
 
-	// check the errors
-	for i := 0; i < chLen; i++ {
-		if r := <-chErr; r != nil {
-			return fmt.Errorf("StatementSend:%w", r)
-		}
+	if err := <-chErr; err != nil {
+		return fmt.Errorf("StatementSend:%w", err)
 	}
 
 	duration := time.Since(start)
