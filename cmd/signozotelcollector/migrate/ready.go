@@ -16,11 +16,12 @@ import (
 )
 
 type ready struct {
-	conn     clickhouse.Conn
-	connOpts *clickhouse.Options
-	cluster  string
-	timeout  time.Duration
-	logger   *zap.Logger
+	conn           clickhouse.Conn
+	connOpts       *clickhouse.Options
+	cluster        string
+	skipHostChecks bool
+	timeout        time.Duration
+	logger         *zap.Logger
 }
 
 func registerReady(parentCmd *cobra.Command, logger *zap.Logger) {
@@ -31,6 +32,7 @@ func registerReady(parentCmd *cobra.Command, logger *zap.Logger) {
 			ready, err := newReady(
 				config.Clickhouse.DSN,
 				config.Clickhouse.Cluster,
+				config.Clickhouse.SkipHostChecks,
 				config.MigrateReady.Timeout,
 				logger,
 			)
@@ -51,7 +53,7 @@ func registerReady(parentCmd *cobra.Command, logger *zap.Logger) {
 	parentCmd.AddCommand(readyCmd)
 }
 
-func newReady(dsn string, cluster string, timeout time.Duration, logger *zap.Logger) (*ready, error) {
+func newReady(dsn string, cluster string, skipHostChecks bool, timeout time.Duration, logger *zap.Logger) (*ready, error) {
 	opts, err := clickhouse.ParseDSN(dsn)
 	if err != nil {
 		return nil, err
@@ -63,11 +65,12 @@ func newReady(dsn string, cluster string, timeout time.Duration, logger *zap.Log
 	}
 
 	return &ready{
-		conn:     conn,
-		connOpts: opts,
-		cluster:  cluster,
-		timeout:  timeout,
-		logger:   logger,
+		conn:           conn,
+		connOpts:       opts,
+		cluster:        cluster,
+		skipHostChecks: skipHostChecks,
+		timeout:        timeout,
+		logger:         logger,
 	}, nil
 }
 
@@ -111,6 +114,15 @@ func (r *ready) Ready(ctx context.Context) error {
 }
 
 func (r *ready) CheckClickhouse(ctx context.Context) error {
+	if r.skipHostChecks {
+		if err := r.conn.Ping(ctx); err != nil {
+			return NewRetryableError(fmt.Errorf("clickhouse not reachable: %w", err))
+		}
+
+		r.logger.Info("clickhouse is ready, skipped per-host checks")
+		return nil
+	}
+
 	query := "SELECT DISTINCT host_name, host_address, port FROM system.clusters WHERE host_address NOT IN ['localhost', '127.0.0.1', '::1'] AND cluster = ?"
 	rows, err := r.conn.Query(ctx, query, r.cluster)
 	if err != nil {
