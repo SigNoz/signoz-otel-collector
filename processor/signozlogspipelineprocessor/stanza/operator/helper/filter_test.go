@@ -30,6 +30,10 @@ func TestCompileFilter(t *testing.T) {
 		{filter: `attribute.code IN [200, 204]`, expected: true},
 		{filter: `attribute.code >= 200 AND attribute.code < 300`, expected: true},
 		{filter: `attribute.ratio > -1.5`, expected: true},
+		{filter: `attribute.code IN ['200', 'a']`, expected: true},
+		{filter: `severity_number IN ['a']`, expected: false},
+		{filter: `body.user.id = '42'`, expected: true},
+		{filter: `body.user.id CONTAINS '4'`, expected: true},
 		{filter: `attribute.http.method contains 'ge'`, expected: true},
 		{filter: `attribute.http.method REGEXP '^GET$'`, expected: true},
 		{filter: `body CONTAINS 'timeout'`, expected: true},
@@ -121,6 +125,18 @@ func TestCompileFilter_UnprefixedField(t *testing.T) {
 			}))
 		})
 	}
+}
+
+func TestCompileFilter_StructuredBody_ComparedWithText(t *testing.T) {
+	program, hasBodyFieldRef, err := CompileFilter(`body = 'x' OR severity_text = 'ERROR'`)
+	require.NoError(t, err)
+
+	record := &entry.Entry{Body: map[string]any{"msg": "x"}, SeverityText: "ERROR"}
+	require.NoError(t, RunWithExprEnv(record, hasBodyFieldRef, nil, func(env map[string]any) error {
+		actual, err := program.Bool(env)
+		assert.True(t, actual)
+		return err
+	}))
 }
 
 func TestCompileFilter_DifferentBodyTypes_Concurrent(t *testing.T) {

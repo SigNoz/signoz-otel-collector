@@ -20,7 +20,7 @@ const unprefixedFieldFunc = "__unprefixedField"
 // whichever has it first. The program runs in the env [RunWithExprEnv] builds.
 func CompileFilter(filter string) (program *baseplate.Program, hasBodyFieldRef bool, err error) {
 	patcher := &filterPatcher{}
-	env := baseplate.TypedDynamic().FlatKeys("resource", "attribute").CaseInsensitiveContains().ParseNumbers().UncomparableAsFalse().Patch(patcher)
+	env := baseplate.TypedDynamic().FlatKeys("resource", "attribute").CaseInsensitiveContains().CompareAcrossTypes().Patch(patcher)
 
 	program, err = baseplate.Compile(filter, env)
 	if err != nil {
