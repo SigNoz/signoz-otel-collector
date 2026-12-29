@@ -1096,3 +1096,15 @@ func TestGetJSONColumnBodyEmptyMap(t *testing.T) {
 
 	assert.Equal(t, string(b), getJSONColumnBody(body.Map().AsRaw()))
 }
+
+func TestConnPoolSizeFitsAllConsumerBatches(t *testing.T) {
+	for _, n := range []int{1, 2, 10, 32} {
+		idle, open := connPoolSize(n)
+		if open < n*batchesPerPush {
+			t.Fatalf("numConsumers=%d: open=%d, want at least %d", n, open, n*batchesPerPush)
+		}
+		if idle > open {
+			t.Fatalf("numConsumers=%d: idle=%d exceeds open=%d", n, idle, open)
+		}
+	}
+}
