@@ -8,7 +8,7 @@ require (
 	github.com/DATA-DOG/go-sqlmock v1.5.2
 	github.com/IBM/sarama v1.46.3
 	github.com/Shopify/sarama v1.38.1
-	github.com/SigNoz/baseplate.go v0.0.3-0.20261229172243-449a1a0b1ab6
+	github.com/SigNoz/baseplate.go v0.0.3-0.20261229180255-288b5511165b
 	github.com/SigNoz/clickhouse-go-mock v0.17.0
 	github.com/VictoriaMetrics/fastcache v1.13.3
 	github.com/apache/thrift v0.25.0

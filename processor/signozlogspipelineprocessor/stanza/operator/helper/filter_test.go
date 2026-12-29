@@ -46,9 +46,7 @@ func TestCompileFilter(t *testing.T) {
 		{filter: `body.absent.id = 1`, expected: false},
 		{filter: `body.absent.id != 1`, expected: true},
 		{filter: `body.absent.id NOT CONTAINS 'x'`, expected: true},
-		{filter: `body.absent.id NOT EXISTS`, expected: true},
 		{filter: `body.user.id.deeper = 1`, expected: false},
-		{filter: `body.user EXISTS`, expected: true},
 		{filter: `severity_text = 'ERROR' AND severity_number >= 17`, expected: true},
 		{filter: `attribute.absent = 'x'`, expected: false},
 		{filter: `attribute.absent != 'x'`, expected: true},
@@ -56,9 +54,7 @@ func TestCompileFilter(t *testing.T) {
 		{filter: `attribute.absent NOT CONTAINS 'x'`, expected: true},
 		{filter: `attribute.absent NOT REGEXP 'x'`, expected: true},
 		{filter: `attribute.absent NOT IN ['x']`, expected: true},
-		{filter: `attribute.absent EXISTS`, expected: false},
-		{filter: `attribute.absent NOT EXISTS`, expected: true},
-		{filter: `NOT (attribute.code = 200 OR attribute.absent EXISTS)`, expected: false},
+		{filter: `NOT (attribute.code = 200 OR attribute.absent = 1)`, expected: false},
 	}
 
 	for _, testCase := range testCases {
@@ -93,15 +89,13 @@ func TestCompileFilter_UnprefixedField(t *testing.T) {
 		{filter: `http.method contains 'ge'`, expected: true},
 		{filter: `only.in.body = 42`, body: structuredBody, expected: true},
 		{filter: `only.in.body = 42`, body: `{"only": {"in": {"body": 42}}}`, expected: true},
-		{filter: `only.in.body.deeper EXISTS`, body: structuredBody, expected: false},
+		{filter: `only.in.body.deeper = 42`, body: structuredBody, expected: false},
 		{filter: `tags[0] = 'x'`, body: structuredBody, expected: true},
 		{filter: `only.in.body = 42`, body: "plain text", expected: false},
 		{filter: `app.kubernetes.io/name = 'web'`, expected: true},
-		{filter: `k8s.pod.label.app-kubernetes-io/part-of EXISTS`, expected: true},
+		{filter: `k8s.pod.label.app-kubernetes-io/part-of = 'shop'`, expected: true},
 		{filter: `NOT (app.kubernetes.io/name NOT IN ['web'])`, expected: true},
 		{filter: `severity_text = 'ERROR'`, expected: true},
-		{filter: `absent.key EXISTS`, expected: false},
-		{filter: `absent.key NOT EXISTS`, expected: true},
 		{filter: `absent.key < 1 OR service.name = 'nginx'`, expected: true},
 		{filter: `isJSON(body)`, body: `{}`, expected: true},
 	}
@@ -178,6 +172,8 @@ func TestCompileFilter_Invalid(t *testing.T) {
 	}{
 		{name: "Syntax", filter: `attribute.a =`},
 		{name: "NotBool", filter: `'a'`},
+		{name: "Exists", filter: `attribute.a EXISTS`},
+		{name: "NotExists", filter: `attribute.a NOT EXISTS`},
 	}
 
 	for _, testCase := range testCases {
