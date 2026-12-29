@@ -21,4 +21,5 @@ The following non-exhaustive list of capabilities/improvements on top of what lo
 - A router route can take a `filter` instead of `expr`: `resource.service.name = 'nginx' AND body CONTAINS 'timeout'`.
   It is a [baseplate](https://github.com/SigNoz/baseplate.go) expression in which `CONTAINS` ignores case and a number
   matches a string holding it. A comparison on a missing field or a mismatched value is false, and the rest of the
-  filter still runs. Collectors without `filter` reject such a config.
+  filter still runs. A field without a prefix, such as `service.name`, is read from the resource, then the attributes,
+  then a JSON body. Collectors without `filter` reject such a config.

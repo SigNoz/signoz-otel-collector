@@ -20,8 +20,11 @@ import (
 
 var envPool = sync.Pool{
 	New: func() any {
+		fields := &unprefixedFields{}
 		return map[string]any{
-			"os_env_func": os.Getenv,
+			"__unprefixedFields": fields,
+			unprefixedFieldFunc:  fields.get,
+			"os_env_func":        os.Getenv,
 			"isJSON": func(v any) bool {
 				return utils.IsJSON(v)
 			},
@@ -44,6 +47,7 @@ func RunWithExprEnv(e *entry.Entry, forExprWithBodyFieldRef bool, compiledPatter
 
 func getExprEnv(e *entry.Entry, forExprWithBodyFieldRef bool, compiledPatterns map[string]func(s string) bool) map[string]any {
 	env := envPool.Get().(map[string]any)
+	env["__unprefixedFields"].(*unprefixedFields).entry = e
 	env["$"] = e.Body
 	env["body"] = e.Body
 	env["attributes"] = e.Attributes

@@ -71,8 +71,60 @@ func TestCompileFilter(t *testing.T) {
 	}
 }
 
+func TestCompileFilter_UnprefixedField(t *testing.T) {
+	structuredBody := map[string]any{"env": "body", "only": map[string]any{"in": map[string]any{"body": 42}}, "tags": []any{"x"}}
+
+	testCases := []struct {
+		filter   string
+		body     any
+		expected bool
+	}{
+		{filter: `service.name = 'nginx'`, expected: true},
+		{filter: `service = 'legacy'`, expected: true},
+		{filter: `env = 'resource'`, body: structuredBody, expected: true},
+		{filter: `attribute.env = 'attribute'`, body: structuredBody, expected: true},
+		{filter: `body.env = 'body'`, body: structuredBody, expected: true},
+		{filter: `region = 'attribute'`, body: `{"region": "body"}`, expected: true},
+		{filter: `http.status_code >= 200 AND http.status_code IN [200, 204]`, expected: true},
+		{filter: `http.method contains 'ge'`, expected: true},
+		{filter: `only.in.body = 42`, body: structuredBody, expected: true},
+		{filter: `only.in.body = 42`, body: `{"only": {"in": {"body": 42}}}`, expected: true},
+		{filter: `only.in.body.deeper EXISTS`, body: structuredBody, expected: false},
+		{filter: `tags[0] = 'x'`, body: structuredBody, expected: true},
+		{filter: `only.in.body = 42`, body: "plain text", expected: false},
+		{filter: `app.kubernetes.io/name = 'web'`, expected: true},
+		{filter: `k8s.pod.label.app-kubernetes-io/part-of EXISTS`, expected: true},
+		{filter: `NOT (app.kubernetes.io/name NOT IN ['web'])`, expected: true},
+		{filter: `severity_text = 'ERROR'`, expected: true},
+		{filter: `absent.key EXISTS`, expected: false},
+		{filter: `absent.key NOT EXISTS`, expected: true},
+		{filter: `absent.key < 1 OR service.name = 'nginx'`, expected: true},
+		{filter: `isJSON(body)`, body: `{}`, expected: true},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.filter, func(t *testing.T) {
+			record := &entry.Entry{
+				Body:         testCase.body,
+				Resource:     map[string]any{"service.name": "nginx", "service": "legacy", "env": "resource", "app.kubernetes.io/name": "web"},
+				Attributes:   map[string]any{"env": "attribute", "region": "attribute", "http.method": "GET", "http.status_code": "200", "severity_text": "attribute", "k8s.pod.label.app-kubernetes-io/part-of": "shop"},
+				SeverityText: "ERROR",
+			}
+
+			program, hasBodyFieldRef, err := CompileFilter(testCase.filter)
+			require.NoError(t, err)
+
+			require.NoError(t, RunWithExprEnv(record, hasBodyFieldRef, nil, func(env map[string]any) error {
+				actual, err := program.Bool(env)
+				assert.Equal(t, testCase.expected, actual)
+				return err
+			}))
+		})
+	}
+}
+
 func TestCompileFilter_DifferentBodyTypes_Concurrent(t *testing.T) {
-	program, hasBodyFieldRef, err := CompileFilter(`body.user.name = 'ada' OR body CONTAINS 'TIMEOUT'`)
+	program, hasBodyFieldRef, err := CompileFilter(`body.user.name = 'ada' OR user.name = 'bob' OR body CONTAINS 'TIMEOUT'`)
 	require.NoError(t, err)
 
 	testCases := []struct {
@@ -82,6 +134,7 @@ func TestCompileFilter_DifferentBodyTypes_Concurrent(t *testing.T) {
 		{body: "request timeout", expected: true},
 		{body: `{"user": {"name": "ada"}}`, expected: true},
 		{body: map[string]any{"user": map[string]any{"name": "ada"}}, expected: true},
+		{body: map[string]any{"user": map[string]any{"name": "bob"}}, expected: true},
 		{body: map[string]any{"msg": "timeout"}, expected: false},
 		{body: nil, expected: false},
 	}
