@@ -150,3 +150,32 @@ func TestGetTimeBucketInterval(t *testing.T) {
 	cfg.TimeBucketInterval = 2 * time.Minute
 	assert.Equal(t, 2*time.Minute, cfg.GetTimeBucketInterval())
 }
+
+func TestConfigValidate(t *testing.T) {
+	valid := func() *Config {
+		return &Config{
+			MetricsFlushInterval:           time.Minute,
+			MaxServicesToTrack:             256,
+			MaxOperationsToTrackPerService: 2048,
+		}
+	}
+	assert.NoError(t, valid().Validate())
+
+	for name, mutate := range map[string]func(*Config){
+		"zero metrics flush interval":     func(c *Config) { c.MetricsFlushInterval = 0 },
+		"negative metrics flush interval": func(c *Config) { c.MetricsFlushInterval = -time.Second },
+		"negative time bucket interval":   func(c *Config) { c.TimeBucketInterval = -time.Second },
+		"zero max services":               func(c *Config) { c.MaxServicesToTrack = 0 },
+		"negative max services":           func(c *Config) { c.MaxServicesToTrack = -1 },
+		"zero max operations":             func(c *Config) { c.MaxOperationsToTrackPerService = 0 },
+		"negative max operations":         func(c *Config) { c.MaxOperationsToTrackPerService = -1 },
+		"non-positive latency bucket":     func(c *Config) { c.LatencyHistogramBuckets = []time.Duration{0} },
+		"decreasing latency buckets":      func(c *Config) { c.LatencyHistogramBuckets = []time.Duration{time.Second, time.Millisecond} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg := valid()
+			mutate(cfg)
+			assert.Error(t, cfg.Validate())
+		})
+	}
+}
