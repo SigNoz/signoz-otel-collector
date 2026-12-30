@@ -15,6 +15,8 @@
 package signozspanmetricsprocessor
 
 import (
+	"errors"
+	"fmt"
 	"time"
 
 	"go.opentelemetry.io/collector/featuregate"
@@ -123,4 +125,31 @@ func (c Config) GetSkipSpansOlderThan() time.Duration {
 		return defaultSkipSpansOlderThan
 	}
 	return c.SkipSpansOlderThan
+}
+
+// Validate checks the processor configuration for values that would
+// otherwise panic or silently misbehave at runtime.
+func (c *Config) Validate() error {
+	var errs []error
+	if c.MetricsFlushInterval <= 0 {
+		errs = append(errs, fmt.Errorf("metrics_flush_interval must be positive, got %s", c.MetricsFlushInterval))
+	}
+	if c.TimeBucketInterval < 0 {
+		errs = append(errs, fmt.Errorf("time_bucket_interval must not be negative, got %s", c.TimeBucketInterval))
+	}
+	if c.MaxServicesToTrack <= 0 {
+		errs = append(errs, fmt.Errorf("max_services_to_track must be positive, got %d", c.MaxServicesToTrack))
+	}
+	if c.MaxOperationsToTrackPerService <= 0 {
+		errs = append(errs, fmt.Errorf("max_operations_to_track_per_service must be positive, got %d", c.MaxOperationsToTrackPerService))
+	}
+	for i, bucket := range c.LatencyHistogramBuckets {
+		if bucket <= 0 {
+			errs = append(errs, fmt.Errorf("latency_histogram_buckets[%d] must be positive, got %s", i, bucket))
+		}
+		if i > 0 && bucket <= c.LatencyHistogramBuckets[i-1] {
+			errs = append(errs, fmt.Errorf("latency_histogram_buckets must be strictly increasing, got %s after %s", bucket, c.LatencyHistogramBuckets[i-1]))
+		}
+	}
+	return errors.Join(errs...)
 }
