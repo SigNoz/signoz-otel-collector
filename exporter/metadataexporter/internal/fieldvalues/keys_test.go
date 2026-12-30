@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"math"
-	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -42,10 +41,12 @@ type fakeWriter struct {
 	overLimit     []overField
 	failOverLimit int
 	// inDatabase is the result of the read of the fields over their limit,
-	// and since is the first day of the last read.
-	inDatabase []fieldKey
-	failRead   bool
-	since      uint64
+	// with inDatabaseDay as the last day of the rows of each field. since
+	// is the first day of the last read.
+	inDatabase    []fieldKey
+	inDatabaseDay uint64
+	failRead      bool
+	since         uint64
 }
 
 func (w *fakeWriter) writeOverLimit(_ context.Context, fields []overField) error {
@@ -57,12 +58,16 @@ func (w *fakeWriter) writeOverLimit(_ context.Context, fields []overField) error
 	return nil
 }
 
-func (w *fakeWriter) readOverLimit(_ context.Context, since uint64) ([]fieldKey, error) {
+func (w *fakeWriter) readOverLimit(_ context.Context, since uint64) ([]overField, error) {
 	w.since = since
 	if w.failRead {
 		return nil, errors.New("read failed")
 	}
-	return slices.Clone(w.inDatabase), nil
+	fields := make([]overField, 0, len(w.inDatabase))
+	for _, k := range w.inDatabase {
+		fields = append(fields, overField{key: k, day: w.inDatabaseDay})
+	}
+	return fields, nil
 }
 
 func (w *fakeWriter) writeKeys(ctx context.Context, keys []fieldKey, _ time.Time) error {

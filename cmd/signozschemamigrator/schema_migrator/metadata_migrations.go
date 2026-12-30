@@ -295,6 +295,56 @@ GROUP BY signal, source, field_name, metric_name, field_context, field_data_type
 			},
 		},
 	},
+	{
+		MigrationID: 1006,
+		UpItems: []Operation{
+			// A read of a range in the past has first_seen < end. The index
+			// leaves out the parts with no row from before that end.
+			AlterTableAddIndex{
+				Database: "signoz_metadata",
+				Table:    "field_values_sets",
+				Index:    Index{Name: "idx_first_seen", Expression: "first_seen", Type: "minmax", Granularity: 1},
+			},
+		},
+		DownItems: []Operation{
+			AlterTableDropIndex{
+				Database: "signoz_metadata",
+				Table:    "field_values_sets",
+				Index:    Index{Name: "idx_first_seen"},
+			},
+		},
+	},
+	{
+		// The columns that the tables were made with no codec for. A new
+		// part and a merged part get the codec.
+		MigrationID: 1007,
+		UpItems: []Operation{
+			AlterTableModifyColumn{Database: "signoz_metadata", Table: "field_values_sets", Column: Column{Name: "signal", Codec: "ZSTD(1)"}},
+			AlterTableModifyColumn{Database: "signoz_metadata", Table: "field_values_sets", Column: Column{Name: "source", Codec: "ZSTD(1)"}},
+			AlterTableModifyColumn{Database: "signoz_metadata", Table: "field_values_sets", Column: Column{Name: "metric_name", Codec: "ZSTD(1)"}},
+			AlterTableModifyColumn{Database: "signoz_metadata", Table: "field_values_sets", Column: Column{Name: "field_context", Codec: "ZSTD(1)"}},
+			AlterTableModifyColumn{Database: "signoz_metadata", Table: "field_values_sets", Column: Column{Name: "field_name", Codec: "ZSTD(1)"}},
+			AlterTableModifyColumn{Database: "signoz_metadata", Table: "field_values_sets", Column: Column{Name: "field_data_type", Codec: "ZSTD(1)"}},
+			AlterTableModifyColumn{Database: "signoz_metadata", Table: "field_values_sets", Column: Column{Name: "string_value", Codec: "ZSTD(1)"}},
+			AlterTableModifyColumn{Database: "signoz_metadata", Table: "field_values_sets", Column: Column{Name: "number_value", Codec: "ZSTD(1)"}},
+			AlterTableModifyColumn{Database: "signoz_metadata", Table: "field_values_sets", Column: Column{Name: "attrs_hash", Codec: "ZSTD(1)"}},
+			AlterTableModifyColumn{Database: "signoz_metadata", Table: "field_values_sets", Column: Column{Name: "in_hash", Codec: "ZSTD(1)"}},
+			AlterTableModifyColumn{Database: "signoz_metadata", Table: "field_keys_v2", Column: Column{Name: "signal", Codec: "ZSTD(1)"}},
+			AlterTableModifyColumn{Database: "signoz_metadata", Table: "field_keys_v2", Column: Column{Name: "source", Codec: "ZSTD(1)"}},
+			AlterTableModifyColumn{Database: "signoz_metadata", Table: "field_keys_v2", Column: Column{Name: "metric_name", Codec: "ZSTD(1)"}},
+			AlterTableModifyColumn{Database: "signoz_metadata", Table: "field_keys_v2", Column: Column{Name: "field_context", Codec: "ZSTD(1)"}},
+			AlterTableModifyColumn{Database: "signoz_metadata", Table: "field_keys_v2", Column: Column{Name: "field_name", Codec: "ZSTD(1)"}},
+			AlterTableModifyColumn{Database: "signoz_metadata", Table: "field_keys_v2", Column: Column{Name: "field_data_type", Codec: "ZSTD(1)"}},
+			AlterTableModifyColumn{Database: "signoz_metadata", Table: "field_days_over_limit", Column: Column{Name: "signal", Codec: "ZSTD(1)"}},
+			AlterTableModifyColumn{Database: "signoz_metadata", Table: "field_days_over_limit", Column: Column{Name: "source", Codec: "ZSTD(1)"}},
+			AlterTableModifyColumn{Database: "signoz_metadata", Table: "field_days_over_limit", Column: Column{Name: "metric_name", Codec: "ZSTD(1)"}},
+			AlterTableModifyColumn{Database: "signoz_metadata", Table: "field_days_over_limit", Column: Column{Name: "field_context", Codec: "ZSTD(1)"}},
+			AlterTableModifyColumn{Database: "signoz_metadata", Table: "field_days_over_limit", Column: Column{Name: "field_name", Codec: "ZSTD(1)"}},
+			AlterTableModifyColumn{Database: "signoz_metadata", Table: "field_days_over_limit", Column: Column{Name: "field_data_type", Codec: "ZSTD(1)"}},
+			AlterTableModifyColumn{Database: "signoz_metadata", Table: "field_days_over_limit", Column: Column{Name: "day", Codec: "ZSTD(1)"}},
+		},
+		DownItems: []Operation{},
+	},
 }
 
 var fieldKeysColumns = []Column{

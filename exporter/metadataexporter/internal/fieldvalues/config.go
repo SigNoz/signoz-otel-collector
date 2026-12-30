@@ -23,12 +23,21 @@ type Config struct {
 	// resource that is new when four fifths of the set are in use has no
 	// rows until the next day.
 	MetricsIDSetBytes int `mapstructure:"metrics_id_set_bytes"`
+
+	// LogsIDSetBytes and TracesIDSetBytes are that size for the ids of logs
+	// and of traces: those of the resources, of the sets and of the values
+	// outside a set. These signals have no bound on new ids. A set that is
+	// full drops its oldest ids, and their rows are written again.
+	LogsIDSetBytes   int `mapstructure:"logs_id_set_bytes"`
+	TracesIDSetBytes int `mapstructure:"traces_id_set_bytes"`
 }
 
 func DefaultConfig() Config {
 	return Config{
 		AsyncInsertBusyTimeout: time.Second,
 		MetricsIDSetBytes:      defaultMetricsIDSetBytes,
+		LogsIDSetBytes:         minIDSetBytes,
+		TracesIDSetBytes:       minIDSetBytes,
 	}
 }
 
@@ -36,8 +45,17 @@ func (c *Config) Validate() error {
 	if c.AsyncInsertBusyTimeout < 0 {
 		return errors.New("field_values: async_insert_busy_timeout must be at least 0")
 	}
-	if c.MetricsIDSetBytes < idSetBytes {
-		return fmt.Errorf("field_values: metrics_id_set_bytes must be at least %d", idSetBytes)
+	for _, size := range []struct {
+		key   string
+		bytes int
+	}{
+		{"metrics_id_set_bytes", c.MetricsIDSetBytes},
+		{"logs_id_set_bytes", c.LogsIDSetBytes},
+		{"traces_id_set_bytes", c.TracesIDSetBytes},
+	} {
+		if size.bytes < minIDSetBytes {
+			return fmt.Errorf("field_values: %s must be at least %d", size.key, minIDSetBytes)
+		}
 	}
 	return nil
 }

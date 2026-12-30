@@ -148,11 +148,11 @@ func (p *push) addField(ctx fieldContext, dataType dataType, name string) *pair 
 	return &p.pairs[len(p.pairs)-1]
 }
 
-// addString adds a string field. An empty value, or a value of more than
-// maxValueBytes, is not stored: the field then has its key only.
+// addString adds a string field. A value that isStoredValue refuses is not
+// stored: the field then has its key only.
 func (p *push) addString(ctx fieldContext, dataType dataType, name, value string) {
 	pr := p.addField(ctx, dataType, name)
-	if p.values && value != "" && len(value) <= maxValueBytes {
+	if p.values && isStoredValue(value) {
 		pr.str = value
 		p.setValue(pr, xxhash.Sum64String(value))
 	}

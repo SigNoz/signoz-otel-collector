@@ -18,17 +18,19 @@ the exporter of the signal stores it.
 
 ## Table
 
-Migration 1003 of the schema migrator creates the table.
+Migration 1003 of the schema migrator creates the table. Migration 1007
+gives the codec to each column of the three tables of this package that was
+made with none.
 
 ```sql
 CREATE TABLE signoz_metadata.field_keys_v2
 (
-    signal          LowCardinality(String),
-    source          LowCardinality(String),
-    metric_name     LowCardinality(String),
-    field_context   LowCardinality(String),
-    field_name      LowCardinality(String),
-    field_data_type LowCardinality(String),
+    signal          LowCardinality(String) CODEC(ZSTD(1)),
+    source          LowCardinality(String) CODEC(ZSTD(1)),
+    metric_name     LowCardinality(String) CODEC(ZSTD(1)),
+    field_context   LowCardinality(String) CODEC(ZSTD(1)),
+    field_name      LowCardinality(String) CODEC(ZSTD(1)),
+    field_data_type LowCardinality(String) CODEC(ZSTD(1)),
     last_seen       DateTime CODEC(ZSTD(1))
 )
 ENGINE = ReplacingMergeTree(last_seen)
@@ -56,6 +58,18 @@ WHERE signal = 'logs' AND source = ''
 GROUP BY field_context, field_name, field_data_type
 ```
 
+A read of the keys of a time range must compare the day of `last_seen`, and
+not `last_seen` itself. A key that is seen all day has the time of its one
+insert of the day, which can be before the start of the range:
+
+```sql
+SELECT field_context, field_name, field_data_type
+FROM signoz_metadata.distributed_field_keys_v2
+WHERE signal = 'logs' AND source = ''
+  AND toDate(last_seen, 'UTC') >= toDate(toDateTime({start}, 'UTC'), 'UTC')
+GROUP BY field_context, field_name, field_data_type
+```
+
 ## Configuration
 
 The writer is off by default, and runs only when the exporter itself is
@@ -73,6 +87,10 @@ exporters:
       # The size of the set of the ids of one UTC day, for metrics. The
       # smallest is 33554432 (32 MiB). See "Metrics".
       metrics_id_set_bytes: 268435456
+      # That size for logs and for traces. See "Resource values" and
+      # "Record values".
+      logs_id_set_bytes: 33554432
+      traces_id_set_bytes: 33554432
 ```
 
 The section is named `field_values` because the same writer writes the keys
@@ -223,6 +241,16 @@ SETTINGS distributed_product_mode = 'local'
 All rows of a resource are on one shard, so the subquery runs on each shard
 alone.
 
+A read with a filter and a window of the past has the end of the window in
+the `WHERE` clause of the outer read and of each subquery, as
+`AND first_seen < toDateTime({end}, 'UTC')`. Migration 1006 adds a minmax
+index on `first_seen` for this read: the index leaves out the parts and the
+granules with no row from before the end, such as the parts of the weeks
+after the window. A part from before the migration has the index after its
+next merge. A read with no filter uses the projection of the table.
+The projection has `min(first_seen)` of a value and a day and not the
+column, so that read keeps the `HAVING`.
+
 - **A resource is written one time in a UTC day.** A set holds the ids of
   the resources that have rows in the day. A record of a known resource costs
   the hashes of its resource attributes and one lookup. A read must compare
@@ -245,8 +273,10 @@ alone.
 - **The values are those that the exporter of the signal stores.** Both
   exporters store each resource attribute as a string. The traces exporter
   stores a map attribute as one attribute for each leaf.
-- **An empty value and a value of more than 256 bytes have no row.** They
-  are a part of the id, and the attribute still has its key.
+- **A value that is not a value to filter on has no row:** an empty value,
+  a value of ASCII white space only, a value with a line break, and a value
+  of more than 256 bytes. Such a value is a part of the id, and the attribute
+  still has its key.
 - **A name that a resource has two times has one row.** The id and the
   exporters of the signals keep the last value of such a name, and the row
   is of that value.
@@ -267,10 +297,12 @@ alone.
   exports at 00:05 gives a row of the new day.
 - **The memory is bounded.** A resource takes about 50 bytes for each day
   that the set holds: 12 bytes outside the Go heap, and about 36 bytes of the
-  Go heap for the index of the set. The set holds two days. A day holds at
-  most 2.8 million resources in its 32 MiB outside the heap; past that, the
-  set drops the oldest ids, and such a resource is written again at its next
-  push. In a test, the index of a full day used 72 to 144 MiB of the Go heap.
+  Go heap for the index of the set. The set holds two days. With the default
+  size, a day holds at most 2.8 million ids in its 32 MiB outside the heap;
+  past that, the set drops the oldest ids, and such a resource is written
+  again at its next push. `logs_id_set_bytes` and `traces_id_set_bytes` give
+  a signal a larger set. In a test, the index of a full day of the default
+  size used 72 to 144 MiB of the Go heap.
 - **The set has its own metrics** (`otelcol.timebucketedset.*`, with the
   exporter and the signal): the ids in memory, the memory in use and its
   limit, the buckets and their evictions, and the answers of the lookups.
@@ -304,8 +336,8 @@ alone.
   gives each value of the one that has the id of the other.
 - **The count is an estimate, and it is of one collector.** It is a
   HyperLogLog count with an error of about 3%, in one KiB for each attribute
-  name. It keeps no value. It counts each value that changes the id, also an
-  empty value, a value of more than 256 bytes, and a map. A value is counted
+  name. It keeps no value. It counts each value that changes the id, also a
+  value with no row, and a map. A value is counted
   when its resource is new for the collector on the day, so a resource that
   was written ahead on the day before adds nothing. A signal counts at
   most 4,096 attribute names, which is 4 MiB; a later name is not counted and
@@ -366,7 +398,10 @@ SETTINGS distributed_product_mode = 'local'
 ```
 
 The values of a record field for a filter on another record field have the
-sets that match. A set is of one resource, so the read compares both ids:
+sets that match. A set is of one resource, so the read compares both ids. It
+compares one hash of the two: the set of the subquery then holds one number
+for each set, and not a pair. Two sets with one hash would give the values
+of a set that does not match, which 64 bits make improbable:
 
 ```sql
 SELECT number_value
@@ -375,9 +410,9 @@ WHERE signal = 'logs' AND source = '' AND metric_name = ''
   AND field_name = 'http.status' AND field_context = 'attribute'
   AND field_data_type = 'float64'
   AND toDate(last_seen, 'UTC') >= toDate(toDateTime({start}, 'UTC'), 'UTC')
-  AND (resource_hash, attrs_hash) IN
+  AND cityHash64(resource_hash, attrs_hash) IN
   (
-      SELECT resource_hash, attrs_hash
+      SELECT cityHash64(resource_hash, attrs_hash)
       FROM signoz_metadata.distributed_field_values_sets
       WHERE signal = 'logs' AND source = '' AND metric_name = ''
         AND field_name = 'http.route' AND field_context = 'attribute'
@@ -387,6 +422,51 @@ WHERE signal = 'logs' AND source = '' AND metric_name = ''
 GROUP BY number_value
 SETTINGS distributed_product_mode = 'local'
 ```
+
+A filter on a resource field and on a record field has the condition of the
+resource inside the subquery of the sets, and not beside it. A set of the
+subquery is then of a resource that matches, so the outer read needs no
+second condition:
+
+```sql
+SELECT number_value
+FROM signoz_metadata.distributed_field_values_sets
+WHERE signal = 'logs' AND source = '' AND metric_name = ''
+  AND field_name = 'http.status' AND field_context = 'attribute'
+  AND field_data_type = 'float64'
+  AND toDate(last_seen, 'UTC') >= toDate(toDateTime({start}, 'UTC'), 'UTC')
+  AND cityHash64(resource_hash, attrs_hash) IN
+  (
+      SELECT cityHash64(resource_hash, attrs_hash)
+      FROM signoz_metadata.distributed_field_values_sets
+      WHERE signal = 'logs' AND source = '' AND metric_name = ''
+        AND field_name = 'http.route' AND field_context = 'attribute'
+        AND field_data_type = 'string' AND string_value = '/cart'
+        AND toDate(last_seen, 'UTC') >= toDate(toDateTime({start}, 'UTC'), 'UTC')
+        AND resource_hash IN
+        (
+            SELECT resource_hash
+            FROM signoz_metadata.distributed_field_values_sets
+            WHERE signal = 'logs' AND source = '' AND metric_name = ''
+              AND field_name = 'service.name' AND field_context = 'resource'
+              AND field_data_type = 'string' AND string_value = 'checkout'
+              AND toDate(last_seen, 'UTC') >= toDate(toDateTime({start}, 'UTC'), 'UTC')
+        )
+  )
+GROUP BY number_value
+SETTINGS distributed_product_mode = 'local'
+```
+
+Three rules hold for each read of values:
+
+- `GROUP BY` the value, and not `SELECT DISTINCT` with a limit. The limit of
+  a `DISTINCT` gives other values at each call, and the read of the rows is
+  the same.
+- `IN` with a subquery, and not a join. With `IN`, the server reads the
+  value column only for the rows that match. With a join it reads the column
+  for each row of the field.
+- A subquery in its place, and not a `WITH` clause that the query names two
+  times. The server runs such a clause one time for each place.
 
 - **A set is written one time in a UTC day for its resource**, as a
   resource is: the same set of ids, the same lookup, and the same write
@@ -403,9 +483,11 @@ SETTINGS distributed_product_mode = 'local'
   array. A path below an array of objects, such as `items[].sku`, has a
   value for each object of the array.
 - **A field with no value that is stored is not a part of the set.** These
-  are an empty string, a string of more than 256 bytes, NaN and the
-  infinities, a map, a slice and bytes, the message of a body, and the key of
-  an array of objects. Records that differ only in such fields have one set.
+  are a string that a resource attribute has no row for (an empty string, a
+  string of ASCII white space only, a string with a line break, a string of more
+  than 256 bytes), NaN and the infinities, a map, a slice and bytes, the
+  message of a body, and the key of an array of objects. Records that differ
+  only in such fields have one set.
 - **The scope fields have the name and the version of the scope.** A read
   of traces gives them for `scope.name` and `scope.version`. A read of logs
   gives them for `scope_name` and `scope_version`, and also for `name`,
@@ -422,14 +504,43 @@ SETTINGS distributed_product_mode = 'local'
 - **A field with too many values leaves the sets.** Each value of a field
   in a set can make a new set, with a row for each field of the record. The
   writer counts the new values of each field in a UTC day. A field with
-  more than 1,024 values is not a part of a set from then until the
-  collector restarts. A field of the span or of the log itself, such as the
-  name of a span, has 4,096: most reads filter on such a field. The store
-  then keeps a sample of the field: at most 1,025 or 4,097 rows of new
-  values in a day, one more than the limit so that a reader can see that
-  the values are not all. A sample row has `in_hash = false` and the ids of
-  the record that had the value first. A read with a filter on such a field
-  cannot be exact.
+  more values than its limit is not a part of a set from then until the
+  collector restarts. For logs and traces the limit is of the kind of the
+  field, and the first line that fits gives it:
+
+  | Field | Limit |
+  |---|---|
+  | A number, in each context | 64 |
+  | Another field of a JSON body | 128 |
+  | Another field of the span or of the log itself, such as the name of a span | 4,096 |
+  | Another attribute of a record or of a scope | 1,024 |
+
+  A number with many values is a measure, such as a duration or a size, and
+  not a value that a user picks from a list. A body has more fields than the
+  attributes of a record, and fewer of them are fields that a user filters
+  on. Most reads filter on a field of the span or of the log itself.
+
+  The store then keeps a sample of the field: the rows of new values in a
+  day of one collector, at most one more than the limit, so that a reader
+  can see that the values are not all. A sample row has `in_hash = false`
+  and the ids of the record that had the value first. A read with a filter
+  on such a field cannot be exact, and a read of its values does not give
+  all of them. The sign for a reader is a row of the field with
+  `in_hash = false`. For a body field that sign has a second cause, the
+  next rule, and there the values of the field are all in the rows.
+- **A body with more than 32 values in a set has no field in the set.**
+  Each value of a body field in a set can make a new set, with a row for
+  each field of the record, and a body can have hundreds of fields. The
+  writer counts the values of body fields that the set of a record would
+  have. Above 32, each body field of that record is out of its set: a part
+  of them in the set would depend on the order of the fields in the body.
+  Each `field = value` of such a body is written one time in a day for its
+  resource, with `in_hash = false` and the `attrs_hash` of the record that
+  had it first, as a field of a span event is. Such a record keeps what a
+  filter on a resource gives. It loses the relation between its body fields
+  and its other fields: a read with a filter on one of its body fields gives
+  the values of the first record that had the value, and not of each record
+  that has it.
 - **The count is an estimate, and it is of one collector.** It is a
   HyperLogLog count with an error of about 6.5%, in 256 bytes for each
   field. A signal counts the first 16,384 fields that it sees after a start,
@@ -445,12 +556,14 @@ SETTINGS distributed_product_mode = 'local'
   of the resource. The counts are in a table with 65,536 places, which is
   256 KiB. Resources with the same place share a count and reach the limit
   sooner.
-- **The ids of the sets are in the set of the ids of the resources.** It
-  holds 2.8 million ids for a day: those of the resources, of the sets, and
-  of the pairs that are not in a set. When it is full it drops its oldest
-  ids (the metric `otelcol.timebucketedset.bucket.evictions`). A set with a
-  dropped id is written one more time, and it takes one more place of the
-  limit of its resource. For metrics, see "Metrics".
+- **The ids of the sets are in the set of the ids of the resources.** With
+  the default size it holds 2.8 million ids for a day: those of the
+  resources, of the sets, and of the pairs that are not in a set. When it is
+  full it drops its oldest ids (the metric
+  `otelcol.timebucketedset.bucket.evictions`). A set with a dropped id is
+  written one more time, and it takes one more place of the limit of its
+  resource. A signal with more ids in a day needs a larger
+  `logs_id_set_bytes` or `traces_id_set_bytes`. For metrics, see "Metrics".
 - **The limits are not measured on the data of a tenant.** They are
   constants of this package.
 - **The insert is the insert of the resources.** A push inserts its new
@@ -470,7 +583,7 @@ A gauge `http.server.active_requests` of the resource
 | `metric_name` | `field_context` | `field_name` | `string_value` | `attrs_hash` | `in_hash` |
 |---|---|---|---|---|---|
 | empty | `resource` | `service.name` | `checkout` | 0 | true |
-| empty | `resource` | `__name__` | `http.server.active_requests` | 0 | false |
+| empty | `metric` | `__name__` | `http.server.active_requests` | 0 | false |
 | `http.server.active_requests` | `resource` | `service.name` | `checkout` | 0 | false |
 | `http.server.active_requests` | `attribute` | `http.method` | `GET` | the id of the series | true |
 
@@ -498,9 +611,9 @@ FROM signoz_metadata.distributed_field_values_sets
 WHERE signal = 'metrics' AND source = ''
   AND field_name = 'http.method' AND metric_name = 'http.server.active_requests'
   AND field_context = 'attribute'
-  AND (resource_hash, attrs_hash) IN
+  AND cityHash64(resource_hash, attrs_hash) IN
   (
-      SELECT resource_hash, attrs_hash FROM signoz_metadata.distributed_field_values_sets
+      SELECT cityHash64(resource_hash, attrs_hash) FROM signoz_metadata.distributed_field_values_sets
       WHERE signal = 'metrics' AND source = ''
         AND field_name = 'http.status_code' AND metric_name = 'http.server.active_requests'
         AND field_context = 'attribute' AND string_value = '500'
@@ -543,7 +656,7 @@ WHERE signal = 'metrics' AND source = '' AND metric_name = ''
   (
       SELECT resource_hash FROM signoz_metadata.distributed_field_values_sets
       WHERE signal = 'metrics' AND source = '' AND metric_name = ''
-        AND field_name = '__name__' AND field_context = 'resource'
+        AND field_name = '__name__' AND field_context = 'metric'
         AND string_value = 'http.server.active_requests'
   )
 GROUP BY string_value
@@ -604,10 +717,14 @@ SETTINGS distributed_product_mode = 'local'
   series.
 - **A series with no labels has no set and no id.** Its metric has the row
   of `__name__` and the rows of the resource attributes only.
-- **The row of `__name__` has no metric name and no set,** as a row of a
-  resource has, and it is written one time in a UTC day for a metric and a
+- **The row of `__name__` has the context `metric`, no metric name and no
+  set,** and it is written one time in a UTC day for a metric and a
   resource. A read finds with it the resources of a metric and the metrics
-  of a resource.
+  of a resource. `__name__` is the name under which the metrics exporter
+  stores the name of a metric, and it has no key. The table can also have
+  rows of `__name__` with the context `resource`, from a writer of an
+  earlier version. They are kept for 30 days, and a read of a range that
+  has them must take both contexts.
 - **The values of a resource attribute are written with the name of each
   metric.** When the writer writes the row of `__name__` of a resource, it
   also writes each value of an attribute of that resource that the metric
@@ -751,6 +868,17 @@ Three collectors A, B and C, and `user.id` with a limit of 1,024 values:
   the sort key of this table. It does not read `field_values_sets`. The
   start waits at most 5 seconds for the read. After a failed read the
   collector has its own counts only.
+- **A collector that starts writes no sample for a field of logs or traces
+  with a row of the day.** The count of a sample is in the memory of a
+  collector, so each start would add one more sample of the field for the
+  same day. The row of the day says that a collector passed the limit of
+  the field on that day, or wrote a full sample of it. The rule is for the
+  read at the start only: a collector that runs has its own sample. On the
+  day on which a field passes its limit for the first time, the collectors
+  that start after the row write no sample; the sets of that day have the
+  values from before the row. A label of a metric keeps its sample after a
+  start: its row of the day is written when it leaves the hash, long before
+  its sample is full.
 - **A row takes the field out for 7 days on a collector that starts.** The
   day of the row is the first of the 7. A field such as a request id has a
   row for each day, so it is never counted from zero. A field that is over

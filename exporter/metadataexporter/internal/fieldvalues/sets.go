@@ -14,17 +14,35 @@ const (
 // setOf marks the pairs that are in the hash of the set of their record,
 // and gives the id of the set. The id does not depend on the order of the
 // pairs. outside says whether a pair with a value is not in the hash.
+//
+// A record with more than maxBodyValuesInSet values of body fields in the
+// hash has none of them in it.
 func setOf(pairs []pair) (id uint64, outside bool) {
-	var sum, n uint64
+	var sum, n, bodySum, bodyN uint64
 	for i := range pairs {
 		pr := &pairs[i]
 		pr.in = pr.field != nil && !pr.field.out.Load()
-		if pr.in {
+		switch {
+		case !pr.in:
+			outside = outside || pr.field != nil
+		case pr.key.ctx == contextBody:
+			bodySum += pr.hash
+			bodyN++
+		default:
 			sum += pr.hash
 			n++
-		} else if pr.field != nil {
-			outside = true
 		}
+	}
+	if bodyN > maxBodyValuesInSet {
+		outside = true
+		for i := range pairs {
+			if pairs[i].key.ctx == contextBody {
+				pairs[i].in = false
+			}
+		}
+	} else {
+		sum += bodySum
+		n += bodyN
 	}
 	id = mix64(sum ^ n<<48)
 	if id <= overflowSet {

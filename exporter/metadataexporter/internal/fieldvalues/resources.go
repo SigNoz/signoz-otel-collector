@@ -26,6 +26,27 @@ const (
 	maxValueBytes = 256
 )
 
+// isStoredValue says whether a string value has a row. A value that is
+// empty or of ASCII white space only, that has a line break, or that is
+// longer than maxValueBytes is not a value to filter on. It runs for each
+// string of each record, so it reads the value one time.
+func isStoredValue(value string) bool {
+	if len(value) > maxValueBytes {
+		return false
+	}
+	blank := true
+	for i := 0; i < len(value); i++ {
+		switch value[i] {
+		case '\n', '\r':
+			return false
+		case ' ', '\t', '\v', '\f':
+		default:
+			blank = false
+		}
+	}
+	return !blank
+}
+
 func (p *push) seeResourceKeys(attrs pcommon.Map, flattenMaps bool) {
 	attrs.Range(func(name string, v pcommon.Value) bool {
 		if flattenMaps && v.Type() == pcommon.ValueTypeMap {
@@ -116,8 +137,8 @@ func (p *push) seeFlatKeys(name string, v pcommon.Value) {
 // traces: the traces exporter stores a map attribute as one attribute for
 // each leaf, with a dotted name.
 //
-// An empty value, or a value of more than maxValueBytes, gives no row. The
-// attribute still has its key.
+// A value that isStoredValue refuses gives no row. The attribute still has
+// its key.
 func (p *push) addResourceRows(name string, v pcommon.Value, flattenMaps bool, resourceHash uint64, inHash bool, seen int64) {
 	// For metrics this name is the field of the rows that say which metrics
 	// a resource has, and the metrics exporter stores the name of the metric
@@ -127,13 +148,13 @@ func (p *push) addResourceRows(name string, v pcommon.Value, flattenMaps bool, r
 	}
 	if flattenMaps && v.Type() == pcommon.ValueTypeMap {
 		for leaf, value := range flatten.FlattenJSON(v.Map().AsRaw(), name) {
-			if s := fmt.Sprintf("%v", value); s != "" && len(s) <= maxValueBytes {
+			if s := fmt.Sprintf("%v", value); isStoredValue(s) {
 				p.rows = append(p.rows, row{key: fieldKey{ctx: contextResource, dataType: typeString, name: leaf}, str: s, resourceHash: resourceHash, inHash: inHash, seen: seen})
 			}
 		}
 		return
 	}
-	if s := v.AsString(); s != "" && len(s) <= maxValueBytes {
+	if s := v.AsString(); isStoredValue(s) {
 		p.rows = append(p.rows, row{key: fieldKey{ctx: contextResource, dataType: typeString, name: name}, str: s, resourceHash: resourceHash, inHash: inHash, seen: seen})
 	}
 }
