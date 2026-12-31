@@ -891,10 +891,13 @@ Three collectors A, B and C, and `user.id` with a limit of 1,024 values:
   The count of a sample is in the memory of one collector, so without this
   rule each collector, and each start of one, adds a sample of the field
   for the same day. A collector applies the rule at each read of the rows.
-  A row is inserted and read every 5 minutes, so a field that fills its
-  sample in less time still has a sample from each collector that runs. A
-  label of a metric keeps its sample: its row of the day is written when it
-  leaves the hash, long before its sample is full.
+  The collector with the full sample inserts the row at its next interval,
+  and each other collector reads the row at its own next interval. So a
+  field that fills its sample in less than two intervals still has a sample
+  from each collector that runs. The rule stops the sample of a collector
+  that starts later in the day. A label of a metric keeps its sample: its
+  row of the day is written when it leaves the hash, long before its sample
+  is full.
 - **A row takes the field out for 7 days on a collector that starts.** The
   day of the row is the first of the 7. A field such as a request id has a
   row for each day, so it is never counted from zero. A field that is over
