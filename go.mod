@@ -16,7 +16,7 @@ require (
 	github.com/bytedance/sonic v1.15.5
 	github.com/cenkalti/backoff/v4 v4.3.0
 	github.com/cespare/xxhash/v2 v2.3.0
-	github.com/expr-lang/expr v1.17.8
+	github.com/expr-lang/expr v1.18.2
 	github.com/go-redis/redismock/v9 v9.2.0
 	github.com/goccy/go-json v0.12.0
 	github.com/gogo/protobuf v1.3.2
