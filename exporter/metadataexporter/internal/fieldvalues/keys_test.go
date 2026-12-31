@@ -158,6 +158,7 @@ func TestLogKeysHaveTheStoredDataTypes(t *testing.T) {
 	lr := sl.LogRecords().At(0)
 	lr.SetSeverityText("ERROR")
 	lr.SetSeverityNumber(plog.SeverityNumberError)
+	lr.SetEventName("order.placed")
 	e.WriteLogs(context.Background(), ld)
 	assert.Equal(t, []string{
 		"attribute duration float64",
@@ -168,6 +169,7 @@ func TestLogKeysHaveTheStoredDataTypes(t *testing.T) {
 		"attribute long string",
 		"attribute ratio float64",
 		"attribute retried bool",
+		"log event_name string",
 		"log severity_number int64",
 		"log severity_text string",
 		"resource process.pid string",

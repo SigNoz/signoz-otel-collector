@@ -143,6 +143,7 @@ func TestValueRowsOfLogsHaveTheKeyOfTheirField(t *testing.T) {
 		}
 		lr.SetSeverityText("ERROR")
 		lr.SetSeverityNumber(plog.SeverityNumberError)
+		lr.SetEventName("order.placed")
 		require.NoError(t, lr.Body().SetEmptyMap().FromRaw(map[string]any{
 			"message": message,
 			"user":    map[string]any{"plan": "pro", "seats": int64(4)},
@@ -188,6 +189,7 @@ func TestValueRowsOfLogsHaveTheKeyOfTheirField(t *testing.T) {
 		`body tags []string = "y"`,
 		`body user.plan string = "pro"`,
 		`body user.seats int64 = 4`,
+		`log event_name string = "order.placed"`,
 		`log severity_number int64 = 17`,
 		`log severity_text string = "ERROR"`,
 		`scope library.major string = "2"`,

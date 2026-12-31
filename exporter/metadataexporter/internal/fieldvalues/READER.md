@@ -65,7 +65,7 @@ The keys of logs:
 |---|---|---|
 | `resource` | Resource attributes | `string` |
 | `scope` | `scope_name`, `scope_version`, scope attributes | `string` |
-| `log` | `severity_text` | `string` |
+| `log` | `severity_text`, `event_name` | `string` |
 | `log` | `severity_number` | `int64` |
 | `attribute` | Attributes of the log record | `string`, `bool`, `float64` |
 | `body` | Paths of a JSON body, when the JSON config is enabled | See below |

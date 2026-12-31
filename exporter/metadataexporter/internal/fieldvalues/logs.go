@@ -24,6 +24,9 @@ func (p *push) addLogs(rl plog.ResourceLogs) {
 			if lr.SeverityNumber() != plog.SeverityNumberUnspecified {
 				p.addNumber(contextLog, typeInt64, "severity_number", float64(lr.SeverityNumber()))
 			}
+			if lr.EventName() != "" {
+				p.addString(contextLog, typeString, "event_name", lr.EventName())
+			}
 			p.addAttrs(contextAttribute, lr.Attributes(), true, false)
 			if p.w.bodyJSON != nil {
 				p.addBody(lr.Body())
