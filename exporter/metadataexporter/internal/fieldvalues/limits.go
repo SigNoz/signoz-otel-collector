@@ -325,9 +325,9 @@ type recordFields struct {
 	// outInDatabase holds the ids of the keys with a row in the database.
 	// A field that is new here starts out of the hash when it has one.
 	outInDatabase map[uint64]struct{}
-	// sampled holds the ids of the keys that had a row of sampledDay when
-	// the collector started. A field that is new here starts that day with
-	// a full sample when it has one.
+	// sampled holds the ids of the keys with a row of sampledDay at the
+	// last read. A field that is new here starts that day with a full
+	// sample when it has one.
 	sampledDay uint64
 	sampled    map[uint64]struct{}
 
@@ -430,8 +430,8 @@ func (f *recordFields) count(day uint64, pairs []pair) (passed bool) {
 }
 
 // markOut takes the fields out of the hash of a set, as their rows in the
-// database say. sampledDay is the UTC day of the read before the first
-// push, or 0 for a later read: see sampled.
+// database say. A field with a row of sampledDay, the UTC day of the read,
+// has a full sample for that day. sampledDay is 0 for metrics.
 func (f *recordFields) markOut(fields []overField, sampledDay uint64) {
 	out := make(map[uint64]struct{}, len(fields))
 	var sampled map[uint64]struct{}
@@ -448,9 +448,7 @@ func (f *recordFields) markOut(fields []overField, sampledDay uint64) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.outInDatabase = out
-	if sampledDay != 0 {
-		f.sampledDay, f.sampled = sampledDay, sampled
-	}
+	f.sampledDay, f.sampled = sampledDay, sampled
 	for i := range f.table {
 		field := f.table[i].Load()
 		if field == nil {
@@ -459,6 +457,13 @@ func (f *recordFields) markOut(fields []overField, sampledDay uint64) {
 		if _, ok := out[field.id]; ok {
 			field.out.Store(true)
 			field.count = nil
+		}
+		if _, ok := sampled[field.id]; ok {
+			// A push can reserve a sample at the same time, and can be in
+			// a later day already.
+			full := sampledDay<<32 | (field.sample + 1)
+			for s := field.samples.Load(); s < full && !field.samples.CompareAndSwap(s, full); s = field.samples.Load() {
+			}
 		}
 	}
 }

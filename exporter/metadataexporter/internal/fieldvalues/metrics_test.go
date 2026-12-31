@@ -359,7 +359,7 @@ func TestRowOfTheDayOfAResourceAttributeOfAMetricWaitsOneTimeAfterFailedInserts(
 	now := time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)
 	e.now = func() time.Time { return now }
 	w.inDatabase = []fieldKey{{ctx: contextResource, dataType: typeString, name: "k8s.pod.uid"}}
-	e.readOverLimit(context.Background(), keysFlushTimeout, false)
+	e.readOverLimit(context.Background(), keysFlushTimeout)
 	w.failRows = 3
 	for range 3 {
 		e.WriteMetrics(context.Background(), gaugeOf(t, map[string]any{"service.name": "checkout", "k8s.pod.uid": "u1"}, "jobs.active", map[string]any{}))
@@ -519,15 +519,15 @@ func TestLabelOutOfTheHashHasASampleOfItsValues(t *testing.T) {
 }
 
 // The row of the day of a label is written when the label leaves the hash,
-// long before its sample is full. So a collector that starts keeps the
-// sample of a label with a row of the day.
-func TestLabelWithARowOfTheDayKeepsItsSampleAfterAStart(t *testing.T) {
+// long before its sample is full. So a collector keeps the sample of a
+// label with a row of the day.
+func TestLabelWithARowOfTheDayKeepsItsSample(t *testing.T) {
 	e, w := newTestWriter(t, Settings{Signal: pipeline.SignalMetrics})
 	noon := time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)
 	e.now = func() time.Time { return noon }
 	w.inDatabase = []fieldKey{{ctx: contextAttribute, dataType: typeString, name: "job.id", metric: "jobs.active"}}
 	w.inDatabaseDay = utcDay(noon)
-	e.readOverLimit(context.Background(), overLimitStartTimeout, true)
+	e.readOverLimit(context.Background(), overLimitStartTimeout)
 
 	e.WriteMetrics(context.Background(), gaugeOf(t, map[string]any{"service.name": "checkout"}, "jobs.active",
 		map[string]any{"job.id": "1"}, map[string]any{"job.id": "2"}))
@@ -566,7 +566,7 @@ func TestLabelAndResourceValueWithALineBreakHaveNoRow(t *testing.T) {
 func TestLabelWithARowIsOutFromTheFirstPush(t *testing.T) {
 	e, w := newTestWriter(t, Settings{Signal: pipeline.SignalMetrics})
 	w.inDatabase = []fieldKey{{ctx: contextAttribute, dataType: typeString, name: "job.id", metric: "jobs.active.count"}}
-	e.readOverLimit(context.Background(), keysFlushTimeout, false)
+	e.readOverLimit(context.Background(), keysFlushTimeout)
 
 	md := pmetric.NewMetrics()
 	rm := md.ResourceMetrics().AppendEmpty()
@@ -653,7 +653,7 @@ func TestResourceAttributeOutOfTheIDHasNoRowsWithTheMetric(t *testing.T) {
 	noon := time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)
 	e.now = func() time.Time { return noon }
 	w.inDatabase = []fieldKey{{ctx: contextResource, dataType: typeString, name: "k8s.pod.uid"}}
-	e.readOverLimit(context.Background(), keysFlushTimeout, false)
+	e.readOverLimit(context.Background(), keysFlushTimeout)
 	for _, service := range []string{"checkout", "cart"} {
 		for _, uid := range []string{"u1", "u2", "u3"} {
 			e.WriteMetrics(context.Background(), gaugeOf(t, map[string]any{"service.name": service, "k8s.pod.uid": service + "-" + uid}, "jobs.active", map[string]any{}))
@@ -735,7 +735,7 @@ func TestRowOfTheDayAndOfTheNextDayAreOfOnePush(t *testing.T) {
 	// Without the uid, each pod of the service has the id of this resource.
 	e.WriteMetrics(context.Background(), gaugeOf(t, map[string]any{"service.name": "checkout"}, "jobs.active", map[string]any{}))
 	w.inDatabase = []fieldKey{{ctx: contextResource, dataType: typeString, name: "k8s.pod.uid"}}
-	e.readOverLimit(context.Background(), keysFlushTimeout, false)
+	e.readOverLimit(context.Background(), keysFlushTimeout)
 	uidOfMetric := fieldKey{ctx: contextResource, dataType: typeString, name: "k8s.pod.uid", metric: "jobs.active"}
 	md := gaugeOf(t, map[string]any{"service.name": "checkout", "k8s.pod.uid": "u1"}, "jobs.active", map[string]any{})
 
@@ -797,7 +797,7 @@ func TestResourceAttributeOutOfTheIDHasTheRowOfTheDayForAResourceThatTheMetricHa
 func TestRowOfAResourceAttributeForAMetricKeepsTheAttributeInTheIDOfAResource(t *testing.T) {
 	e, w := newTestWriter(t, Settings{Signal: pipeline.SignalMetrics})
 	w.inDatabase = []fieldKey{{ctx: contextResource, dataType: typeString, name: "k8s.pod.name", metric: "jobs.active"}}
-	e.readOverLimit(context.Background(), keysFlushTimeout, false)
+	e.readOverLimit(context.Background(), keysFlushTimeout)
 	for _, md := range podsOf(t, "jobs.active", "p1", "p2") {
 		e.WriteMetrics(context.Background(), md)
 	}

@@ -199,9 +199,12 @@ GROUP BY string_value
 ```
 
 The values of a resource field in a window of the past have the end of the
-window on `first_seen`. The read does not lose a value of the window. It can
-give a value that was seen before and after the window in the same week, and
-not in it:
+window on `first_seen`, and not on `last_seen`. A merge keeps one row for a
+value of a resource in a week, with its last time. With the end on
+`last_seen`, the read loses a value that is seen in the window and again
+later in the week. With the end on `first_seen`, the read does not lose a
+value of the window. It can give a value that was seen before and after the
+window in the same week, and not in it:
 
 ```sql
 SELECT string_value
@@ -255,7 +258,9 @@ column, so that read keeps the `HAVING`.
   the resources that have rows in the day. A record of a known resource costs
   the hashes of its resource attributes and one lookup. A read must compare
   the day of `last_seen`, and not `last_seen` itself: a resource that sends
-  all day has the time of its first push of the day.
+  all day has the time of its first push of the day. The projection also
+  has the day and not the column, so it does not serve a read with a
+  condition on `last_seen` itself.
 - **A resource that sends in the last hour of a day is also written for the
   next day**, with 00:00 UTC of the next day as its time. Each resource has
   its own moment in that hour, so the collectors do not write all resources
@@ -457,14 +462,22 @@ GROUP BY number_value
 SETTINGS distributed_product_mode = 'local'
 ```
 
-Three rules hold for each read of values:
+Five rules hold for each read of values:
 
-- `GROUP BY` the value, and not `SELECT DISTINCT` with a limit. The limit of
-  a `DISTINCT` gives other values at each call, and the read of the rows is
-  the same.
-- `IN` with a subquery, and not a join. With `IN`, the server reads the
-  value column only for the rows that match. With a join it reads the column
-  for each row of the field.
+- `GROUP BY` the value, and not `SELECT DISTINCT`. The projection serves a
+  read with no filter only with `GROUP BY`: a `SELECT DISTINCT` reads the
+  rows of the table. For a read with a filter, a `SELECT DISTINCT` with a
+  limit and `optimize_distinct_in_order` stops early in the rows of the
+  target field only. The subquery of the filter has no early stop, and it
+  is most of the read when the filter value has many rows.
+- A read with a limit has `ORDER BY` the value. Without it, two calls can
+  give different values.
+- `IN` with a subquery, and not a join. A `SEMI LEFT JOIN` on
+  `resource_hash` reads the same rows and can take less time. It reads the
+  value column for each row of the field, where `IN` reads that column only
+  for the rows that match, and it takes more memory.
+- No `DISTINCT` in a subquery of `IN`. The server makes a set of the result
+  of the subquery.
 - A subquery in its place, and not a `WITH` clause that the query names two
   times. The server runs such a clause one time for each place.
 
@@ -534,6 +547,9 @@ Three rules hold for each read of values:
   writer counts the values of body fields that the set of a record would
   have. Above 32, each body field of that record is out of its set: a part
   of them in the set would depend on the order of the fields in the body.
+  The count is of the body fields that are still in the sets. When enough
+  fields of a large body pass their limits, the count of its records is 32
+  or less, and the other body fields are in the set from then.
   Each `field = value` of such a body is written one time in a day for its
   resource, with `in_hash = false` and the `attrs_hash` of the record that
   had it first, as a field of a span event is. Such a record keeps what a
@@ -868,17 +884,17 @@ Three collectors A, B and C, and `user.id` with a limit of 1,024 values:
   the sort key of this table. It does not read `field_values_sets`. The
   start waits at most 5 seconds for the read. After a failed read the
   collector has its own counts only.
-- **A collector that starts writes no sample for a field of logs or traces
-  with a row of the day.** The count of a sample is in the memory of a
-  collector, so each start would add one more sample of the field for the
-  same day. The row of the day says that a collector passed the limit of
-  the field on that day, or wrote a full sample of it. The rule is for the
-  read at the start only: a collector that runs has its own sample. On the
-  day on which a field passes its limit for the first time, the collectors
-  that start after the row write no sample; the sets of that day have the
-  values from before the row. A label of a metric keeps its sample after a
-  start: its row of the day is written when it leaves the hash, long before
-  its sample is full.
+- **A collector writes no more sample of a day for a field of logs or
+  traces with a row of that day.** The row says that the collectors have
+  the limit of values of the field for the day: in their sets on the day on
+  which the field passes its limit, and in a full sample on a later day.
+  The count of a sample is in the memory of one collector, so without this
+  rule each collector, and each start of one, adds a sample of the field
+  for the same day. A collector applies the rule at each read of the rows.
+  A row is inserted and read every 5 minutes, so a field that fills its
+  sample in less time still has a sample from each collector that runs. A
+  label of a metric keeps its sample: its row of the day is written when it
+  leaves the hash, long before its sample is full.
 - **A row takes the field out for 7 days on a collector that starts.** The
   day of the row is the first of the 7. A field such as a request id has a
   row for each day, so it is never counted from zero. A field that is over

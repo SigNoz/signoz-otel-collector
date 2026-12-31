@@ -96,7 +96,7 @@ func TestFieldWithARowIsOutFromTheFirstPush(t *testing.T) {
 			noon := time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)
 			e.now = func() time.Time { return noon }
 			w.inDatabase, w.failRead = testCase.inDatabase, testCase.failRead
-			e.readOverLimit(context.Background(), overLimitStartTimeout, true)
+			e.readOverLimit(context.Background(), overLimitStartTimeout)
 			assert.Equal(t, utcDay(noon)-6, w.since, "the read has the rows of a week")
 
 			e.WriteLogs(context.Background(), logsOf(t,
@@ -134,7 +134,7 @@ func TestFieldOfARunningWriterGoesOutAtARowAndStaysOutAfterIt(t *testing.T) {
 		{ctx: contextAttribute, dataType: typeString, name: "user.id"},
 		{ctx: contextResource, dataType: typeString, name: "k8s.pod.uid"},
 	}
-	e.readOverLimit(context.Background(), keysFlushTimeout, false)
+	e.readOverLimit(context.Background(), keysFlushTimeout)
 	rows, sets = push(noon.Add(time.Minute), "uid-2", "u2")
 	assert.Equal(t, []string{"k8s.pod.uid=uid-2 (not in the id)", "service.name=checkout"}, rows, "the resource has a new id, so its rows come again")
 	assert.Equal(t, []string{"{http.method=GET, user.id=u2*}"}, sets)
@@ -144,39 +144,45 @@ func TestFieldOfARunningWriterGoesOutAtARowAndStaysOutAfterIt(t *testing.T) {
 	// The rows are older than a week. The ids that were written ahead for
 	// a day have the fields out, so a running writer keeps them out.
 	w.inDatabase = nil
-	e.readOverLimit(context.Background(), keysFlushTimeout, false)
+	e.readOverLimit(context.Background(), keysFlushTimeout)
 	rows, sets = push(noon.Add(8*24*time.Hour), "uid-3", "u3")
 	assert.Equal(t, []string{"k8s.pod.uid=uid-3 (not in the id)", "service.name=checkout"}, rows)
 	assert.Equal(t, []string{"{http.method=GET, user.id=u3*}"}, sets)
 }
 
-// A collector that starts reads the rows of the fields over their limit. A
-// field of logs with a row of the day has its sample already: each start
-// would add one more sample for the same day.
-func TestFieldWithARowOfTheDayWritesNoSampleAfterAStart(t *testing.T) {
+// A row of the day says that the collectors have the limit of values of the
+// field for the day. A collector that reads it writes no more sample of the
+// field in the day: each collector, and each start of one, would add a
+// sample for the same day.
+func TestFieldWithARowOfTheDayWritesNoMoreSampleInTheDay(t *testing.T) {
 	noon := time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)
 	testCases := []struct {
-		name        string
-		rowDay      uint64
-		start       bool
-		wantSample  int
-		wantNextDay int
+		name      string
+		failStart bool
+		// rowDayAtStart is the day of the row at the read of the start, and
+		// rowDayLater at a later read. A rowDayLater of 0 is no later read.
+		rowDayAtStart uint64
+		valuesBetween int
+		wantBetween   int
+		rowDayLater   uint64
+		wantSample    int
+		wantNextDay   int
 	}{
-		{name: "RowOfTheDay_ReadOfTheStart_NoSampleUntilTheNextDay", rowDay: utcDay(noon), start: true, wantSample: 0, wantNextDay: 3},
-		{name: "RowOfTheDayBefore_ReadOfTheStart_Sample", rowDay: utcDay(noon) - 1, start: true, wantSample: 3, wantNextDay: 3},
-		{name: "RowOfTheDay_ReadOfARunningWriter_Sample", rowDay: utcDay(noon), start: false, wantSample: 3, wantNextDay: 3},
+		{name: "RowOfTheDay_AtTheStart_NoSampleUntilTheNextDay", rowDayAtStart: utcDay(noon), wantSample: 0, wantNextDay: 3},
+		{name: "RowOfTheDayBefore_AtTheStart_Sample", rowDayAtStart: utcDay(noon) - 1, wantSample: 3, wantNextDay: 3},
+		{name: "RowOfTheDay_AfterAFailedReadOfTheStart_NoSample", failStart: true, rowDayLater: utcDay(noon), wantSample: 0, wantNextDay: 3},
+		{name: "RowOfTheDay_OfAnotherCollector_EndsTheSampleOfARunningOne", rowDayAtStart: utcDay(noon) - 1, valuesBetween: 1, wantBetween: 1, rowDayLater: utcDay(noon), wantSample: 0, wantNextDay: 3},
 	}
 	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {
 			e, w := newTestWriter(t, Settings{Signal: pipeline.SignalLogs})
 			e.records.limit = 2
 			w.inDatabase = []fieldKey{{ctx: contextAttribute, dataType: typeString, name: "user.id"}}
-			w.inDatabaseDay = testCase.rowDay
-			sample := func(at time.Time, prefix string) int {
+			sample := func(at time.Time, prefix string, values int) int {
 				e.now = func() time.Time { return at }
 				var records []map[string]any
-				for _, n := range []string{"1", "2", "3", "4", "5"} {
-					records = append(records, map[string]any{"http.method": "GET", "user.id": prefix + n})
+				for i := 1; i <= values; i++ {
+					records = append(records, map[string]any{"http.method": "GET", "user.id": fmt.Sprintf("%s%d", prefix, i)})
 				}
 				e.WriteLogs(context.Background(), logsWith(t, map[string]any{"service.name": "checkout"}, records...))
 				rows := 0
@@ -190,9 +196,15 @@ func TestFieldWithARowOfTheDayWritesNoSampleAfterAStart(t *testing.T) {
 				return rows
 			}
 			e.now = func() time.Time { return noon }
-			e.readOverLimit(context.Background(), overLimitStartTimeout, testCase.start)
-			assert.Equal(t, testCase.wantSample, sample(noon, "u"))
-			assert.Equal(t, testCase.wantNextDay, sample(noon.Add(24*time.Hour), "v"), "the sample of a new day has limit + 1 values")
+			w.failRead, w.inDatabaseDay = testCase.failStart, testCase.rowDayAtStart
+			e.readOverLimit(context.Background(), overLimitStartTimeout)
+			if testCase.rowDayLater != 0 {
+				assert.Equal(t, testCase.wantBetween, sample(noon, "t", testCase.valuesBetween))
+				w.failRead, w.inDatabaseDay = false, testCase.rowDayLater
+				e.readOverLimit(context.Background(), keysFlushTimeout)
+			}
+			assert.Equal(t, testCase.wantSample, sample(noon, "u", 5))
+			assert.Equal(t, testCase.wantNextDay, sample(noon.Add(24*time.Hour), "v", 5), "the sample of a new day has limit + 1 values")
 		})
 	}
 }

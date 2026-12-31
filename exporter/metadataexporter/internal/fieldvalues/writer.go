@@ -176,7 +176,7 @@ func newWriter(cfg Config, set Settings, rows rowWriter) (*Writer, error) {
 // the read, the first pushes write the sets with such a field in their
 // hash, and write them again after the read.
 func (w *Writer) Start() {
-	w.readOverLimit(context.Background(), overLimitStartTimeout, true)
+	w.readOverLimit(context.Background(), overLimitStartTimeout)
 	ctx, cancel := context.WithCancel(context.Background())
 	w.cancelFlush = cancel
 	w.wg.Add(2)
@@ -260,7 +260,7 @@ func (w *Writer) overLimitLoop(ctx context.Context) {
 			return
 		case <-timer.C:
 			w.writeOverLimit(ctx, keysFlushTimeout)
-			w.readOverLimit(ctx, keysFlushTimeout, false)
+			w.readOverLimit(ctx, keysFlushTimeout)
 			timer.Reset(overLimitInterval)
 		}
 	}
@@ -302,11 +302,11 @@ func (w *Writer) writeOverLimit(ctx context.Context, timeout time.Duration) {
 // the count of this collector does. It never brings a field back: see
 // recordField.out. After a failed read the collector has its own counts.
 //
-// start is for the read before the first push. A field of logs or traces
-// with a row of the day then writes no sample in the day: the collectors
-// that ran before this start wrote it. A label of a metric has its row of
-// the day long before its sample is full, so it keeps its sample.
-func (w *Writer) readOverLimit(ctx context.Context, timeout time.Duration, start bool) {
+// A field of logs or traces with a row of the day writes no more sample in
+// the day: the row says that the collectors have the limit of values of the
+// day, in their sets or in a sample. A label of a metric has its row of the
+// day long before its sample is full, so it keeps its sample.
+func (w *Writer) readOverLimit(ctx context.Context, timeout time.Duration) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	day := utcDay(w.now())
@@ -332,7 +332,7 @@ func (w *Writer) readOverLimit(ctx context.Context, timeout time.Duration, start
 	}
 	w.fields.markOver(resource)
 	var sampledDay uint64
-	if start && w.signal != pipeline.SignalMetrics {
+	if w.signal != pipeline.SignalMetrics {
 		sampledDay = day
 	}
 	w.records.markOut(records, sampledDay)
