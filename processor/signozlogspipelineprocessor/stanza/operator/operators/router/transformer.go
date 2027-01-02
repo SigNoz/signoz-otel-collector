@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 
+	baseplate "github.com/SigNoz/baseplate.go/expr"
 	signozstanzahelper "github.com/SigNoz/signoz-otel-collector/processor/signozlogspipelineprocessor/stanza/operator/helper"
 	"github.com/expr-lang/expr/vm"
 	"go.uber.org/multierr"
@@ -28,7 +29,9 @@ type Transformer struct {
 type Route struct {
 	helper.Attributer
 
+	// Exactly one of Expression and Filter is set.
 	Expression          *vm.Program
+	Filter              *baseplate.Program
 	exprHasBodyFieldRef bool
 
 	OutputIDs       []string
@@ -47,14 +50,13 @@ func (t *Transformer) Process(ctx context.Context, entry *entry.Entry) error {
 	)
 	return signozstanzahelper.RunWithExprEnv(entry, routesHaveBodyFieldRef, t.allCompiledPatterns, func(env map[string]any) error {
 		for _, route := range t.routes {
-			matches, err := vm.Run(route.Expression, env)
+			matches, err := route.matches(env)
 			if err != nil {
 				t.Logger().Warn("Running expression returned an error", zap.Error(err))
 				continue
 			}
 
-			// we compile the expression with "AsBool", so this should be safe
-			if matches.(bool) {
+			if matches {
 				if err := route.Attribute(entry); err != nil {
 					t.Logger().Error("Failed to label entry", zap.Error(err))
 					return err
@@ -68,6 +70,20 @@ func (t *Transformer) Process(ctx context.Context, entry *entry.Entry) error {
 		}
 		return nil
 	})
+}
+
+func (r *Route) matches(env map[string]any) (bool, error) {
+	if r.Filter != nil {
+		return r.Filter.Bool(env)
+	}
+
+	matches, err := vm.Run(r.Expression, env)
+	if err != nil {
+		return false, err
+	}
+
+	// we compile the expression with "AsBool", so this should be safe
+	return matches.(bool), nil
 }
 
 func (t *Transformer) ProcessBatch(ctx context.Context, entries []*entry.Entry) error {
