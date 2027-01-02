@@ -16,6 +16,8 @@ import (
 	"math"
 	"runtime"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/open-telemetry/opentelemetry-collector-contrib/pkg/stanza/adapter"
 	"github.com/open-telemetry/opentelemetry-collector-contrib/pkg/stanza/entry"
@@ -35,6 +37,8 @@ import (
 	"github.com/SigNoz/signoz-otel-collector/processor/signozlogspipelineprocessor/internal/metadata"
 )
 
+const drainPollInterval = 10 * time.Millisecond
+
 type logsPipelineProcessor struct {
 	telemetrySettings component.TelemetrySettings
 	processorConfig   *Config
@@ -49,6 +53,10 @@ type logsPipelineProcessor struct {
 	emitter       *helper.BatchingLogEmitter
 	fromConverter *adapter.FromPdataConverter
 	shutdownFns   []component.ShutdownFunc
+
+	// inFlight counts ScopeLogs handed to fromConverter that converterLoop has
+	// not finished; fromConverter emits one entry slice per ScopeLogs.
+	inFlight atomic.Int64
 }
 
 func newLogsPipelineProcessor(
@@ -100,7 +108,8 @@ func (p *logsPipelineProcessor) Start(ctx context.Context, _ component.Host) err
 	if err := p.startPipeline(); err != nil {
 		return err
 	}
-	p.startConverterLoop(ctx)
+	// The collector cancels the Start context on SIGTERM, before receivers stop.
+	p.startConverterLoop(context.WithoutCancel(ctx))
 	p.startFromConverter()
 
 	return nil
@@ -110,8 +119,8 @@ func (p *logsPipelineProcessor) Shutdown(ctx context.Context) error {
 	p.telemetrySettings.Logger.Info("Stopping logsPipelineProcessor")
 
 	// Call shutdown functions in reverse order of registration: fromConverter
-	// stops first (no new entries), then converterLoop drains, then the
-	// pipeline stops.
+	// drains and stops first (no new entries), then converterLoop exits, then
+	// the pipeline stops.
 	for i := len(p.shutdownFns) - 1; i >= 0; i-- {
 		fn := p.shutdownFns[i]
 		if err := fn(ctx); err != nil {
@@ -152,14 +161,34 @@ func (p *logsPipelineProcessor) startConverterLoop(ctx context.Context) {
 
 func (p *logsPipelineProcessor) startFromConverter() {
 	p.fromConverter.Start()
-	p.shutdownFns = append(p.shutdownFns, func(_ context.Context) error {
+	p.shutdownFns = append(p.shutdownFns, func(ctx context.Context) error {
+		p.drain(ctx)
 		p.fromConverter.Stop()
 		return nil
 	})
 }
 
+// drain waits until every accepted log is processed or ctx is done.
+// fromConverter.Stop discards whatever is still queued.
+func (p *logsPipelineProcessor) drain(ctx context.Context) {
+	ticker := time.NewTicker(drainPollInterval)
+	defer ticker.Stop()
+
+	for p.inFlight.Load() > 0 {
+		select {
+		case <-ctx.Done():
+			p.telemetrySettings.Logger.Warn("shutdown timed out, dropping queued logs", zap.Error(ctx.Err()))
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
 func (p *logsPipelineProcessor) ConsumeLogs(ctx context.Context, ld plog.Logs) error {
 	p.telemetryBuilder.ProcessorIncomingItems.Add(ctx, int64(ld.LogRecordCount()), p.otelAttrs)
+	for i := 0; i < ld.ResourceLogs().Len(); i++ {
+		p.inFlight.Add(int64(ld.ResourceLogs().At(i).ScopeLogs().Len()))
+	}
 	return p.fromConverter.Batch(ld)
 }
 
@@ -183,9 +212,9 @@ func (p *logsPipelineProcessor) converterLoop(ctx context.Context, wg *sync.Wait
 			for _, e := range entries {
 				if err := p.firstOperator.Process(ctx, e); err != nil {
 					p.telemetrySettings.Logger.Error("processor encountered an issue with the pipeline", zap.Error(err))
-					break
 				}
 			}
+			p.inFlight.Add(-1)
 		}
 	}
 }
