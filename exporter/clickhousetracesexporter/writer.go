@@ -204,6 +204,7 @@ func (w *SpanWriter) writeIndexBatchV3(ctx context.Context, batchSpans []*SpanV3
 	}
 	defer func() { _ = statement.Close() }()
 
+	var resourceKeys resourceKeyCache
 	for _, span := range batchSpans {
 
 		if len(span.ResourcesString) > 100 {
@@ -236,7 +237,7 @@ func (w *SpanWriter) writeIndexBatchV3(ctx context.Context, batchSpans []*SpanV3
 			span.AttributesBool,
 			span.Attributes,
 			span.AttributesPromoted,
-			span.ResourcesString,
+			resourceKeys.ordered(span.ResourcesString),
 			span.ResourcesString,
 			marshalledScope,
 			span.Events,
