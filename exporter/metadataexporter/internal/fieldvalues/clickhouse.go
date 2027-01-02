@@ -17,8 +17,10 @@ const valuesInsertQuery = "INSERT INTO signoz_metadata.distributed_field_values_
 const overLimitInsertQuery = "INSERT INTO signoz_metadata.distributed_field_days_over_limit (signal, metric_name, field_context, field_name, field_data_type, day)"
 
 // A field has a row for each day on which a collector counted it over its
-// limit, and the rows of two collectors for one day are equal.
-const overLimitQuery = `SELECT metric_name, field_context, field_name, field_data_type
+// limit, and the rows of two collectors for one day are equal. The last day
+// is read as a count of days: the driver gives a Date in the time zone of
+// the server.
+const overLimitQuery = `SELECT metric_name, field_context, field_name, field_data_type, toUInt32(max(day))
 FROM signoz_metadata.distributed_field_days_over_limit
 WHERE signal = ? AND source = '' AND day >= ?
 GROUP BY metric_name, field_context, field_name, field_data_type`
@@ -28,8 +30,9 @@ type rowWriter interface {
 	writeKeys(ctx context.Context, keys []fieldKey, seen time.Time) error
 	writeValues(ctx context.Context, rows []row, inserted time.Time) error
 	writeOverLimit(ctx context.Context, fields []overField) error
-	// readOverLimit returns the fields with a row since the UTC day.
-	readOverLimit(ctx context.Context, since uint64) ([]fieldKey, error)
+	// readOverLimit returns the fields with a row since the UTC day, each
+	// with the last day of its rows.
+	readOverLimit(ctx context.Context, since uint64) ([]overField, error)
 }
 
 type clickhouseWriter struct {
@@ -120,16 +123,17 @@ func (w *clickhouseWriter) writeOverLimit(ctx context.Context, fields []overFiel
 	return stmt.Send()
 }
 
-func (w *clickhouseWriter) readOverLimit(ctx context.Context, since uint64) ([]fieldKey, error) {
+func (w *clickhouseWriter) readOverLimit(ctx context.Context, since uint64) ([]overField, error) {
 	rows, err := w.conn.Query(ctx, overLimitQuery, w.signal, dayString(since))
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
-	var fields []fieldKey
+	var fields []overField
 	for rows.Next() {
 		var metric, contextName, name, typeName string
-		if err := rows.Scan(&metric, &contextName, &name, &typeName); err != nil {
+		var day uint32
+		if err := rows.Scan(&metric, &contextName, &name, &typeName, &day); err != nil {
 			return nil, err
 		}
 		// A later version of the writer can have a context or a data type
@@ -139,7 +143,7 @@ func (w *clickhouseWriter) readOverLimit(ctx context.Context, since uint64) ([]f
 		k.ctx, okContext = parseFieldContext(contextName)
 		k.dataType, okType = parseDataType(typeName)
 		if okContext && okType {
-			fields = append(fields, k)
+			fields = append(fields, overField{key: k, day: uint64(day)})
 		}
 	}
 	return fields, rows.Err()

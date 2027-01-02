@@ -143,6 +143,7 @@ func TestValueRowsOfLogsHaveTheKeyOfTheirField(t *testing.T) {
 		}
 		lr.SetSeverityText("ERROR")
 		lr.SetSeverityNumber(plog.SeverityNumberError)
+		lr.SetEventName("order.placed")
 		require.NoError(t, lr.Body().SetEmptyMap().FromRaw(map[string]any{
 			"message": message,
 			"user":    map[string]any{"plan": "pro", "seats": int64(4)},
@@ -188,6 +189,7 @@ func TestValueRowsOfLogsHaveTheKeyOfTheirField(t *testing.T) {
 		`body tags []string = "y"`,
 		`body user.plan string = "pro"`,
 		`body user.seats int64 = 4`,
+		`log event_name string = "order.placed"`,
 		`log severity_number int64 = 17`,
 		`log severity_text string = "ERROR"`,
 		`scope library.major string = "2"`,
@@ -448,7 +450,6 @@ func TestSetOfInsertsThatEndTogetherIsCountedOneTime(t *testing.T) {
 
 func TestNumberFieldOverItsLimitLeavesTheSets(t *testing.T) {
 	e, w := newTestWriter(t, Settings{Signal: pipeline.SignalLogs})
-	e.records.limit = 100
 	var records []map[string]any
 	for i := 1; i <= 1000; i++ {
 		records = append(records, map[string]any{"http.method": "GET", "order.id": int64(i)})
@@ -464,8 +465,8 @@ func TestNumberFieldOverItsLimitLeavesTheSets(t *testing.T) {
 			sample++
 		}
 	}
-	assert.InDelta(t, 100, inSets, 20, "the count is an estimate")
-	assert.Equal(t, 101, sample)
+	assert.InDelta(t, 64, inSets, 10, "the count is an estimate")
+	assert.Equal(t, 65, sample)
 }
 
 // A push with many new rows inserts them in parts, so that it does not hold
@@ -533,4 +534,103 @@ func TestFieldWithNoRoomForACountHasItsKeyOnly(t *testing.T) {
 	require.Len(t, w.rows, 1+maxCountedRecordFields+1, "the row of the resource, a row for each counted field, and one of the second record")
 	last := w.rows[len(w.rows)-1]
 	assert.Equal(t, "label-0=w", last.key.name+"="+last.str)
+}
+
+// A JSON body can have more fields than a set can hold: each of its values
+// would make a new set with a row for each field. Above the limit, no body
+// field is in the hash, and each value is written one time for the resource.
+func TestBodyWithManyValuesHasNoFieldInTheHash(t *testing.T) {
+	testCases := []struct {
+		name       string
+		bodyFields int
+		wantInHash bool
+	}{
+		{name: "BodyWith32Values_AllInTheHash", bodyFields: 32, wantInHash: true},
+		{name: "BodyWith33Values_NoneInTheHash", bodyFields: 33, wantInHash: false},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			e, w := newTestWriter(t, Settings{Signal: pipeline.SignalLogs, BodyJSON: &BodyJSONLimits{MaxDepthTraverse: 22, MaxArrayElementsAllowed: 100, MaxKeysAtLevel: 1024}})
+			body := map[string]any{}
+			var pairs []string
+			for i := 1; i <= testCase.bodyFields; i++ {
+				body[fmt.Sprintf("f%02d", i)] = "v"
+				pair := fmt.Sprintf("body:f%02d=v", i)
+				if !testCase.wantInHash {
+					pair += "*"
+				}
+				pairs = append(pairs, pair)
+			}
+			push := func(method string) []string {
+				ld := logsOf(t, map[string]any{"service.name": "checkout"}, map[string]any{"http.method": method})
+				require.NoError(t, ld.ResourceLogs().At(0).ScopeLogs().At(0).LogRecords().At(0).Body().SetEmptyMap().FromRaw(body))
+				e.WriteLogs(context.Background(), ld)
+				return w.takeSets()
+			}
+			assert.Equal(t, []string{"{" + strings.Join(pairs, ", ") + ", http.method=GET}"}, push("GET"))
+			if testCase.wantInHash {
+				assert.Equal(t, []string{"{" + strings.Join(pairs, ", ") + ", http.method=POST}"}, push("POST"), "a new set has a row for each of its fields")
+			} else {
+				assert.Equal(t, []string{"{http.method=POST}"}, push("POST"), "the resource has the rows of the body values already")
+			}
+		})
+	}
+}
+
+// A body field that the rule of 32 values takes out of the hash is not over
+// its limit. It has a row for each resource with the value, and its limit
+// counts its values, not those rows.
+func TestBodyFieldOutOfTheHashOfALargeBodyKeepsItsRows(t *testing.T) {
+	e, w := newTestWriter(t, Settings{Signal: pipeline.SignalLogs, BodyJSON: &BodyJSONLimits{MaxDepthTraverse: 22, MaxArrayElementsAllowed: 100, MaxKeysAtLevel: 1024}})
+	body := map[string]any{"retries": int64(3)}
+	for i := 1; i <= 32; i++ {
+		body[fmt.Sprintf("f%02d", i)] = "v"
+	}
+	for i := 0; i < 200; i++ {
+		ld := logsOf(t, map[string]any{"service.name": fmt.Sprintf("svc-%d", i)}, map[string]any{"http.method": "GET"})
+		require.NoError(t, ld.ResourceLogs().At(0).ScopeLogs().At(0).LogRecords().At(0).Body().SetEmptyMap().FromRaw(body))
+		e.WriteLogs(context.Background(), ld)
+	}
+	rows := map[string]int{}
+	for _, r := range w.rows {
+		if r.key.ctx == contextBody {
+			assert.False(t, r.inHash)
+			rows[r.key.name]++
+		}
+	}
+	assert.Len(t, rows, 33)
+	for name, n := range rows {
+		assert.Equal(t, 200, n, "%s has a row for each resource", name)
+	}
+	e.writeOverLimit(context.Background(), keysFlushTimeout)
+	assert.Empty(t, w.overLimit, "200 resources with one value are not over the limit of 128, or of 64 for the number")
+
+	w.rows = nil
+	ld := logsOf(t, map[string]any{"service.name": "checkout"}, map[string]any{"http.method": "GET"})
+	require.NoError(t, ld.ResourceLogs().At(0).ScopeLogs().At(0).LogRecords().At(0).Body().SetEmptyMap().FromRaw(map[string]any{"f01": "v", "retries": int64(3)}))
+	e.WriteLogs(context.Background(), ld)
+	assert.Equal(t, []string{"{body:f01=v, body:retries=3, http.method=GET}"}, w.takeSets(), "the fields are in the hash of a small body")
+}
+
+// A value with a line break is a text, and a value of white space only shows
+// as nothing in a list. Such a value has no row. Its field has its key.
+func TestValueThatIsNotAValueToFilterOnHasNoRow(t *testing.T) {
+	e, w := newTestWriter(t, Settings{Signal: pipeline.SignalLogs})
+	e.WriteLogs(context.Background(), logsOf(t,
+		map[string]any{"service.name": "checkout", "host.banner": "line 1\nline 2", "host.note": " \t "},
+		map[string]any{"http.method": "GET", "error.text": "at a\r\nat b", "padding": "  ", "user.name": " ada "}))
+	rows := w.rows
+	lines, _ := w.takeRows()
+	assert.Equal(t, []string{"service.name=checkout"}, lines)
+	w.rows = rows
+	assert.Equal(t, []string{"{http.method=GET, user.name= ada }"}, w.takeSets(), "a value with other characters keeps its white space")
+	assert.Equal(t, []string{
+		"attribute error.text string",
+		"attribute http.method string",
+		"attribute padding string",
+		"attribute user.name string",
+		"resource host.banner string",
+		"resource host.note string",
+		"resource service.name string",
+	}, w.takeKeys(e))
 }

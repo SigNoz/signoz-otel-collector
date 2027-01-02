@@ -204,6 +204,19 @@ const (
 	// the log itself, such as the name of a span. Most reads filter on such
 	// a field, so it stays in the hash for more values.
 	maxTopLevelFieldValues = 1 << 12
+	// maxNumericFieldValues is that count for a number field in any
+	// context. A number with more values is a measure, such as a duration
+	// or a size, and not a value that a user picks from a list.
+	maxNumericFieldValues = 1 << 6
+	// maxBodyFieldValues is that count for the other fields of a JSON log
+	// body. A body has more fields than the attributes of a record, and
+	// fewer of them are fields that a user filters on.
+	maxBodyFieldValues = 1 << 7
+	// maxBodyValuesInSet is the count of values of body fields in the hash
+	// of one set. The fields of a body with more are all out of the hash:
+	// with a part of them in it, the set would depend on the order of the
+	// fields in the body.
+	maxBodyValuesInSet = 1 << 5
 	// maxCountedRecordFields bounds the memory of the counts of a signal:
 	// 16,384 fields of 256 bytes each are 4 MiB. A later field is not
 	// counted and has its key only.
@@ -312,6 +325,11 @@ type recordFields struct {
 	// outInDatabase holds the ids of the keys with a row in the database.
 	// A field that is new here starts out of the hash when it has one.
 	outInDatabase map[uint64]struct{}
+	// sampled holds the ids of the keys with a row of sampledDay at the
+	// last read. A field that is new here starts that day with a full
+	// sample when it has one.
+	sampledDay uint64
+	sampled    map[uint64]struct{}
 
 	// table holds the counted fields: each at the place of its id, or at
 	// the next free place after it. A field is added under the lock and
@@ -351,7 +369,12 @@ func (f *recordFields) admit(k fieldKey, id uint64) *recordField {
 		return nil
 	}
 	limit := f.limit
-	if k.ctx == contextSpan || k.ctx == contextLog {
+	switch {
+	case k.dataType == typeInt64 || k.dataType == typeFloat64 || k.dataType == typeArrayInt64 || k.dataType == typeArrayFloat64:
+		limit = maxNumericFieldValues
+	case k.ctx == contextBody:
+		limit = maxBodyFieldValues
+	case k.ctx == contextSpan || k.ctx == contextLog:
 		limit = f.topLevelLimit
 	}
 	// The field outlives the data of the push.
@@ -366,6 +389,9 @@ func (f *recordFields) admit(k fieldKey, id uint64) *recordField {
 		field.out.Store(true)
 	} else {
 		field.count = make(valueCount, f.registers)
+	}
+	if _, ok := f.sampled[id]; ok {
+		field.samples.Store(f.sampledDay<<32 | (sample + 1))
 	}
 	f.table[i].Store(field)
 	f.n++
@@ -404,15 +430,25 @@ func (f *recordFields) count(day uint64, pairs []pair) (passed bool) {
 }
 
 // markOut takes the fields out of the hash of a set, as their rows in the
-// database say.
-func (f *recordFields) markOut(keys []fieldKey) {
-	out := make(map[uint64]struct{}, len(keys))
-	for _, k := range keys {
-		out[k.id()] = struct{}{}
+// database say. A field with a row of sampledDay, the UTC day of the read,
+// has a full sample for that day. sampledDay is 0 for metrics.
+func (f *recordFields) markOut(fields []overField, sampledDay uint64) {
+	out := make(map[uint64]struct{}, len(fields))
+	var sampled map[uint64]struct{}
+	for _, field := range fields {
+		id := field.key.id()
+		out[id] = struct{}{}
+		if sampledDay != 0 && field.day >= sampledDay {
+			if sampled == nil {
+				sampled = make(map[uint64]struct{})
+			}
+			sampled[id] = struct{}{}
+		}
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.outInDatabase = out
+	f.sampledDay, f.sampled = sampledDay, sampled
 	for i := range f.table {
 		field := f.table[i].Load()
 		if field == nil {
@@ -421,6 +457,13 @@ func (f *recordFields) markOut(keys []fieldKey) {
 		if _, ok := out[field.id]; ok {
 			field.out.Store(true)
 			field.count = nil
+		}
+		if _, ok := sampled[field.id]; ok {
+			// A push can reserve a sample at the same time, and can be in
+			// a later day already.
+			full := sampledDay<<32 | (field.sample + 1)
+			for s := field.samples.Load(); s < full && !field.samples.CompareAndSwap(s, full); s = field.samples.Load() {
+			}
 		}
 	}
 }

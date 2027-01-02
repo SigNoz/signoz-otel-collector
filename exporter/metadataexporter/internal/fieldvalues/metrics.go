@@ -15,8 +15,8 @@ import (
 
 const (
 	// metricNameField is the field of the row that says that a resource
-	// has a metric. The row has the name of the metric as its value, no
-	// metric name and no set.
+	// has a metric. The row has the context contextMetric, the name of the
+	// metric as its value, no metric name and no set.
 	metricNameField = "__name__"
 	// linkSeed keeps the id of such a row apart from the other ids of its
 	// resource.
@@ -263,7 +263,7 @@ func (p *push) addLabels(ctx fieldContext, attrs pcommon.Map, scope int) {
 				if v.Type() != pcommon.ValueTypeStr {
 					str = v.AsString()
 				}
-				if str != "" && len(str) <= maxValueBytes {
+				if isStoredValue(str) {
 					l.stored, l.str, l.value = true, str, xxhash.Sum64String(str)
 				}
 			}
@@ -360,7 +360,7 @@ func (p *push) addMetricOfResource(m *metricWalk, suffix string, metric uint64) 
 		return false, false
 	}
 	p.rows = append(p.rows, row{
-		key:          fieldKey{ctx: contextResource, dataType: typeString, name: metricNameField},
+		key:          fieldKey{ctx: contextMetric, dataType: typeString, name: metricNameField},
 		str:          m.name + suffix,
 		resourceHash: m.resource,
 		seen:         p.mark(id, ahead),
@@ -413,7 +413,7 @@ func (p *push) addResourceValuesOfMetric(m *metricWalk, suffix string, metric ui
 		if v.Type() != pcommon.ValueTypeStr {
 			str = v.AsString()
 		}
-		if str == "" || len(str) > maxValueBytes {
+		if !isStoredValue(str) {
 			return true
 		}
 		k := fieldKey{ctx: contextResource, dataType: typeString, name: name, metric: m.name, suffix: suffix}

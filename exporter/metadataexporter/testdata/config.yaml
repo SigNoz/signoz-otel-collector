@@ -22,3 +22,5 @@ metadataexporter:
     enabled: true
     async_insert_busy_timeout: 2s
     metrics_id_set_bytes: 536870912
+    logs_id_set_bytes: 67108864
+    traces_id_set_bytes: 134217728

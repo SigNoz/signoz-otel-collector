@@ -16,6 +16,9 @@ const (
 	contextLog       fieldContext = 5
 	contextEvent     fieldContext = 6
 	contextBody      fieldContext = 7
+	// contextMetric is the context of the row that says that a resource has
+	// a metric. No key has it.
+	contextMetric fieldContext = 8
 )
 
 func (c fieldContext) String() string {
@@ -34,12 +37,14 @@ func (c fieldContext) String() string {
 		return "event"
 	case contextBody:
 		return "body"
+	case contextMetric:
+		return "metric"
 	}
 	return ""
 }
 
 func parseFieldContext(s string) (fieldContext, bool) {
-	for c := contextResource; c <= contextBody; c++ {
+	for c := contextResource; c <= contextMetric; c++ {
 		if c.String() == s {
 			return c, true
 		}

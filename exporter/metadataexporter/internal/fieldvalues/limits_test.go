@@ -2,10 +2,13 @@ package fieldvalues
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/collector/pdata/plog"
 	"go.opentelemetry.io/collector/pipeline"
 )
 
@@ -145,4 +148,141 @@ func TestFieldOfARunningWriterGoesOutAtARowAndStaysOutAfterIt(t *testing.T) {
 	rows, sets = push(noon.Add(8*24*time.Hour), "uid-3", "u3")
 	assert.Equal(t, []string{"k8s.pod.uid=uid-3 (not in the id)", "service.name=checkout"}, rows)
 	assert.Equal(t, []string{"{http.method=GET, user.id=u3*}"}, sets)
+}
+
+// A row of the day says that the collectors have the limit of values of the
+// field for the day. A collector that reads it writes no more sample of the
+// field in the day: each collector, and each start of one, would add a
+// sample for the same day.
+func TestFieldWithARowOfTheDayWritesNoMoreSampleInTheDay(t *testing.T) {
+	noon := time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)
+	testCases := []struct {
+		name      string
+		failStart bool
+		// rowDayAtStart is the day of the row at the read of the start, and
+		// rowDayLater at a later read. A rowDayLater of 0 is no later read.
+		rowDayAtStart uint64
+		valuesBetween int
+		wantBetween   int
+		rowDayLater   uint64
+		wantSample    int
+		wantNextDay   int
+	}{
+		{name: "RowOfTheDay_AtTheStart_NoSampleUntilTheNextDay", rowDayAtStart: utcDay(noon), wantSample: 0, wantNextDay: 3},
+		{name: "RowOfTheDayBefore_AtTheStart_Sample", rowDayAtStart: utcDay(noon) - 1, wantSample: 3, wantNextDay: 3},
+		{name: "RowOfTheDay_AfterAFailedReadOfTheStart_NoSample", failStart: true, rowDayLater: utcDay(noon), wantSample: 0, wantNextDay: 3},
+		{name: "RowOfTheDay_OfAnotherCollector_EndsTheSampleOfARunningOne", rowDayAtStart: utcDay(noon) - 1, valuesBetween: 1, wantBetween: 1, rowDayLater: utcDay(noon), wantSample: 0, wantNextDay: 3},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			e, w := newTestWriter(t, Settings{Signal: pipeline.SignalLogs})
+			e.records.limit = 2
+			w.inDatabase = []fieldKey{{ctx: contextAttribute, dataType: typeString, name: "user.id"}}
+			sample := func(at time.Time, prefix string, values int) int {
+				e.now = func() time.Time { return at }
+				var records []map[string]any
+				for i := 1; i <= values; i++ {
+					records = append(records, map[string]any{"http.method": "GET", "user.id": fmt.Sprintf("%s%d", prefix, i)})
+				}
+				e.WriteLogs(context.Background(), logsWith(t, map[string]any{"service.name": "checkout"}, records...))
+				rows := 0
+				for _, r := range w.rows {
+					if r.key.name == "user.id" {
+						assert.False(t, r.inHash, "the field is out of the hash from the first push")
+						rows++
+					}
+				}
+				w.rows = nil
+				return rows
+			}
+			e.now = func() time.Time { return noon }
+			w.failRead, w.inDatabaseDay = testCase.failStart, testCase.rowDayAtStart
+			e.readOverLimit(context.Background(), overLimitStartTimeout)
+			if testCase.rowDayLater != 0 {
+				assert.Equal(t, testCase.wantBetween, sample(noon, "t", testCase.valuesBetween))
+				w.failRead, w.inDatabaseDay = false, testCase.rowDayLater
+				e.readOverLimit(context.Background(), keysFlushTimeout)
+			}
+			assert.Equal(t, testCase.wantSample, sample(noon, "u", 5))
+			assert.Equal(t, testCase.wantNextDay, sample(noon.Add(24*time.Hour), "v", 5), "the sample of a new day has limit + 1 values")
+		})
+	}
+}
+
+// A field has the limit of its kind: the sample of a field over its limit
+// has one value more than the limit.
+func TestFieldHasTheLimitOfItsKind(t *testing.T) {
+	testCases := []struct {
+		name       string
+		field      string
+		record     func(i int) (attrs, body map[string]any)
+		wantSample int
+	}{
+		{
+			name:       "StringAttribute_Under1024_AllInTheSets",
+			field:      "user.id",
+			record:     func(i int) (attrs, body map[string]any) { return map[string]any{"user.id": fmt.Sprintf("u%d", i)}, nil },
+			wantSample: 0,
+		},
+		{
+			name:       "NumberAttribute_Over64",
+			field:      "order.id",
+			record:     func(i int) (attrs, body map[string]any) { return map[string]any{"order.id": int64(i)}, nil },
+			wantSample: 65,
+		},
+		{
+			name:  "StringBodyField_Over128",
+			field: "user.id",
+			record: func(i int) (attrs, body map[string]any) {
+				return nil, map[string]any{"user": map[string]any{"id": fmt.Sprintf("u%d", i)}}
+			},
+			wantSample: 129,
+		},
+		{
+			name:       "NumberBodyField_Over64",
+			field:      "bytes",
+			record:     func(i int) (attrs, body map[string]any) { return nil, map[string]any{"bytes": float64(i) + 0.5} },
+			wantSample: 65,
+		},
+		{
+			name:       "NumberArrayBodyField_Over64",
+			field:      "sizes",
+			record:     func(i int) (attrs, body map[string]any) { return nil, map[string]any{"sizes": []any{int64(i)}} },
+			wantSample: 65,
+		},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			e, w := newTestWriter(t, Settings{Signal: pipeline.SignalLogs, BodyJSON: &BodyJSONLimits{MaxDepthTraverse: 22, MaxArrayElementsAllowed: 100, MaxKeysAtLevel: 1024}})
+			ld := plog.NewLogs()
+			rl := ld.ResourceLogs().AppendEmpty()
+			rl.Resource().Attributes().PutStr("service.name", "checkout")
+			lrs := rl.ScopeLogs().AppendEmpty().LogRecords()
+			for i := 1; i <= 300; i++ {
+				attrs, body := testCase.record(i)
+				lr := lrs.AppendEmpty()
+				require.NoError(t, lr.Attributes().FromRaw(attrs))
+				if body != nil {
+					require.NoError(t, lr.Body().SetEmptyMap().FromRaw(body))
+				}
+			}
+			e.WriteLogs(context.Background(), ld)
+			inSets, sample := 0, 0
+			for _, r := range w.rows {
+				switch {
+				case r.key.name != testCase.field:
+				case r.inHash:
+					inSets++
+				default:
+					sample++
+				}
+			}
+			assert.Equal(t, testCase.wantSample, sample)
+			if testCase.wantSample == 0 {
+				assert.Equal(t, 300, inSets)
+			} else {
+				assert.InDelta(t, testCase.wantSample-1, inSets, 20, "the count is an estimate")
+			}
+		})
+	}
 }

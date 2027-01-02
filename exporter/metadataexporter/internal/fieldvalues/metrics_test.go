@@ -30,11 +30,12 @@ func (w *fakeWriter) takeMetricRows() (lines []string, sets map[string]map[uint6
 	for _, r := range w.rows {
 		line := r.key.metricName() + " " + r.key.ctx.String() + " " + r.key.name + "=" + r.str
 		switch {
-		case r.attrsHash == 0 && r.key.ctx != contextResource:
+		case r.key.ctx == contextResource || r.key.ctx == contextMetric:
+		case r.attrsHash == 0:
 			line += " (no set)"
 		case r.attrsHash == overflowSet:
 			line += " (overflow set)"
-		case r.key.ctx != contextResource && !r.inHash:
+		case !r.inHash:
 			line += " (not in the hash)"
 		}
 		lines = append(lines, line)
@@ -91,7 +92,7 @@ func TestSeriesHasRowsForItsResourceItsMetricAndItsLabels(t *testing.T) {
 	e.WriteMetrics(context.Background(), md)
 	rows, sets := w.takeMetricRows()
 	assert.Equal(t, []string{
-		" resource __name__=http.server.active_requests",
+		" metric __name__=http.server.active_requests",
 		" resource host.name=h1",
 		" resource service.name=checkout",
 		"http.server.active_requests attribute http.method=GET",
@@ -134,7 +135,7 @@ func TestSeriesOfAPointHaveTheStoredNames(t *testing.T) {
 			metric: func(m pmetric.Metric) {
 				m.SetEmptySum().DataPoints().AppendEmpty()
 			},
-			wantRows: []string{" resource __name__=m", "m resource service.name=checkout"},
+			wantRows: []string{" metric __name__=m", "m resource service.name=checkout"},
 			wantKeys: []string{"m resource service.name string"},
 		},
 		{
@@ -149,7 +150,7 @@ func TestSeriesOfAPointHaveTheStoredNames(t *testing.T) {
 				}
 			},
 			wantRows: []string{
-				" resource __name__=m",
+				" metric __name__=m",
 				"m attribute le=0.5",
 				"m attribute le=10",
 				"m attribute quantile=0.5",
@@ -173,8 +174,8 @@ func TestSeriesOfAPointHaveTheStoredNames(t *testing.T) {
 				dp.ExplicitBounds().FromRaw([]float64{0.5, 10})
 			},
 			wantRows: []string{
-				" resource __name__=m.bucket",
-				" resource __name__=m.count",
+				" metric __name__=m.bucket",
+				" metric __name__=m.count",
 				"m.bucket resource service.name=checkout",
 				"m.count attribute le=low",
 				"m.count resource service.name=checkout",
@@ -194,9 +195,9 @@ func TestSeriesOfAPointHaveTheStoredNames(t *testing.T) {
 				dp.ExplicitBounds().FromRaw([]float64{0.5, 10})
 			},
 			wantRows: []string{
-				" resource __name__=m.bucket",
-				" resource __name__=m.count",
-				" resource __name__=m.sum",
+				" metric __name__=m.bucket",
+				" metric __name__=m.count",
+				" metric __name__=m.sum",
 				"m.bucket attribute route=/cart",
 				"m.bucket resource service.name=checkout",
 				"m.count attribute route=/cart",
@@ -219,8 +220,8 @@ func TestSeriesOfAPointHaveTheStoredNames(t *testing.T) {
 				m.SetEmptyHistogram().DataPoints().AppendEmpty().ExplicitBounds().FromRaw([]float64{0.5, 10})
 			},
 			wantRows: []string{
-				" resource __name__=m.bucket",
-				" resource __name__=m.count",
+				" metric __name__=m.bucket",
+				" metric __name__=m.count",
 				"m.bucket resource service.name=checkout",
 				"m.count resource service.name=checkout",
 			},
@@ -238,9 +239,9 @@ func TestSeriesOfAPointHaveTheStoredNames(t *testing.T) {
 				dp.SetMax(2)
 			},
 			wantRows: []string{
-				" resource __name__=m.count",
-				" resource __name__=m.max",
-				" resource __name__=m.min",
+				" metric __name__=m.count",
+				" metric __name__=m.max",
+				" metric __name__=m.min",
 				"m.count resource service.name=checkout",
 				"m.max resource service.name=checkout",
 				"m.min resource service.name=checkout",
@@ -260,9 +261,9 @@ func TestSeriesOfAPointHaveTheStoredNames(t *testing.T) {
 				dp.QuantileValues().AppendEmpty().SetQuantile(0.99)
 			},
 			wantRows: []string{
-				" resource __name__=m.count",
-				" resource __name__=m.quantile",
-				" resource __name__=m.sum",
+				" metric __name__=m.count",
+				" metric __name__=m.quantile",
+				" metric __name__=m.sum",
 				"m.count attribute route=/cart",
 				"m.count resource service.name=checkout",
 				"m.quantile attribute quantile=0.5 (no set)",
@@ -288,8 +289,8 @@ func TestSeriesOfAPointHaveTheStoredNames(t *testing.T) {
 				m.SetEmptySummary().DataPoints().AppendEmpty()
 			},
 			wantRows: []string{
-				" resource __name__=m.count",
-				" resource __name__=m.sum",
+				" metric __name__=m.count",
+				" metric __name__=m.sum",
 				"m.count resource service.name=checkout",
 				"m.sum resource service.name=checkout",
 			},
@@ -470,8 +471,8 @@ func TestLabelOverItsLimitLeavesTheSetsOfItsMetricOnly(t *testing.T) {
 
 	rows, sets := w.takeMetricRows()
 	assert.Equal(t, []string{
-		" resource __name__=jobs.active",
-		" resource __name__=jobs.done",
+		" metric __name__=jobs.active",
+		" metric __name__=jobs.done",
 		" resource service.name=checkout",
 		"jobs.active attribute job.id=1",
 		"jobs.active attribute job.id=2",
@@ -501,7 +502,7 @@ func TestLabelOutOfTheHashHasASampleOfItsValues(t *testing.T) {
 	}
 	rows, _ := w.takeMetricRows()
 	assert.Equal(t, []string{
-		" resource __name__=jobs.active",
+		" metric __name__=jobs.active",
 		" resource service.name=checkout",
 		"jobs.active attribute job.id=1",
 		"jobs.active attribute job.id=2",
@@ -515,6 +516,51 @@ func TestLabelOutOfTheHashHasASampleOfItsValues(t *testing.T) {
 		"jobs.active attribute queue=mail",
 		"jobs.active resource service.name=checkout",
 	}, rows, "the third value takes job.id out of the hash; the sample has one value more than its count of 4")
+}
+
+// The row of the day of a label is written when the label leaves the hash,
+// long before its sample is full. So a collector keeps the sample of a
+// label with a row of the day.
+func TestLabelWithARowOfTheDayKeepsItsSample(t *testing.T) {
+	e, w := newTestWriter(t, Settings{Signal: pipeline.SignalMetrics})
+	noon := time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)
+	e.now = func() time.Time { return noon }
+	w.inDatabase = []fieldKey{{ctx: contextAttribute, dataType: typeString, name: "job.id", metric: "jobs.active"}}
+	w.inDatabaseDay = utcDay(noon)
+	e.readOverLimit(context.Background(), overLimitStartTimeout)
+
+	e.WriteMetrics(context.Background(), gaugeOf(t, map[string]any{"service.name": "checkout"}, "jobs.active",
+		map[string]any{"job.id": "1"}, map[string]any{"job.id": "2"}))
+	rows, _ := w.takeMetricRows()
+	assert.Equal(t, []string{
+		" metric __name__=jobs.active",
+		" resource service.name=checkout",
+		"jobs.active attribute job.id=1 (not in the hash)",
+		"jobs.active attribute job.id=2 (not in the hash)",
+		"jobs.active resource service.name=checkout",
+	}, rows)
+}
+
+// The metrics exporter stores a label with a line break. The store of
+// values does not: see isStoredValue.
+func TestLabelAndResourceValueWithALineBreakHaveNoRow(t *testing.T) {
+	e, w := newTestWriter(t, Settings{Signal: pipeline.SignalMetrics})
+	e.WriteMetrics(context.Background(), gaugeOf(t,
+		map[string]any{"service.name": "checkout", "host.banner": "line 1\nline 2"},
+		"jobs.active", map[string]any{"queue": "mail", "note": "a\nb"}))
+	rows, _ := w.takeMetricRows()
+	assert.Equal(t, []string{
+		" metric __name__=jobs.active",
+		" resource service.name=checkout",
+		"jobs.active attribute queue=mail",
+		"jobs.active resource service.name=checkout",
+	}, rows)
+	assert.Equal(t, []string{
+		"jobs.active attribute note string",
+		"jobs.active attribute queue string",
+		"jobs.active resource host.banner string",
+		"jobs.active resource service.name string",
+	}, w.takeMetricKeys(e))
 }
 
 func TestLabelWithARowIsOutFromTheFirstPush(t *testing.T) {
@@ -535,8 +581,8 @@ func TestLabelWithARowIsOutFromTheFirstPush(t *testing.T) {
 
 	rows, _ := w.takeMetricRows()
 	assert.Equal(t, []string{
-		" resource __name__=jobs.active",
-		" resource __name__=jobs.active.count",
+		" metric __name__=jobs.active",
+		" metric __name__=jobs.active.count",
 		" resource service.name=checkout",
 		"jobs.active attribute job.id=1",
 		"jobs.active resource service.name=checkout",
@@ -576,9 +622,9 @@ func TestValueOfAResourceAttributeHasOneRowForEachMetric(t *testing.T) {
 	}
 	rows, _ := w.takeMetricRows()
 	assert.Equal(t, []string{
-		" resource __name__=jobs.active",
-		" resource __name__=jobs.active",
-		" resource __name__=jobs.done",
+		" metric __name__=jobs.active",
+		" metric __name__=jobs.active",
+		" metric __name__=jobs.done",
 		" resource k8s.pod.name=p1",
 		" resource k8s.pod.name=p2",
 		" resource service.name=checkout",
@@ -765,8 +811,8 @@ func TestRowOfAResourceAttributeForAMetricKeepsTheAttributeInTheIDOfAResource(t 
 	assert.Len(t, resources, 2, "each pod is a resource")
 	rows, _ := w.takeMetricRows()
 	assert.Equal(t, []string{
-		" resource __name__=jobs.active",
-		" resource __name__=jobs.active",
+		" metric __name__=jobs.active",
+		" metric __name__=jobs.active",
 		" resource k8s.pod.name=p1",
 		" resource k8s.pod.name=p2",
 		" resource service.name=checkout",
@@ -784,7 +830,7 @@ func TestResourceAttributeWithTheNameOfTheMetricFieldHasNoKeyAndNoRow(t *testing
 	e.WriteMetrics(context.Background(), gaugeOf(t, map[string]any{"service.name": "checkout", metricNameField: "other"}, "jobs.active", map[string]any{}))
 	rows, _ := w.takeMetricRows()
 	assert.Equal(t, []string{
-		" resource __name__=jobs.active",
+		" metric __name__=jobs.active",
 		" resource service.name=checkout",
 		"jobs.active resource service.name=checkout",
 	}, rows)
@@ -801,8 +847,8 @@ func TestLimitOfSetsIsForEachMetricOfAResource(t *testing.T) {
 
 	rows, _ := w.takeMetricRows()
 	assert.Equal(t, []string{
-		" resource __name__=queue.age",
-		" resource __name__=queue.size",
+		" metric __name__=queue.age",
+		" metric __name__=queue.size",
 		" resource service.name=checkout",
 		"queue.age attribute queue=a",
 		"queue.age resource service.name=checkout",
@@ -827,7 +873,7 @@ func TestSeriesWithNoRoomInTheSetOfIDsIsLeftOut(t *testing.T) {
 	e.WriteMetrics(context.Background(), md)
 	rows, _ := w.takeMetricRows()
 	assert.Equal(t, []string{
-		" resource __name__=queue.size",
+		" metric __name__=queue.size",
 		" resource service.name=checkout",
 		"queue.size attribute queue=a",
 		"queue.size attribute queue=b",
@@ -862,7 +908,7 @@ func TestValueOfALabelOverItsLimitWithNoRoomIsLeftOut(t *testing.T) {
 	}
 	rows, _ := w.takeMetricRows()
 	assert.Equal(t, []string{
-		" resource __name__=jobs.active",
+		" metric __name__=jobs.active",
 		" resource service.name=checkout",
 		"jobs.active attribute job.id=1",
 		"jobs.active attribute job.id=2 (not in the hash)",

@@ -85,6 +85,8 @@ func TestLoadConfig(t *testing.T) {
 					Enabled:                true,
 					AsyncInsertBusyTimeout: 2 * time.Second,
 					MetricsIDSetBytes:      512 << 20,
+					LogsIDSetBytes:         64 << 20,
+					TracesIDSetBytes:       128 << 20,
 				},
 			},
 		},
@@ -113,4 +115,12 @@ func TestFieldValuesConfigValidate(t *testing.T) {
 	cfg = createDefaultConfig().(*Config)
 	cfg.FieldValues.MetricsIDSetBytes = 1 << 20
 	assert.ErrorContains(t, confmap.Validate(cfg), "metrics_id_set_bytes must be at least 33554432")
+
+	cfg = createDefaultConfig().(*Config)
+	cfg.FieldValues.LogsIDSetBytes = 16 << 20
+	assert.ErrorContains(t, confmap.Validate(cfg), "logs_id_set_bytes must be at least 33554432")
+
+	cfg = createDefaultConfig().(*Config)
+	cfg.FieldValues.TracesIDSetBytes = 0
+	assert.ErrorContains(t, confmap.Validate(cfg), "traces_id_set_bytes must be at least 33554432")
 }

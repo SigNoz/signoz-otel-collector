@@ -43,10 +43,10 @@ const (
 	// overLimitStartTimeout bounds the read at the start, so a slow server
 	// does not hold up the start of the collector.
 	overLimitStartTimeout = 5 * time.Second
-	// idSetBytes is the size of the set of the ids of a window of logs or
-	// of traces. It is the smallest that the set takes, and holds about 2.8
-	// million ids of idBytes each.
-	idSetBytes = 32 << 20
+	// minIDSetBytes is the smallest size that the set of the ids of a
+	// window takes, and the default for logs and for traces. It holds about
+	// 2.8 million ids of idBytes each.
+	minIDSetBytes = 32 << 20
 	// idBytes is what an id takes of the set: its 8 bytes and 4 of the set.
 	idBytes = 12
 	// defaultMetricsIDSetBytes is that size for metrics, which have an id
@@ -135,8 +135,11 @@ func New(cfg Config, set Settings) (*Writer, error) {
 }
 
 func newWriter(cfg Config, set Settings, rows rowWriter) (*Writer, error) {
-	setBytes := idSetBytes
-	if set.Signal == pipeline.SignalMetrics {
+	setBytes := cfg.LogsIDSetBytes
+	switch set.Signal {
+	case pipeline.SignalTraces:
+		setBytes = cfg.TracesIDSetBytes
+	case pipeline.SignalMetrics:
 		setBytes = cfg.MetricsIDSetBytes
 	}
 	// Two buckets: the window, and the next window for the ids that are
@@ -298,10 +301,16 @@ func (w *Writer) writeOverLimit(ctx context.Context, timeout time.Duration) {
 // readOverLimit takes the fields with a row of one of the last days out, as
 // the count of this collector does. It never brings a field back: see
 // recordField.out. After a failed read the collector has its own counts.
+//
+// A field of logs or traces with a row of the day writes no more sample in
+// the day: the row says that the collectors have the limit of values of the
+// day, in their sets or in a sample. A label of a metric has its row of the
+// day long before its sample is full, so it keeps its sample.
 func (w *Writer) readOverLimit(ctx context.Context, timeout time.Duration) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	fields, err := w.rows.readOverLimit(ctx, utcDay(w.now())-overLimitDays+1)
+	day := utcDay(w.now())
+	fields, err := w.rows.readOverLimit(ctx, day-overLimitDays+1)
 	if err != nil {
 		w.warn("failed to read the fields over their limit", zap.Error(err))
 		return
@@ -313,16 +322,20 @@ func (w *Writer) readOverLimit(ctx context.Context, timeout time.Duration) {
 	// that, on each collector.
 	var resource []string
 	records := fields[:0]
-	for _, k := range fields {
+	for _, f := range fields {
 		switch {
-		case k.ctx != contextResource:
-			records = append(records, k)
-		case k.metric == "":
-			resource = append(resource, k.name)
+		case f.key.ctx != contextResource:
+			records = append(records, f)
+		case f.key.metric == "":
+			resource = append(resource, f.key.name)
 		}
 	}
 	w.fields.markOver(resource)
-	w.records.markOut(records)
+	var sampledDay uint64
+	if w.signal != pipeline.SignalMetrics {
+		sampledDay = day
+	}
+	w.records.markOut(records, sampledDay)
 }
 
 func utcDay(t time.Time) uint64 {
