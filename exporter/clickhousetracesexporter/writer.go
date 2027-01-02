@@ -587,6 +587,7 @@ func (w *SpanWriter) WriteResourcesV3(ctx context.Context, resourcesSeen map[int
 	}
 	defer func() { _ = insertResourcesStmtV3.Close() }()
 
+	var newKeys []string
 	for bucketTs, resources := range resourcesSeen {
 		for resourceLabels, fingerprint := range resources {
 			key := utils.MakeKeyForRFCache(bucketTs, fingerprint)
@@ -600,7 +601,7 @@ func (w *SpanWriter) WriteResourcesV3(ctx context.Context, resourcesSeen map[int
 				fingerprint,
 				bucketTs,
 			)
-			w.rfCache.Set(key, struct{}{}, ttlcache.DefaultTTL)
+			newKeys = append(newKeys, key)
 		}
 	}
 	start := time.Now()
@@ -608,6 +609,11 @@ func (w *SpanWriter) WriteResourcesV3(ctx context.Context, resourcesSeen map[int
 	err = insertResourcesStmtV3.Send()
 	if err != nil {
 		return fmt.Errorf("couldn't send resource fingerprints :%w", err)
+	}
+
+	// cached only once sent, so a retry writes the resources of a failed insert
+	for _, key := range newKeys {
+		w.rfCache.Set(key, struct{}{}, ttlcache.DefaultTTL)
 	}
 
 	w.durationHistogram.Record(
