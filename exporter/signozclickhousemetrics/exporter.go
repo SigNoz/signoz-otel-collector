@@ -1147,13 +1147,19 @@ func (c *clickhouseMetricsExporter) writeBatch(ctx context.Context, batch *batch
 				usage.AddMetric(metrics, "default", 1, 0)
 			}
 		}
+
+		if err := statement.Send(); err != nil {
+			return err
+		}
+
 		for k, v := range metrics {
-			err = stats.RecordWithTags(ctx, []tag.Mutator{tag.Upsert(usage.TagTenantKey, k), tag.Upsert(usage.TagExporterIdKey, c.exporterID.String())}, ExporterSigNozSentMetricPoints.M(int64(v.Count)), ExporterSigNozSentMetricPointsBytes.M(int64(v.Size)))
+			err := stats.RecordWithTags(ctx, []tag.Mutator{tag.Upsert(usage.TagTenantKey, k), tag.Upsert(usage.TagExporterIdKey, c.exporterID.String())}, ExporterSigNozSentMetricPoints.M(int64(v.Count)), ExporterSigNozSentMetricPointsBytes.M(int64(v.Size)))
 			if err != nil {
 				c.logger.Error("error recording usage metric", zap.Error(err))
 			}
 		}
-		return statement.Send()
+
+		return nil
 	}
 
 	writeMetadata := func(ctx context.Context, metadata []metadata) error {
@@ -1208,36 +1214,24 @@ func (c *clickhouseMetricsExporter) writeBatch(ctx context.Context, batch *batch
 		return statement.Send()
 	}
 
-	// Send all statements in parallel
-	errC := make(chan error, 3)
-
+	metadataDone := make(chan struct{})
 	go func() {
-		errC <- writeTimeSeries(ctx, batch.ts)
-	}()
-
-	go func() {
-		errC <- writeSamples(ctx, batch.samples)
-	}()
-
-	go func() {
+		defer close(metadataDone)
 		if err := writeMetadata(ctx, batch.metadata); err != nil {
 			// we don't need to return an error here because the metadata is not critical to the operation of the exporter
 			// and we don't want to cause the exporter to fail if it is not able to write metadata for some reason
 			// if there were a generic error, it would have been returned in the other write functions
 			c.logger.Error("error writing metadata", zap.Error(err))
 		}
-
-		errC <- nil
 	}()
+	defer func() { <-metadataDone }()
 
-	var errs []error
-	for i := 0; i < 3; i++ {
-		if err := <-errC; err != nil {
-			errs = append(errs, err)
-		}
+	// samples go last: a retry repeats the whole batch, and the samples table keeps every copy
+	if err := writeTimeSeries(ctx, batch.ts); err != nil {
+		return err
 	}
 
-	return errors.Join(errs...)
+	return writeSamples(ctx, batch.samples)
 }
 
 // writtenTimeSeriesIDs yields the id and bucket of every row written from
